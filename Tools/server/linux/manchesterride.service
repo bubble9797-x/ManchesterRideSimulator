@@ -1,0 +1,24 @@
+[Unit]
+Description=Manchester Ride dedicated UDP relay
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=manchesterride
+Group=manchesterride
+StateDirectory=manchesterride
+StateDirectoryMode=0700
+WorkingDirectory=/var/lib/manchesterride
+ExecStart=/opt/manchesterride/ManchesterServer -dir /var/lib/manchesterride -port 9010
+Restart=on-failure
+RestartSec=5s
+TimeoutStopSec=30s
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target

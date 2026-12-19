@@ -181,13 +181,15 @@ sealed class UpdateForm : Form
         {
             var t = new Thread(() =>
             {
-                string dir = App.PreviousDir() ?? App.DefaultDir;
+                string dir = App.PreviousDir();
                 Exception err = null;
                 try
                 {
+                    if (dir == null || !File.Exists(Path.Combine(dir, App.Marker)))
+                        throw new IOException("The installed copy of Manchester Ride could not be found.");
                     for (int i = 0; i < 120 && App.GameRunning(); i++) Thread.Sleep(500); // up to a minute
                     if (App.GameRunning()) throw new IOException("The game is still running. Close it, then run this update again.");
-                    var job = new InstallJob { Self = self, Offset = off, Length = len, Dir = dir, Desktop = File.Exists(App.DesktopLink) || App.PreviousDir() == null, Menu = true };
+                    var job = new InstallJob { Self = self, Offset = off, Length = len, Dir = dir, Desktop = File.Exists(App.DesktopLink), Menu = Directory.Exists(App.MenuDir), Updating = true };
                     int last = -1;
                     job.Run((f, what) =>
                     {
@@ -233,14 +235,24 @@ sealed class InstallJob
 {
     public string Self, Dir; public long Offset, Length; public bool Desktop, Menu;
     public volatile bool Cancel;
+    public bool Updating;
 
     /// progress(fraction 0..1, what is happening)
     public void Run(Action<double, string> progress)
     {
         Dir = Path.GetFullPath(Dir);
         Directory.CreateDirectory(Dir);
-        if (progress != null) progress(0, "Removing the previous version...");
-        App.RemoveInstalledFiles(Dir);
+        if (Updating)
+        {
+            ApplyUpdate(progress);
+            return;
+        }
+        Extract(progress);
+        Register();
+    }
+
+    void Extract(Action<double, string> progress)
+    {
 
         var top = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
         string root = Dir.TrimEnd('\\') + "\\";
@@ -251,6 +263,9 @@ sealed class InstallJob
             var drive = new DriveInfo(Path.GetPathRoot(Dir));
             if (drive.AvailableFreeSpace < total + (64L << 20))
                 throw new IOException(string.Format("Not enough free space on {0} The game needs {1:N0} MB.", drive.Name, total >> 20));
+            if (!zip.Entries.Any(e => e.FullName.Equals(App.GameExe, StringComparison.OrdinalIgnoreCase)))
+                throw new InvalidDataException("The package is missing the game executable.");
+            App.RemoveInstalledFiles(Dir);
             var buf = new byte[1 << 20];
             int count = 0;
             foreach (var e in zip.Entries)
@@ -258,7 +273,9 @@ sealed class InstallJob
                 if (Cancel) throw new OperationCanceledException();
                 string rel = e.FullName.Replace('/', '\\');
                 string dest = Path.GetFullPath(Path.Combine(Dir, rel));
-                if (!dest.StartsWith(root, StringComparison.OrdinalIgnoreCase)) continue; // never write outside the folder
+                if (!dest.StartsWith(root, StringComparison.OrdinalIgnoreCase) || Path.IsPathRooted(rel)
+                    || rel.Contains(":") || rel.Split('\\').Any(part => part == ".." || part == "."))
+                    throw new InvalidDataException("Invalid package path.");
                 top.Add(rel.Split('\\')[0]);
                 // remember what we add as we go, so a cancelled or failed install can still be removed
                 if ((count++ & 1023) == 0) File.WriteAllLines(Path.Combine(Dir, App.Marker), top);
@@ -292,6 +309,81 @@ sealed class InstallJob
         top.Add("Uninstall.exe"); top.Add("ManchesterRide.ico");
         File.WriteAllLines(Path.Combine(Dir, App.Marker), top);
 
+    }
+
+    static bool SameFile(string a, string b)
+    {
+        if (!File.Exists(b) || new FileInfo(a).Length != new FileInfo(b).Length) return false;
+        using (var sha = System.Security.Cryptography.SHA256.Create())
+        using (var left = File.OpenRead(a))
+        using (var right = File.OpenRead(b))
+            return sha.ComputeHash(left).SequenceEqual(sha.ComputeHash(right));
+    }
+
+    // Stage on the same volume. Only changed files move into the install.
+    // Unrelated player files, including Saved, are left alone.
+    void ApplyUpdate(Action<double, string> progress)
+    {
+        string root = Dir.TrimEnd('\\') + "\\";
+        string work = Path.Combine(root, ".mr-update-" + Guid.NewGuid().ToString("N"));
+        string stage = Path.Combine(work, "new");
+        string backup = Path.Combine(work, "previous");
+        var undo = new Stack<Action>();
+        bool cleanup = true;
+        try
+        {
+            var copy = new InstallJob { Dir = stage, Self = Self, Offset = Offset, Length = Length };
+            Directory.CreateDirectory(stage);
+            copy.Extract(progress);
+            if (progress != null) progress(1, "Applying changes...");
+            var files = Directory.GetFiles(stage, "*", SearchOption.AllDirectories);
+            foreach (var src in files)
+            {
+                string rel = src.Substring(stage.Length + 1);
+                if (rel.StartsWith(@"ManchesterRide\Saved\", StringComparison.OrdinalIgnoreCase)) continue;
+                string dst = Path.Combine(root, rel);
+                for (string part = dst; part.Length >= root.Length; part = Path.GetDirectoryName(part))
+                    if ((File.Exists(part) || Directory.Exists(part)) &&
+                        (File.GetAttributes(part) & FileAttributes.ReparsePoint) != 0)
+                        throw new IOException("Cannot update through a linked folder or file.");
+                if (SameFile(src, dst)) continue;
+                Directory.CreateDirectory(Path.GetDirectoryName(dst));
+                if (File.Exists(dst))
+                {
+                    string old = Path.Combine(backup, rel);
+                    Directory.CreateDirectory(Path.GetDirectoryName(old));
+                    File.Replace(src, dst, old);
+                    undo.Push(() => File.Replace(old, dst, null));
+                }
+                else
+                {
+                    File.Move(src, dst);
+                    undo.Push(() => File.Delete(dst));
+                }
+            }
+            using (var key = Registry.CurrentUser.OpenSubKey(App.Key, true))
+                if (key != null) key.SetValue("DisplayVersion", App.Version);
+        }
+        catch
+        {
+            while (undo.Count > 0)
+            {
+                try { undo.Pop()(); } catch { cleanup = false; }
+            }
+            if (!cleanup) throw new IOException("Some files could not be restored. Keep the backup in " + backup);
+            throw;
+        }
+        finally
+        {
+            if (cleanup && Directory.Exists(work))
+                try { Directory.Delete(work, true); } catch (IOException) { }
+        }
+    }
+
+    void Register()
+    {
+        string ico = Path.Combine(Dir, "ManchesterRide.ico");
+        string unExe = Path.Combine(Dir, "Uninstall.exe");
         string game = Path.Combine(Dir, App.GameExe);
         if (!File.Exists(game)) throw new FileNotFoundException("The installer's game files are incomplete: " + App.GameExe + " is missing.");
         if (Desktop) App.Shortcut(App.DesktopLink, game, Dir, ico, "Open-world riding across Greater Manchester");

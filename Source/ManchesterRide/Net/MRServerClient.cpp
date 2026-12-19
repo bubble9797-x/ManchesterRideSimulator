@@ -11,6 +11,10 @@
 #include "World/MRWorldEnvironment.h"
 
 #include "Async/Async.h"
+#include "HttpModule.h"
+#include "Interfaces/IHttpRequest.h"
+#include "Interfaces/IHttpResponse.h"
+#include "Misc/MessageDialog.h"
 #include "Components/AudioComponent.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
@@ -221,6 +225,10 @@ void UMRServerClient::Fail(const FText& Why)
 
 void UMRServerClient::ResetSession()
 {
+	++UpdateGeneration;
+	UpdateRequestUntil = 0;
+	bCheckingOffer = false;
+	bUpdVerifying = false;
 	for (TPair<uint16, FMRServerRider>& P : Riders) DestroyRider(P.Value);
 	Riders.Reset();
 	StopVoice();
@@ -328,6 +336,11 @@ void UMRServerClient::SendChat(const FString& Text)
 {
 	const FString S = Text.TrimStartAndEnd().Left(256);
 	if (S.IsEmpty() || !IsOnline()) return;
+	if (S.Equals(TEXT("/getupdate"), ESearchCase::IgnoreCase))
+	{
+		if (bCheckingOffer) return;
+		UpdateRequestUntil = FPlatformTime::Seconds() + 15.0;
+	}
 	FWriter W; W.U8(CChat); W.Str(Utf8(S));
 	Link->SendReliable(W.B);
 }
@@ -351,6 +364,7 @@ void UMRServerClient::HandleMessage(const std::vector<uint8_t>& M)
 	{
 	case SLoginResult:
 	{
+		if (State != EMRServerState::LoggingIn || bCheckingOffer) break;
 		const uint8 Code = R.U8();
 		const FText Msg = T(R.Str());
 		if (Code == LoginOK)
@@ -375,13 +389,7 @@ void UMRServerClient::HandleMessage(const std::vector<uint8_t>& M)
 		}
 		else if (Code == LoginNeedUpdate)
 		{
-			const FString Ver = FromUtf8(R.Str());
-			const uint32 Build = R.U32();
-			const uint64 Size = R.U64();
-			const uint8_t* Sha = R.Raw(32);
-			const uint32 Chunk = R.U32();
-			if (R.bBad || !Sha || Size == 0 || Chunk == 0) { Fail(LOCTEXT("BadUpdate", "The server offered a broken update.")); return; }
-			StartDownload(Ver, Build, Size, Sha, Chunk);
+			CheckOffer(R);
 		}
 		else
 		{
@@ -493,7 +501,13 @@ void UMRServerClient::HandleMessage(const std::vector<uint8_t>& M)
 		break;
 	}
 	case SUpdate:
-		// The server already says so in chat; nothing else to do until the next join.
+		// Short announcements never trigger a download. Only accept a full reply
+		// to this player's recent /getupdate command.
+		if (IsOnline() && !bCheckingOffer && UpdateRequestUntil > FPlatformTime::Seconds() && R.Left() >= 50)
+		{
+			UpdateRequestUntil = 0;
+			CheckOffer(R);
+		}
 		break;
 	case SFileChunk:
 	{
@@ -705,6 +719,63 @@ void UMRServerClient::PlayVoice(FMRServerRider& Rd, const uint8_t* Data, int32 L
 // Game update, downloaded from the server over the same link
 // ---------------------------------------------------------------------------
 
+void UMRServerClient::CheckOffer(FReader& R)
+{
+	const FString Version = FromUtf8(R.Str());
+	const uint32 Build = R.U32();
+	const uint64 Size = R.U64();
+	const uint8_t* Sha = R.Raw(32);
+	const uint32 Chunk = R.U32();
+	if (R.bBad || R.Left() || !Sha || Build <= MR_GAME_BUILD || Size <= 88 ||
+		Size > (8ull << 30) || Chunk != 1024 || Version.IsEmpty() || Version.Len() > 52)
+	{
+		Fail(LOCTEXT("BadUpdate", "Invalid update offer. No files were installed."));
+		return;
+	}
+
+	// A multiplayer host can supply bytes, but only the project's main branch
+	// can authorize their exact hash and length for this build.
+	const TArray<uint8> Hash(Sha, 32);
+	const FString Digest = BytesToHex(Sha, 32);
+	const FString Expected = FString::Printf(TEXT("%u %llu %s"), Build, Size, *Digest);
+	const FString URL = FString::Printf(TEXT("https://raw.githubusercontent.com/bubble9797-x/ManchesterRideSimulator/main/updates/%u.sha256"), Build);
+	const uint64 Generation = ++UpdateGeneration;
+	bCheckingOffer = true;
+	StatusText = LOCTEXT("CheckingPublisher", "Checking the game update with the publisher...");
+	auto Request = FHttpModule::Get().CreateRequest();
+	Request->SetURL(URL);
+	Request->SetVerb(TEXT("GET"));
+	Request->SetTimeout(12.f);
+	Request->OnProcessRequestComplete().BindWeakLambda(this,
+		[this, Generation, Build, Size, Version, Chunk, Hash, Expected](FHttpRequestPtr, FHttpResponsePtr Response, bool bSuccess)
+	{
+		if (Generation != UpdateGeneration || !bCheckingOffer) return;
+		if (!bSuccess || !Response.IsValid() || Response->GetResponseCode() != 200 ||
+			Response->GetContent().Num() > 128 ||
+			!Response->GetContentAsString().TrimStartAndEnd().Equals(Expected, ESearchCase::IgnoreCase))
+		{
+			Fail(LOCTEXT("Unapproved", "The publisher could not verify this build. Nothing was installed."));
+			return;
+		}
+		const FText Question = FText::Format(LOCTEXT("ConfirmUpdate",
+			"Download Manchester Ride build {0} ({1} MB) and restart the game? Your profile will be kept."),
+			FText::AsNumber(Build), FText::AsNumber((Size + 1048575) / 1048576));
+		const bool bAccept = FMessageDialog::Open(EAppMsgType::YesNo, Question) == EAppReturnType::Yes;
+		if (Generation != UpdateGeneration) return;
+		bCheckingOffer = false;
+		if (!bAccept)
+		{
+			if (!IsOnline()) Disconnect();
+			else StatusText = LOCTEXT("SkippedUpdate", "Update skipped. Type /getupdate when ready.");
+			return;
+		}
+		ResetSession();
+		StartDownload(Version, Build, Size, Hash.GetData(), Chunk);
+	});
+	if (!Request->ProcessRequest() && bCheckingOffer)
+		Fail(LOCTEXT("UpdateUnavailable", "Could not contact the publisher. No update installed."));
+}
+
 void UMRServerClient::StartDownload(const FString& Version, uint32 Build, uint64 Size, const uint8_t* Sha, uint32 ChunkSize)
 {
 	CloseDownload(false);
@@ -727,7 +798,7 @@ void UMRServerClient::StartDownload(const FString& Version, uint32 Build, uint64
 	UpdHave = UpdNextReq = 0;
 	UpdReceivedBytes = UpdRateBytes = 0;
 	UpdWindow = 64.0;
-	UpdStart = UpdRateT = FPlatformTime::Seconds();
+	LastChunkTime = UpdStart = UpdRateT = FPlatformTime::Seconds();
 	UpdRate = 0.0;
 	bUpdVerifying = false;
 	State = EMRServerState::Updating;
@@ -738,6 +809,11 @@ void UMRServerClient::StartDownload(const FString& Version, uint32 Build, uint64
 void UMRServerClient::TickDownload(double Now)
 {
 	if (!UpdFile || bUpdVerifying) return;
+	if (Now - LastChunkTime > 45.0)
+	{
+		Fail(LOCTEXT("UpdateStalled", "The transfer stopped. Rejoin to try again. Your installation is unchanged."));
+		return;
+	}
 	const double Timeout = FMath::Max(0.4, Link->GetRttMs() * 4.0 / 1000.0);
 	std::vector<uint32_t> Req;
 	for (TPair<uint32, double>& O : UpdOutstanding)
@@ -771,6 +847,7 @@ void UMRServerClient::OnChunk(uint32 Index, const uint8_t* Data, int32 Len)
 	const int64 Expect = FMath::Min<int64>(UpdChunk, UpdSize - Off);
 	if (Len != Expect) return;
 	if (!UpdFile->Seek(Off) || !UpdFile->Write(Data, Len)) { Fail(LOCTEXT("DiskFull", "Couldn't write the update (is the disk full?).")); return; }
+	LastChunkTime = FPlatformTime::Seconds();
 	UpdGot[int32(Index)] = true;
 	UpdOutstanding.Remove(Index);
 	++UpdHave;
@@ -790,7 +867,8 @@ void UMRServerClient::FinishDownload()
 	uint8 Want[32];
 	FMemory::Memcpy(Want, UpdSha, 32);
 	TWeakObjectPtr<UMRServerClient> WeakThis(this);
-	Async(EAsyncExecution::Thread, [WeakThis, Path, Want]()
+	const uint64 Generation = UpdateGeneration;
+	Async(EAsyncExecution::Thread, [WeakThis, Path, Want, Generation]()
 	{
 		bool bOk = false;
 		if (TUniquePtr<FArchive> Ar = TUniquePtr<FArchive>(IFileManager::Get().CreateFileReader(*Path)))
@@ -806,14 +884,14 @@ void UMRServerClient::FinishDownload()
 				H.Update(Buf.GetData(), size_t(N));
 				Left -= N;
 			}
-			uint8 Got[32];
+			uint8 Got[32] = {};
 			H.End(Got);
-			bOk = FMemory::Memcmp(Got, Want, 32) == 0;
+			bOk = !Ar->IsError() && FMemory::Memcmp(Got, Want, 32) == 0;
 		}
-		AsyncTask(ENamedThreads::GameThread, [WeakThis, Path, bOk]()
+		AsyncTask(ENamedThreads::GameThread, [WeakThis, Path, bOk, Generation]()
 		{
 			UMRServerClient* Self = WeakThis.Get();
-			if (!Self) return;
+			if (!Self || Self->UpdateGeneration != Generation || !Self->bUpdVerifying) return;
 			Self->bUpdVerifying = false;
 			if (!bOk)
 			{

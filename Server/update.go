@@ -30,6 +30,14 @@ type Update struct {
 	f       *os.File
 }
 
+func (u *Update) writeOffer(w *W) {
+	w.Str(u.Version)
+	w.U32(u.Build)
+	w.U64(uint64(u.Size))
+	w.Bytes(u.Sha[:])
+	w.U32(ChunkSize)
+}
+
 func readSetupVersion(f *os.File, size int64) (uint32, string, error) {
 	if size < 24+64 {
 		return 0, "", errors.New("file too small to be the game installer")
@@ -47,6 +55,11 @@ func readSetupVersion(f *os.File, size int64) (uint32, string, error) {
 	}
 	build := binary.LittleEndian.Uint32(tail[8:12])
 	ver := string(bytes.TrimRight(tail[12:64], "\x00"))
+	offset := binary.LittleEndian.Uint64(tail[72:80])
+	length := binary.LittleEndian.Uint64(tail[80:])
+	if build == 0 || ver == "" || offset == 0 || offset >= uint64(size-88) || length != uint64(size-88)-offset || size > 8<<30 {
+		return 0, "", errors.New("invalid installer version, size or payload boundaries")
+	}
 	return build, ver, nil
 }
 

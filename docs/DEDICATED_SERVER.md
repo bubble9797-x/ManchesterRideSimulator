@@ -41,11 +41,19 @@ the listen-server design), and adds accounts, chat, voice and updates.
   `MRPAYLD2` trailer. A game with a lower build gets `LoginNeedUpdate`, pulls 1 KB chunks with a
   sliding window, checks the SHA-256, and runs `Setup.exe /update`.
 
-## Releasing an update
+## Distributing a Windows game update
 
-1. Bump `MR_GAME_BUILD` (and `MR_GAME_VERSION`) in `MRVersion.h`.
-2. `Tools\package_game.bat`, then `Tools\installer\make_installer.bat`.
-3. Copy `Saved\Installer\ManchesterRide-Setup.exe` into the server's `updates/` folder and type `update`.
+1. Increase `MR_GAME_BUILD` and `MR_GAME_VERSION` in `MRVersion.h` for each build. Run `Build-Windows.cmd` and test the resulting package locally.
+2. The installer builder writes `Saved/Installer/<build>.sha256` containing the build, byte length and SHA-256 of the exact EXE. After owner approval, publish that record alone at `updates/<build>.sha256` on the official repository's main branch. Keep the EXE out of Git. The client reads this file over HTTPS before accepting a download. A missing or mismatched record blocks it.
+3. Copy the approved EXE into the server data directory under `updates/`. Transfer with a temporary extension, then rename it to a unique .exe name. The relay selects the most recently modified installer at startup or on `update push`. Remove withdrawn files from the directory before restarting.
+4. Run `update push` in the server console or `/update push` as an in-game operator. Check `update status`. To stop offering updates for the current session, use `update off`.
+5. Online riders on build 3 or newer can type `/getupdate` to request the offer without leaving first. Older clients must reconnect. Players joining on an outdated build get an offer at login. Use only trusted servers with legacy clients, which lack the independent publisher check.
+
+Build 3 checks the publisher record, asks the player to confirm, downloads the full installer over UDP and checks its SHA-256. The Windows updater stages files, skips identical files, keeps player saves, attempts rollback on file errors and starts the game with `-JoinServer`. Automatic rejoining needs a saved login. Keep enough free space for the download and extracted files. This updater does not prune obsolete files. A release that removes or renames cooked assets needs a migration plan.
+
+## Continuous hosting
+
+See [the Linux service guide](../Tools/server/linux/README.md) for persistent data and automatic restarts on an existing x86-64 VM. The service cannot prevent a hosting provider from suspending a VM.
 
 Bump `ProtoVersion` in both `protocol.go` and `MRServerLink.h` only when the wire format changes:
 older games are then refused at the handshake with a "network protocol" message.
