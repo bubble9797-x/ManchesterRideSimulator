@@ -16,7 +16,7 @@ namespace
 		W = FVector::CrossProduct(D, U);
 	}
 
-	int32 AddV(FMRMeshSection& S, const FVector& P, const FVector& N)
+	int32 VehicleAddV(FMRMeshSection& S, const FVector& P, const FVector& N)
 	{
 		S.V.Add(P);
 		S.N.Add(N);
@@ -24,7 +24,7 @@ namespace
 	}
 
 	// Unreal treats (P1 - P2) ^ (P0 - P2) as the front face; orient each triangle along its vertex normals.
-	void AddTri(FMRMeshSection& S, int32 A, int32 B, int32 C)
+	void VehicleAddTri(FMRMeshSection& S, int32 A, int32 B, int32 C)
 	{
 		const FVector F = FVector::CrossProduct(S.V[B] - S.V[C], S.V[A] - S.V[C]);
 		const FVector Want = S.N[A] + S.N[B] + S.N[C];
@@ -32,10 +32,10 @@ namespace
 		S.T.Add(A); S.T.Add(B); S.T.Add(C);
 	}
 
-	void Quad(FMRMeshSection& S, int32 A, int32 B, int32 C, int32 D)
+	void VehicleQuad(FMRMeshSection& S, int32 A, int32 B, int32 C, int32 D)
 	{
-		AddTri(S, A, B, C);
-		AddTri(S, A, C, D);
+		VehicleAddTri(S, A, B, C);
+		VehicleAddTri(S, A, C, D);
 	}
 
 	FVector Circ(float A) { return FVector(FMath::Cos(A), 0.f, FMath::Sin(A)); } // unit vector in the XZ (wheel) plane
@@ -51,10 +51,10 @@ namespace
 			for (int32 i = 0; i <= Seg; ++i)
 			{
 				const FVector Dir = Circ(FMath::Lerp(A0, A1, static_cast<float>(i) / Seg));
-				AddV(S, C + Dir * Rf - FVector(0, Width * 0.5f, 0), Dir * Sgn);
-				AddV(S, C + Dir * Rf + FVector(0, Width * 0.5f, 0), Dir * Sgn);
+				VehicleAddV(S, C + Dir * Rf - FVector(0, Width * 0.5f, 0), Dir * Sgn);
+				VehicleAddV(S, C + Dir * Rf + FVector(0, Width * 0.5f, 0), Dir * Sgn);
 			}
-			for (int32 i = 0; i < Seg; ++i) Quad(S, Base + 2 * i, Base + 2 * i + 1, Base + 2 * i + 3, Base + 2 * i + 2);
+			for (int32 i = 0; i < Seg; ++i) VehicleQuad(S, Base + 2 * i, Base + 2 * i + 1, Base + 2 * i + 3, Base + 2 * i + 2);
 		}
 	}
 
@@ -71,13 +71,13 @@ namespace
 		{
 			const float Ang = 2.f * PI * i / Sides;
 			const FVector Dir = U * FMath::Cos(Ang) + W * FMath::Sin(Ang);
-			AddV(S, A + Dir * R0, Dir);
-			AddV(S, B + Dir * R1, Dir);
+			VehicleAddV(S, A + Dir * R0, Dir);
+			VehicleAddV(S, B + Dir * R1, Dir);
 		}
 		for (int32 i = 0; i < Sides; ++i)
 		{
 			const int32 I0 = Base + 2 * i;
-			Quad(S, I0, I0 + 1, I0 + 3, I0 + 2);
+			VehicleQuad(S, I0, I0 + 1, I0 + 3, I0 + 2);
 		}
 	}
 }
@@ -100,14 +100,14 @@ namespace MRMeshKit
 			const FVector N = End == 0 ? -D : D;
 			const float R = End == 0 ? R0 : R1;
 			if (R <= 0.f) continue;
-			const int32 C = AddV(S, P, N);
+			const int32 C = VehicleAddV(S, P, N);
 			const int32 Ring = S.V.Num();
 			for (int32 i = 0; i <= Sides; ++i)
 			{
 				const float Ang = 2.f * PI * i / Sides;
-				AddV(S, P + (U * FMath::Cos(Ang) + W * FMath::Sin(Ang)) * R, N);
+				VehicleAddV(S, P + (U * FMath::Cos(Ang) + W * FMath::Sin(Ang)) * R, N);
 			}
-			for (int32 i = 0; i < Sides; ++i) AddTri(S, C, Ring + i, Ring + i + 1);
+			for (int32 i = 0; i < Sides; ++i) VehicleAddTri(S, C, Ring + i, Ring + i + 1);
 		}
 	}
 
@@ -139,7 +139,7 @@ namespace MRMeshKit
 				const float Cp = FMath::Cos(Ph), Sp = FMath::Sin(Ph);
 				const FVector P = Ctr + Rad * (Cp * MinorR) + Axis * (Sp * MinorR * MinorAxisScale);
 				const FVector N = (Rad * Cp + Axis * (Sp / FMath::Max(MinorAxisScale, 0.05f))).GetSafeNormal();
-				AddV(S, P, N);
+				VehicleAddV(S, P, N);
 			}
 		}
 		for (int32 i = 0; i < Seg; ++i)
@@ -147,7 +147,7 @@ namespace MRMeshKit
 			{
 				const int32 A = Base + i * (Sides + 1) + j;
 				const int32 B = Base + (i + 1) * (Sides + 1) + j;
-				Quad(S, A, B, B + 1, A + 1);
+				VehicleQuad(S, A, B, B + 1, A + 1);
 			}
 	}
 
@@ -165,15 +165,15 @@ namespace MRMeshKit
 			if (Rin > 0.f)
 			{
 				const int32 Base = S.V.Num();
-				for (int32 i = 0; i <= Seg; ++i) { AddV(S, Ctr + Dir(i) * Rin, N); AddV(S, Ctr + Dir(i) * Rout, N); }
-				for (int32 i = 0; i < Seg; ++i) Quad(S, Base + 2 * i, Base + 2 * i + 1, Base + 2 * i + 3, Base + 2 * i + 2);
+				for (int32 i = 0; i <= Seg; ++i) { VehicleAddV(S, Ctr + Dir(i) * Rin, N); VehicleAddV(S, Ctr + Dir(i) * Rout, N); }
+				for (int32 i = 0; i < Seg; ++i) VehicleQuad(S, Base + 2 * i, Base + 2 * i + 1, Base + 2 * i + 3, Base + 2 * i + 2);
 			}
 			else
 			{
-				const int32 Cv = AddV(S, Ctr, N);
+				const int32 Cv = VehicleAddV(S, Ctr, N);
 				const int32 Base = S.V.Num();
-				for (int32 i = 0; i <= Seg; ++i) AddV(S, Ctr + Dir(i) * Rout, N);
-				for (int32 i = 0; i < Seg; ++i) AddTri(S, Cv, Base + i, Base + i + 1);
+				for (int32 i = 0; i <= Seg; ++i) VehicleAddV(S, Ctr + Dir(i) * Rout, N);
+				for (int32 i = 0; i < Seg; ++i) VehicleAddTri(S, Cv, Base + i, Base + i + 1);
 			}
 		}
 		for (int32 Wall = 0; Wall < (Rin > 0.f ? 2 : 1); ++Wall)
@@ -183,10 +183,10 @@ namespace MRMeshKit
 			const int32 Base = S.V.Num();
 			for (int32 i = 0; i <= Seg; ++i)
 			{
-				AddV(S, C + Axis * H + Dir(i) * R, Dir(i) * Sgn);
-				AddV(S, C - Axis * H + Dir(i) * R, Dir(i) * Sgn);
+				VehicleAddV(S, C + Axis * H + Dir(i) * R, Dir(i) * Sgn);
+				VehicleAddV(S, C - Axis * H + Dir(i) * R, Dir(i) * Sgn);
 			}
-			for (int32 i = 0; i < Seg; ++i) Quad(S, Base + 2 * i, Base + 2 * i + 1, Base + 2 * i + 3, Base + 2 * i + 2);
+			for (int32 i = 0; i < Seg; ++i) VehicleQuad(S, Base + 2 * i, Base + 2 * i + 1, Base + 2 * i + 3, Base + 2 * i + 2);
 		}
 	}
 
@@ -200,8 +200,8 @@ namespace MRMeshKit
 				const FVector A = Ax[(K + 1) % 3] * Half[(K + 1) % 3];
 				const FVector B = Ax[(K + 2) % 3] * Half[(K + 2) % 3];
 				const FVector Ctr = C + N * Half[K];
-				const int32 V0 = AddV(S, Ctr - A - B, N), V1 = AddV(S, Ctr + A - B, N), V2 = AddV(S, Ctr + A + B, N), V3 = AddV(S, Ctr - A + B, N);
-				Quad(S, V0, V1, V2, V3);
+				const int32 V0 = VehicleAddV(S, Ctr - A - B, N), V1 = VehicleAddV(S, Ctr + A - B, N), V2 = VehicleAddV(S, Ctr + A + B, N), V3 = VehicleAddV(S, Ctr - A + B, N);
+				VehicleQuad(S, V0, V1, V2, V3);
 			}
 	}
 
@@ -228,7 +228,7 @@ namespace MRMeshKit
 				const FVector Unit(FMath::Sin(Phi) * FMath::Cos(Th), FMath::Sin(Phi) * FMath::Sin(Th), FMath::Cos(Phi));
 				const FVector P = Unit * Radii;
 				const FVector N = FVector(Unit.X / Radii.X, Unit.Y / Radii.Y, Unit.Z / Radii.Z).GetSafeNormal();
-				AddV(S, C + Q.RotateVector(P), Q.RotateVector(N));
+				VehicleAddV(S, C + Q.RotateVector(P), Q.RotateVector(N));
 			}
 		}
 		for (int32 r = 0; r < Rings; ++r)
@@ -236,7 +236,7 @@ namespace MRMeshKit
 			{
 				const int32 A = Base + r * (Seg + 1) + s;
 				const int32 B = Base + (r + 1) * (Seg + 1) + s;
-				Quad(S, A, B, B + 1, A + 1);
+				VehicleQuad(S, A, B, B + 1, A + 1);
 			}
 	}
 
