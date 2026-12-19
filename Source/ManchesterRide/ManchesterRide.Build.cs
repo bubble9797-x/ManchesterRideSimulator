@@ -34,7 +34,7 @@ public class ManchesterRide : ModuleRules
 		// Dedicated server link (Net/MRServerLink.cpp): Winsock, Windows CNG crypto, DPAPI for the saved login.
 		if (Target.Platform == UnrealTargetPlatform.Win64)
 		{
-			PublicSystemLibraries.AddRange(new string[] { "Ws2_32.lib", "Bcrypt.lib", "Crypt32.lib" });
+			PublicSystemLibraries.AddRange(new string[] { "Ws2_32.lib", "Bcrypt.lib", "Crypt32.lib", "Bthprops.lib" });
 		}
 
 		// Optional photoreal layer: only when Cesium for Unreal is installed in Plugins/CesiumForUnreal.

@@ -15,6 +15,8 @@ namespace EMRNetFlags
 		FrontGrounded = 1 << 2,
 		RearGrounded = 1 << 3,
 		Sliding = 1 << 4,
+		Standing = 1 << 6,
+		Burnout = 1 << 7,
 		OffRoad = 1 << 5, // rider stance: standing on the pegs off-road
 	};
 }

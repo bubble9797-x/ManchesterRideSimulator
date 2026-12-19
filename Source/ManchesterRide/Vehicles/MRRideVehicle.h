@@ -256,6 +256,10 @@ private:
 	// Display (shared by local and remote paths)
 	float DisplayPitch = 0.f, DisplayLean = 0.f, DisplaySteer = 0.f, DisplayAirYaw = 0.f;
 	float DisplayCompF = 0.f, DisplayCompR = 0.f, WheelSpin = 0.f;
+	FString LastDashText;
+	float BurnSpin = 0.f;
+	UPROPERTY(Transient) TArray<TObjectPtr<UStaticMeshComponent>> Sparks;
+	UPROPERTY(Transient) TObjectPtr<class UTextRenderComponent> DashText;
 
 	// Net send
 	float SendTimer = 0.f;

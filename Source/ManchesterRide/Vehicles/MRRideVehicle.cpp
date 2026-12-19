@@ -9,6 +9,9 @@
 #include "Vehicles/MRVehicleMeshBuilder.h"
 #include "Vehicles/MRRiderBuilder.h"
 #include "ProceduralMeshComponent.h"
+#include "Components/TextRenderComponent.h"
+#include "Vehicles/MRPhone.h"
+#include "Sim/VehicleCatalog.h"
 #include "Components/SpotLightComponent.h"
 #include "World/MRGeoWorld.h"
 #include "World/MRWorldEnvironment.h"
@@ -257,6 +260,9 @@ UStaticMeshComponent* AMRRideVehicle::AddPart(USceneComponent* Parent, UStaticMe
 
 void AMRRideVehicle::ClearVisuals()
 {
+	Sparks.Reset();
+	LastDashText.Reset();
+	if (DashText) { DashText->DestroyComponent(); DashText = nullptr; }
 	for (UStaticMeshComponent* C : VisualParts)
 	{
 		if (C) C->DestroyComponent();
@@ -322,6 +328,12 @@ void AMRRideVehicle::AddVehicleMesh(USceneComponent* Parent, const FMRPartMesh& 
 		MID->SetScalarParameterValue(TEXT("Roughness"), Rough);
 		MID->SetScalarParameterValue(TEXT("Emissive"), Emit);
 		MID->SetScalarParameterValue(TEXT("Kind"), Kind);
+		if (Kind == 1.f)
+		{
+			const auto& List = MRSim::FVehicleCatalog::All();
+			const auto* Entry = MRSim::FVehicleCatalog::Find(TCHAR_TO_UTF8(*VehicleId.ToString()));
+			if (Entry) MID->SetScalarParameterValue(TEXT("Livery"), float(1 + (Entry - List.data())));
+		}
 		MID->SetScalarParameterValue(TEXT("ClearCoat"), Coat);
 		PMC->SetMaterial(Section, MID);
 		++Section;
@@ -364,6 +376,39 @@ void AMRRideVehicle::BuildVisuals()
 		AddVehicleMesh(SwingPivotComp, Vis.Swingarm);
 	}
 	AddVehicleMesh(BodyPivot, Vis.Body);
+	if (Params.bRearFender)
+	{
+		const float Span = Params.Wheelbase * 100.f;
+		const FVector Tip(-0.38f * Span, 0, 0.82f * Span);
+		Beam(BodyPivot, FVector(0,0,Vis.Seat.Z), Tip, 4.f, PaintColor, 0);
+		AddPart(BodyPivot, CubeMesh, Tip, FRotator::ZeroRotator, FVector(4,12,2), FLinearColor::Gray, -1);
+		for (int32 i=0; i<10; ++i)
+		{
+			auto* Spark = AddPart(BodyPivot, CubeMesh, Tip, FRotator::ZeroRotator, FVector(6,0.55,0.55), FLinearColor::Yellow, -1);
+			auto* Glow = UMaterialInstanceDynamic::Create(SurfaceMaterial.Get(), this);
+			Glow->SetVectorParameterValue(TEXT("Color"), FLinearColor(1.f,0.23f+i*0.045f,0.02f));
+			Glow->SetScalarParameterValue(TEXT("Emissive"), 12.f);
+			Spark->SetMaterial(0, Glow);
+			Spark->SetCastShadow(false);
+			Spark->SetVisibility(false);
+			Sparks.Add(Spark);
+		}
+	}
+	if (Params.Category != MRSim::EVehicleCategory::EScooter)
+	{
+		const FVector Mount = Vis.Bars - FVector(Params.Wheelbase*100.f,0,0) + FVector(-3,0,5);
+		const FRotator Tilt(32,180,0);
+		AddPart(SteerPivot, CubeMesh, Mount, Tilt, FVector(1.5,15,8), FLinearColor(0.01f,0.03f,0.06f), -1);
+		DashText = NewObject<UTextRenderComponent>(this);
+		DashText->SetupAttachment(SteerPivot);
+		DashText->SetRelativeLocationAndRotation(Mount + Tilt.Vector(), Tilt);
+		DashText->SetHorizontalAlignment(EHTA_Center);
+		DashText->SetVerticalAlignment(EVRTA_TextCenter);
+		DashText->SetWorldSize(2.5f);
+		DashText->SetTextRenderColor(FColor(97,245,224));
+		DashText->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		DashText->RegisterComponent();
+	}
 	AddVehicleMesh(SteerPivot, Vis.Steer);
 	AddVehicleMesh(FrontLowers, Vis.FrontLowers);
 	AddVehicleMesh(RearWheel, Vis.RearWheel);
@@ -662,7 +707,7 @@ void AMRRideVehicle::UpdateRiderPose(float DeltaSeconds)
 	FootDownBlend = FMath::FInterpConstantTo(FootDownBlend, bStopped ? 1.f : 0.f, Dt, bStopped ? 2.6f : 4.f);
 
 	// Standing: off the seat on rough ground, over jumps and in the air ("attack position").
-	bool bWantStand = bStandTest;
+	bool bWantStand = bStandTest || (!bStopped && (bLocal ? Input.bStand : (NetFlags & EMRNetFlags::Standing) != 0));
 	if (!bRigStanding && !bStopped)
 	{
 		if (Cat == EVehicleCategory::DirtBike) bWantStand |= Spd > 2.5f && (bOffRoad || bAir);
@@ -1262,6 +1307,7 @@ FMRNetRideState AMRRideVehicle::PackState() const
 	S.RpmDiv64 = static_cast<uint8>(FMath::Clamp(FMath::RoundToInt(Sim.EngineRpm / 64.f), 0, 255));
 	S.Flags = static_cast<uint8>((Sim.bAirborne ? EMRNetFlags::Airborne : 0) | (Sim.bCrashed ? EMRNetFlags::Crashed : 0)
 		| (Sim.bFrontGrounded ? EMRNetFlags::FrontGrounded : 0) | (Sim.bRearGrounded ? EMRNetFlags::RearGrounded : 0)
+		| (Input.bStand ? EMRNetFlags::Standing : 0) | (Sim.bBurnout ? EMRNetFlags::Burnout : 0)
 		| (Sim.bRearSliding ? EMRNetFlags::Sliding : 0) | (bOnRoughGround ? EMRNetFlags::OffRoad : 0));
 	S.Timestamp = GetWorld()->GetTimeSeconds();
 	return S;
@@ -1412,11 +1458,45 @@ void AMRRideVehicle::UpdateVisualPose(float DeltaSeconds)
 	if (SteerPivot) SteerPivot->SetRelativeRotation(FRotator(0.f, FMath::RadiansToDegrees(DisplaySteer), 0.f));
 
 	const float Speed = GetSpeedMps();
+	const bool Burning = IsRemoteProxy() ? (LatestRemote.Flags & EMRNetFlags::Burnout) != 0 : Sim.bBurnout;
+	if (Burning) BurnSpin = FMath::Fmod(BurnSpin - 1950.f * DeltaSeconds, 360.f);
+	if (DashText)
+	{
+		FString Readout = Burning ? FString(TEXT("BURNOUT")) : FString::Printf(TEXT("%d MPH"), FMath::RoundToInt(FMath::Abs(Speed)*2.237f));
+		if (IsLocallyControlled() && MRPhone::Connected()) Readout += TEXT("\nBT PHONE");
+		if (Readout != LastDashText)
+		{
+			LastDashText = Readout;
+			DashText->SetText(FText::FromString(Readout));
+		}
+	}
+	if (Sparks.Num())
+	{
+		const FVector Tip = BodyPivot->GetComponentTransform().TransformPosition(FVector(-0.38f*L,0,0.82f*L));
+		const FVector Up = GetActorUpVector();
+		FHitResult Hit;
+		const bool bScraping = IsRemoteProxy()
+			? (LatestRemote.Flags & (EMRNetFlags::RearGrounded | EMRNetFlags::Crashed | EMRNetFlags::Airborne)) == EMRNetFlags::RearGrounded
+			: Sim.bRearGrounded && !Sim.bCrashed && !Sim.bAirborne;
+		const bool Touch = bScraping && P > 0.8f && Speed > 1.f &&
+			GetWorld()->LineTraceSingleByChannel(Hit,Tip+Up*12,Tip-Up*3,ECC_Visibility,FCollisionQueryParams(SCENE_QUERY_STAT(MRScrape),false,this));
+		for (int32 i=0; i<Sparks.Num(); ++i)
+		{
+			Sparks[i]->SetVisibility(Touch);
+			if (!Touch) continue;
+			const float Age = FMath::Frac(GetWorld()->GetTimeSeconds()*(5.f+i*0.21f)+i*0.37f);
+			const FVector Trail = FVector::VectorPlaneProject(
+				-GetActorForwardVector()*(30.f+4*i) + GetActorRightVector()*(i-4.5f)*5, Hit.ImpactNormal);
+			const float Rise = 30.f + 9.f*(i%4);
+			Sparks[i]->SetWorldLocationAndRotation(Hit.ImpactPoint+Trail*Age+Hit.ImpactNormal*(1+Rise*Age*(1-Age)),
+				(Trail+Hit.ImpactNormal*Rise*(1-2*Age)).Rotation());
+		}
+	}
 	WheelSpin = FMath::Fmod(WheelSpin - FMath::RadiansToDegrees(Speed / FMath::Max(0.1f, Params.WheelRadiusRear)) * DeltaSeconds, 360.f);
 	if (RearWheel)
 	{
 		RearWheel->SetRelativeLocation(FVector(0.f, 0.f, (Params.WheelRadiusRear + DisplayCompR) * 100.f));
-		RearWheel->SetRelativeRotation(FRotator(WheelSpin, 0.f, 0.f));
+		RearWheel->SetRelativeRotation(FRotator(WheelSpin + BurnSpin, 0.f, 0.f));
 	}
 	if (FrontWheel)
 	{

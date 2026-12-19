@@ -42,6 +42,7 @@ public:
 	UPROPERTY() TObjectPtr<UInputAction> Balance;
 	UPROPERTY() TObjectPtr<UInputAction> Wheelie;
 	UPROPERTY() TObjectPtr<UInputAction> Hop;
+	UPROPERTY() TObjectPtr<UInputAction> Stand;
 	UPROPERTY() TObjectPtr<UInputAction> Clutch;
 	UPROPERTY() TObjectPtr<UInputAction> GearUp;
 	UPROPERTY() TObjectPtr<UInputAction> GearDown;

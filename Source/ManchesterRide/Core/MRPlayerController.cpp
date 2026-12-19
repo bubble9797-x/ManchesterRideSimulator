@@ -1,4 +1,5 @@
 #include "Core/MRPlayerController.h"
+#include "Vehicles/MRPhone.h"
 
 #include "ManchesterRide.h"
 #include "Core/MRGameInstance.h"
@@ -630,6 +631,8 @@ void AMRPlayerController::UpdateRidingInput(float DeltaTime)
 		In.Balance = FMath::Clamp(Axis(C->Balance), -1.f, 1.f);
 		In.Clutch = FMath::Clamp(Axis(C->Clutch), 0.f, 1.f);
 		In.bWheelie = Button(C->Wheelie);
+		if (WasInputKeyJustPressed(EKeys::F8)) MRPhone::OpenSettings();
+		In.bStand = Button(C->Stand);
 		In.bHop = Button(C->Hop);
 		bPlayerListHeld = Button(C->PlayerList);
 

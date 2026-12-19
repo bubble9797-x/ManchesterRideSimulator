@@ -510,6 +510,14 @@ float r = lerp(Roughness, Roughness * 0.35, saturate(ClearCoat)); // lacquered: 
 float h = 0.0;
 if (kind < 0.5) {
 } else if (kind < 1.5) {       // paint: orange peel under the lacquer, metal flake, slight flop in the colour
+    if (Livery > 0.0) {
+        float phase = frac(Livery * 0.618034);
+        float u = frac((p.x + (phase * 1.8 - 0.9) * p.z + abs(p.y)*0.32) / (14 + fmod(Livery,19)) + phase);
+        float3 accent = 0.48 + 0.46*cos(6.283185*(phase + float3(0,0.33,0.67)));
+        c = lerp(c, accent, 1-smoothstep(0.13,0.15,abs(u-0.23)));
+        c = lerp(c, float3(0.94,0.95,1), 1-smoothstep(0.013,0.025,abs(u-0.44)));
+        c *= lerp(1.0,0.16,smoothstep(0.6,0.62,u)*(1-smoothstep(0.74,0.76,u)));
+    }
     h += R.V3(p / 0.6) * 0.004;
     c *= lerp(0.97, 1.03, R.F3(p / 30.0));
     float fl = step(0.9, R.H3(floor(p / 0.05))) * R.Fade(0.1, fw);
@@ -545,9 +553,10 @@ col = vector(m, 'Color', (0.5, 0.5, 0.5, 1), -900, 0)
 met = scalar(m, 'Metallic', 0.0, -900, 100)
 rough = scalar(m, 'Roughness', 0.5, -900, 200)
 emi = scalar(m, 'Emissive', 0.0, -900, 300)
+livery = scalar(m, 'Livery', 0.0, -900, 800)
 kind = scalar(m, 'Kind', 0.0, -900, 400)
 cc = scalar(m, 'ClearCoat', 0.0, -900, 500)
-ins = rider_inputs(m, [('Color', col, ''), ('Roughness', rough, ''), ('Kind', kind, ''), ('ClearCoat', cc, '')])
+ins = rider_inputs(m, [('Color', col, ''), ('Roughness', rough, ''), ('Kind', kind, ''), ('Livery', livery, ''), ('ClearCoat', cc, '')])
 base = custom(m, SURF_COMMON + 'return c;', ins, F3, -400, 0)
 rgh = custom(m, SURF_COMMON + 'return r;', ins, F1, -400, 250)
 normal_out(m, SURF_COMMON + NORMAL_FROM_H, ins)

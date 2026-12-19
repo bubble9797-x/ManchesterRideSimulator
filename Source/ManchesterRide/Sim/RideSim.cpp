@@ -287,6 +287,19 @@ namespace MRSim
 		{
 			// --- Wheelie side: rotation about the rear contact ---
 			const float Th = S.Pitch;
+			// The rear guard ends 38 cm aft and 82 cm up per metre of wheelbase.
+			const float Tail = 0.38f * P.Wheelbase;
+			const float Rise = 0.82f * P.Wheelbase - P.Rear.RestLength;
+			const float Stop = std::atan2(Rise,Tail) + std::asin(Clamp(
+				(P.Rear.RestLength - S.CompressionRear) / std::sqrt(Tail*Tail + Rise*Rise), 0.f, 1.f));
+			if (P.bRearFender && S.bRearGrounded &&
+				((In.bWheelie && In.Balance > 0.65f && S.Speed > 1.f) || Th > Stop - 0.08f))
+			{
+				const bool Hold = In.bWheelie && In.Balance > 0.65f && S.Speed > 1.f && In.RearBrake < 0.2f;
+				S.Pitch = MoveTowards(Th, Hold ? Stop : 0.f, Dt * (Hold ? 1.5f : 2.4f));
+				S.PitchRate = Hold || S.Pitch <= 0.f ? 0.f : -2.4f;
+				return;
+			}
 			const float IRear = M * (K2 + Ar * Ar + H * H);
 			float Tau = M * LongAccel * (Ar * std::sin(Th) + H * std::cos(Th))
 				- M * Gravity * (Ar * std::cos(Th) - H * std::sin(Th))
@@ -390,6 +403,7 @@ namespace MRSim
 		const float M = P.Mass;
 
 		// ---------------- Crashed: slide to a halt; the pawn handles respawn ----------------
+		S.bBurnout = false;
 		if (S.bCrashed)
 		{
 			S.CrashTimer += Dt;
@@ -545,6 +559,10 @@ namespace MRSim
 		const float ResistDv = (BrakeF + BrakeR + Rolling + FootStop) / M * Dt; // always opposes motion
 		V = std::fabs(V) <= ResistDv ? 0.f : V - Sign(V) * ResistDv;
 		// Filtered (~40 ms) so load transfer and pitch don't react to single-step spikes.
+		S.bBurnout = bGF && bGR && VAbs0 < 1.f && In.FrontBrake > 0.65f && In.Throttle > 0.7f
+			&& In.RearBrake < 0.1f && Drive > 0.f && !In.bWheelie && !In.bHop
+			&& (P.Category == EVehicleCategory::Motorcycle || P.Category == EVehicleCategory::DirtBike);
+		if (S.bBurnout) { V = 0.f; S.bRearSliding = true; }
 		const float RawAccel = (V - S.Speed) / Dt;
 		S.LongAccel += (RawAccel - S.LongAccel) * std::min(1.f, Dt / 0.04f);
 		S.Speed = V;
@@ -647,13 +665,17 @@ namespace MRSim
 			if (In.bHop)
 			{
 				S.bHopPrimed = true;
+				S.HopCharge = std::min(1.f, S.HopCharge + Dt / 0.55f);
 			}
 			else if (S.bHopPrimed)
 			{
 				S.bHopPrimed = false;
-				if (P.Wheelie.BunnyHopSpeed > 0.f)
+				const float Launch = P.Category == EVehicleCategory::EScooter ? P.Wheelie.BunnyHopSpeed :
+					std::max(2.6f, P.Wheelie.BunnyHopSpeed) + 1.8f * S.HopCharge;
+				S.HopCharge = 0.f;
+				if (Launch > 0.f)
 				{
-					S.VerticalSpeed = std::max(S.VerticalSpeed, 0.f) + P.Wheelie.BunnyHopSpeed;
+					S.VerticalSpeed = std::max(S.VerticalSpeed, 0.f) + Launch;
 					S.PitchRate += 1.2f; // front comes up first
 				}
 			}
@@ -661,7 +683,8 @@ namespace MRSim
 		else
 		{
 			S.VerticalSpeed -= Gravity * Dt;
-			if (!In.bHop) S.bHopPrimed = false;
+			S.bHopPrimed = false;
+			S.HopCharge = 0.f;
 		}
 
 		R.Forward = S.Speed * Dt;
