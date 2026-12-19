@@ -12,13 +12,14 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 	"time"
 )
 
 func main() {
-	dirFlag := flag.String("dir", "", "server folder (default: the folder this program is in)")
+	dirFlag := flag.String("dir", "", "server data directory (Windows: local app data for new installs, otherwise beside the program)")
 	portFlag := flag.Int("port", 0, "UDP port (overrides server-port in server.properties)")
 	flag.Parse()
 
@@ -27,6 +28,15 @@ func main() {
 		exe, err := os.Executable()
 		if err == nil {
 			dir = filepath.Dir(exe)
+			// Retain old portable installations. Keep new Windows accounts,
+			// keys and logs outside the replaceable application folder.
+			if runtime.GOOS == "windows" && os.Getenv("LOCALAPPDATA") != "" {
+				if _, cfgErr := os.Stat(filepath.Join(dir, "server.properties")); os.IsNotExist(cfgErr) {
+					if _, keyErr := os.Stat(filepath.Join(dir, "server-identity.key")); os.IsNotExist(keyErr) {
+						dir = filepath.Join(os.Getenv("LOCALAPPDATA"), "ManchesterRideServer")
+					}
+				}
+			}
 		} else {
 			dir = "."
 		}
@@ -77,6 +87,9 @@ func main() {
 		started: time.Now(), weather: -1, hours: -1, fails: map[string][]time.Time{}, port: port}
 
 	Info("Listening on UDP %s (point your Playit.gg UDP tunnel at port %d)", conn.LocalAddr(), port)
+	if addr.IP.IsLoopback() {
+		Info("Playit target: %s, one UDP port, proxy protocol off. Players use the public tunnel address.", conn.LocalAddr())
+	}
 	Info("Server key fingerprint: %s", fingerprint(pub))
 	if len(store.Ops) == 0 {
 		Info("No operators yet. Join from the game to make your account, then type: op <yourname>")

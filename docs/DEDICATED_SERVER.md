@@ -1,10 +1,14 @@
 # Dedicated server
 
 The game's **Multiplayer** screen joins one always-on server (`DedicatedServer` in `Config/DefaultGame.ini`,
-default `209.25.141.16:38420`, a Playit.gg UDP tunnel to port 9010 on the host's Debian PC).
+default `209.25.141.16:38420`, the previous Playit.gg allocation, which needs verification before use).
 
 The old ways (host a listen session / join by address, Unreal replication) are still under
 *Multiplayer > Other ways to play*.
+
+## Windows 10 and Playit.gg
+
+Run `Tools\server\build_windows_server.bat` with Go 1.24+ to build and test the Windows x64 relay. Open `Saved\Server\windows\ManchesterServer.exe` on the host. The [Windows setup guide](../Tools/server/windows/README.txt) covers the loopback-only default, migration from Linux, free UDP tunnel and operator commands. Use the allocated public address and port in `DedicatedServer` once verified. To override it locally use `-Server=127.0.0.1:9010`.
 
 ## Why it isn't an Unreal dedicated server
 
@@ -63,3 +67,7 @@ older games are then refused at the handshake with a "network protocol" message.
 `-Server=127.0.0.1:9011` points the game at a local server.
 `-ServerLogin=name:password [-ServerRegister]` logs in at start.
 `-UserDir=<folder>` keeps the test's profile and saved login away from the real one.
+
+### Windows relay integration test
+
+With UDP 9010 free, run `Tools\server\build_windows_server.bat`, then `Tools\server\build_linktest.bat` and `pwsh -File Tools/server/test_windows_server.ps1`. Two protocol clients exchange rider states and synthetic voice packets. The test checks account and identity persistence, then downloads a disposable fixture through both the online command and the older login path. It never runs the fixture. Test data remains under the ignored `Saved/Server/test` folder.

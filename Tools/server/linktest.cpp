@@ -2,7 +2,9 @@
 //   linktest <host> <port> <name> <password> register|login|token <seconds> [chat text]
 // Logs in, sends ride states at 30 Hz and a little fake voice, prints what it receives, and if the server
 // offers a game update it downloads it and checks the SHA-256 (the same way the game does).
+#ifndef MR_LINK_STANDALONE
 #define MR_LINK_STANDALONE
+#endif
 #include "../../Source/ManchesterRide/Net/MRServerLink.h"
 #include <chrono>
 #include <cstdio>
@@ -29,6 +31,18 @@ int main(int argc, char** argv)
 	bool bDownloading = false; uint64_t Size = 0; uint32_t Chunk = 1024, NumChunks = 0, Have = 0; uint8_t Sha[32];
 	std::vector<uint8_t> File; std::vector<uint8_t> Got; std::map<uint32_t, double> Outstanding; uint32_t NextReq = 0; double Window = 64;
 	std::string Token;
+	const bool WaitForPush = Chat == "--wait-for-update";
+	auto BeginTransfer = [&](FReader& R) {
+		if (bDownloading) return false;
+		const std::string Ver = R.Str(); const uint32_t Build = R.U32(); Size = R.U64();
+		const auto* Digest = R.Raw(32); Chunk = R.U32();
+		if (!Digest || R.bBad || Size == 0 || Size > (1ull << 30) || Chunk != 1024) return false;
+		memcpy(Sha, Digest, 32);
+		NumChunks = uint32_t((Size + Chunk - 1) / Chunk);
+		printf("  update %s build %u size %llu chunks %u\n", Ver.c_str(), Build, (unsigned long long)Size, NumChunks);
+		File.assign(Size, 0); Got.assign(NumChunks, 0); bDownloading = true; T0 = Now();
+		return true;
+	};
 
 	while (Now() - T0 < Secs)
 	{
@@ -57,18 +71,15 @@ int main(int argc, char** argv)
 					const uint16_t Id = R.U16(); const std::string N = R.Str(); Token = R.Str(); const uint8_t Op = R.U8();
 					const std::string Motd = R.Str(), SName = R.Str(); const uint16_t Max = R.U16();
 					printf("  id %d name %s op %d token %s motd '%s' server '%s' max %d\n", Id, N.c_str(), Op, Token.empty() ? "(kept)" : "(new)", Motd.c_str(), SName.c_str(), Max);
-					if (!Token.empty()) { FILE* F = fopen((Name + ".token").c_str(), "wb"); fputs(Token.c_str(), F); fclose(F); }
+					// Keep test tokens in memory. No player credentials belong in the checkout.
 					bIn = true;
 					FWriter W; W.U8(CLook); W.Str("bmx_street"); W.U32(0xff0000ff); W.U32(0xff00ff00); W.U32(0xffffffff); W.Str("abc");
 					L.SendReliable(W.B);
-					if (!Chat.empty()) { FWriter C; C.U8(CChat); C.Str(Chat); L.SendReliable(C.B); }
+					if (!Chat.empty() && !WaitForPush) { FWriter C; C.U8(CChat); C.Str(Chat); L.SendReliable(C.B); }
 				}
 				else if (Code == LoginNeedUpdate)
 				{
-					const std::string Ver = R.Str(); const uint32_t Build = R.U32(); Size = R.U64(); memcpy(Sha, R.Raw(32), 32); Chunk = R.U32();
-					NumChunks = uint32_t((Size + Chunk - 1) / Chunk);
-					printf("  update %s build %u size %llu chunks %u\n", Ver.c_str(), Build, (unsigned long long)Size, NumChunks);
-					File.assign(Size, 0); Got.assign(NumChunks, 0); bDownloading = true; T0 = Now();
+					if (!BeginTransfer(R)) return 5;
 				}
 				break;
 			}
@@ -80,13 +91,25 @@ int main(int argc, char** argv)
 			case SVoice: ++Voices; break;
 			case STeleport: { const uint8_t Md = R.U8(); const double A = R.F64(), B = R.F64(), C = R.F64(); printf("teleport mode %d %.4f %.4f %.1f\n", Md, A, B, C); break; }
 			case SEnv: { const int8_t Wt = int8_t(R.U8()); const float H = R.F32(); printf("env weather %d hours %.2f\n", Wt, H); break; }
-			case SUpdate: { const std::string V = R.Str(); printf("update notice %s build %u\n", V.c_str(), R.U32()); break; }
+			case SUpdate:
+			{
+				if (WaitForPush && R.Left() >= 50)
+				{
+					if (!BeginTransfer(R)) return 5;
+				}
+				else if (WaitForPush)
+				{
+					printf("received update notice, requesting /getupdate\n");
+					FWriter C; C.U8(CChat); C.Str("/getupdate"); L.SendReliable(C.B);
+				}
+				break;
+			}
 			case SFileChunk:
 			{
 				const uint32_t Idx = R.U32();
 				const size_t Len = R.Left();
 				const uint8_t* D = R.Raw(Len);
-				if (bDownloading && Idx < NumChunks && !Got[Idx] && D) { memcpy(&File[size_t(Idx) * Chunk], D, Len); Got[Idx] = 1; ++Have; Outstanding.erase(Idx); Window = std::min(1024.0, Window + 1.0 / 8); }
+				if (bDownloading && Idx < NumChunks && !Got[Idx] && D && Len == std::min<uint64_t>(Chunk, Size - uint64_t(Idx) * Chunk)) { memcpy(&File[size_t(Idx) * Chunk], D, Len); Got[Idx] = 1; ++Have; Outstanding.erase(Idx); Window = std::min(1024.0, Window + 1.0 / 8); }
 				break;
 			}
 			default: break;
@@ -129,5 +152,5 @@ int main(int argc, char** argv)
 	}
 	printf("done: got %d ride states, %d voice packets, rtt %.1f ms\n", States, Voices, L.GetRttMs());
 	L.Close(true);
-	return 0;
+	return bIn && !bDownloading && !WaitForPush ? 0 : 6;
 }
