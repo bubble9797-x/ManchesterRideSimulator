@@ -145,8 +145,10 @@ private:
 	TArray<TPair<FString, FVector>> Places;
 
 	float CellSizeCm = 25600.f;
-	float LoadRadiusCm = 70000.f;   // 700 m
-	float UnloadRadiusCm = 95000.f;
+	// Keep a broad ring of real road/building cells around the rider.  The old
+	// 700 m ring made long roads look empty before the next buildings streamed in.
+	float LoadRadiusCm = 110000.f;  // 1.1 km
+	float UnloadRadiusCm = 145000.f;
 	float StreamTimer = 0.f;
 	float StatTimer = 0.f;
 	int32 StatFrames = 0;

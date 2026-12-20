@@ -93,6 +93,9 @@ public:
 	void SetCameraSensitivity(float In) { CameraSensitivity = In; }
 
 	UFUNCTION(BlueprintCallable, Category = "Vehicle") void RequestRespawn();
+	/** Toggles low-speed on-foot mode; G by default. */
+	void ToggleOnFoot();
+	bool IsOnFoot() const { return bOnFoot; }
 	/** Puts the rider on the ground at Where (Unreal cm), facing YawDeg, stopped. Used by the map's teleport-to-waypoint. */
 	void TeleportRider(const FVector2D& Where, float YawDeg);
 
@@ -146,6 +149,7 @@ protected:
 	FVector RigSeat = FVector::ZeroVector, RigBars = FVector::ZeroVector, RigFoot = FVector::ZeroVector, RigHead = FVector::ZeroVector, RigBB = FVector::ZeroVector;
 	float RigCrankL = 17.f, RigPedalY = 13.f, RigFootHalf = 14.f, RigGearRatio = 2.6f;
 	bool bRigStanding = false;
+	bool bOnFoot = false;
 	float CrankAngle = 0.f;      // rad; decreases as the rider pedals forwards
 	float CrankSpeedPrev = 0.f, CrankAccel = 0.f;
 	// Body movement (see UpdateRiderPose): weight shifts, foot down, standing, crash ragdoll.

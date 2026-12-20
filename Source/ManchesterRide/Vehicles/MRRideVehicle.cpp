@@ -707,7 +707,7 @@ void AMRRideVehicle::UpdateRiderPose(float DeltaSeconds)
 	FootDownBlend = FMath::FInterpConstantTo(FootDownBlend, bStopped ? 1.f : 0.f, Dt, bStopped ? 2.6f : 4.f);
 
 	// Standing: off the seat on rough ground, over jumps and in the air ("attack position").
-	bool bWantStand = bStandTest || (!bStopped && (bLocal ? Input.bStand : (NetFlags & EMRNetFlags::Standing) != 0));
+	bool bWantStand = bOnFoot || bStandTest || (!bStopped && (bLocal ? Input.bStand : (NetFlags & EMRNetFlags::Standing) != 0));
 	if (!bRigStanding && !bStopped)
 	{
 		if (Cat == EVehicleCategory::DirtBike) bWantStand |= Spd > 2.5f && (bOffRoad || bAir);
@@ -954,6 +954,23 @@ void AMRRideVehicle::Tick(float DeltaSeconds)
 
 void AMRRideVehicle::SimulateLocal(float DeltaSeconds)
 {
+	if (bOnFoot)
+	{
+		// The bike stays parked while the rider uses this pawn for local walking.
+		// This is intentionally client-side until a dedicated networked character
+		// pawn is added to the relay protocol.
+		const float Forward = Input.Throttle - Input.FrontBrake;
+		const FVector Fwd = FVector(GetActorForwardVector().X, GetActorForwardVector().Y, 0.f).GetSafeNormal();
+		const FVector Right = FVector::CrossProduct(FVector::UpVector, Fwd);
+		FHitResult Hit;
+		AddActorWorldOffset((Fwd * Forward + Right * Input.Steer) * 240.f * DeltaSeconds, true, &Hit);
+		Sim.Speed = 0.f;
+		Sim.Pitch = Sim.Lean = Sim.Steer = 0.f;
+		Sim.bAirborne = Sim.bCrashed = Sim.bFrontGrounded = false;
+		Sim.bRearGrounded = true;
+		DisplayPitch = DisplayLean = DisplaySteer = 0.f;
+		return;
+	}
 	SimAccumulator += FMath::Min(DeltaSeconds, 0.1f);
 	int32 Steps = 0;
 	while (SimAccumulator >= SimDt && Steps < MaxSubsteps)
@@ -991,6 +1008,38 @@ void AMRRideVehicle::SimulateLocal(float DeltaSeconds)
 	if (GetActorLocation().Z < -20000.f)
 	{
 		RequestRespawn();
+	}
+}
+
+void AMRRideVehicle::ToggleOnFoot()
+{
+	if (!IsLocallyControlled() || Sim.bCrashed || (!bOnFoot && FMath::Abs(GetSpeedMps()) > 1.5f)) return;
+	bOnFoot = !bOnFoot;
+	if (bOnFoot)
+	{
+		Sim.Speed = 0.f;
+		Collision->SetBoxExtent(FVector(35.f, 25.f, 90.f));
+		for (UStaticMeshComponent* C : VisualParts) if (C) C->SetVisibility(false, true);
+		for (UProceduralMeshComponent* C : VehicleMeshes) if (C) C->SetVisibility(false, true);
+		for (USceneComponent* C : RiderSegs) if (C) C->SetVisibility(true, true);
+		if (FrontWheel) FrontWheel->SetVisibility(false, true);
+		if (RearWheel) RearWheel->SetVisibility(false, true);
+		if (FrontLowers) FrontLowers->SetVisibility(false, true);
+		if (SteerPivot) SteerPivot->SetVisibility(false, true);
+		if (SwingPivotComp) SwingPivotComp->SetVisibility(false, true);
+		UE_LOG(LogManchesterRide, Log, TEXT("Dismounted: G to remount, WASD to walk"));
+	}
+	else
+	{
+		Collision->SetBoxExtent(FVector(80.f, 25.f, 45.f));
+		for (UStaticMeshComponent* C : VisualParts) if (C) C->SetVisibility(true, true);
+		for (UProceduralMeshComponent* C : VehicleMeshes) if (C) C->SetVisibility(true, true);
+		if (FrontWheel) FrontWheel->SetVisibility(true, true);
+		if (RearWheel) RearWheel->SetVisibility(true, true);
+		if (FrontLowers) FrontLowers->SetVisibility(true, true);
+		if (SteerPivot) SteerPivot->SetVisibility(true, true);
+		if (SwingPivotComp) SwingPivotComp->SetVisibility(true, true);
+		UE_LOG(LogManchesterRide, Log, TEXT("Remounted vehicle"));
 	}
 }
 

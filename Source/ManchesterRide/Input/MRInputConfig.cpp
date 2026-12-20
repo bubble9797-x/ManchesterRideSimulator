@@ -54,6 +54,7 @@ void UMRInputConfig::CreateActions()
 	Balance      = MakeAction(this, TEXT("IA_Balance"), EInputActionValueType::Axis1D);
 	Wheelie      = MakeAction(this, TEXT("IA_Wheelie"), EInputActionValueType::Boolean);
 	Stand = MakeAction(this, TEXT("IA_Stand"), EInputActionValueType::Boolean);
+	Dismount = MakeAction(this, TEXT("IA_Dismount"), EInputActionValueType::Boolean);
 	Hop          = MakeAction(this, TEXT("IA_Hop"), EInputActionValueType::Boolean);
 	Clutch       = MakeAction(this, TEXT("IA_Clutch"), EInputActionValueType::Axis1D);
 	GearUp       = MakeAction(this, TEXT("IA_GearUp"), EInputActionValueType::Boolean);
@@ -82,6 +83,7 @@ void UMRInputConfig::CreateActions()
 		{ TEXT("RearBrake"),  NSLOCTEXT("MR", "BRear", "Rear brake"),               RearBrake,    EKeys::X,           EKeys::Gamepad_LeftShoulder },
 		{ TEXT("Wheelie"),    NSLOCTEXT("MR", "BWheelie", "Wheelie"),               Wheelie,      EKeys::LeftShift,   EKeys::Gamepad_RightShoulder },
 		{ TEXT("Stand"), NSLOCTEXT("MR", "BStand", "Stand on pegs"), Stand, EKeys::F, EKeys::Gamepad_LeftThumbstick },
+		{ TEXT("Dismount"), NSLOCTEXT("MR", "BDismount", "Dismount / walk"), Dismount, EKeys::G, EKeys::Gamepad_Special_Right },
 		{ TEXT("Hop"),        NSLOCTEXT("MR", "BHop", "Bunny hop / jump"),          Hop,          EKeys::SpaceBar,    EKeys::Gamepad_FaceButton_Bottom },
 		{ TEXT("Clutch"),     NSLOCTEXT("MR", "BClutch", "Clutch (hold)"),          Clutch,       EKeys::LeftControl, EKeys::Gamepad_FaceButton_Right },
 		{ TEXT("GearUp"),     NSLOCTEXT("MR", "BGearUp", "Gear up"),                GearUp,       EKeys::E,           EKeys::Gamepad_FaceButton_Top },

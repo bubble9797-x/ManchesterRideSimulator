@@ -3,6 +3,7 @@
 
 #include "ManchesterRide.h"
 #include "Core/MRGameInstance.h"
+#include "Core/MRModManager.h"
 #include "Core/MRGameMode.h"
 #include "Core/MRGameState.h"
 #include "Core/MRPlayerState.h"
@@ -276,6 +277,7 @@ void AMRPlayerController::BindAllActions()
 	EIC->BindAction(C->CameraToggle, ETriggerEvent::Started, this, &AMRPlayerController::OnCamera);
 	EIC->BindAction(C->Respawn, ETriggerEvent::Started, this, &AMRPlayerController::OnRespawn);
 	EIC->BindAction(C->OpenMenu, ETriggerEvent::Started, this, &AMRPlayerController::OnOpenMenu);
+	EIC->BindAction(C->Dismount, ETriggerEvent::Started, this, &AMRPlayerController::OnDismount);
 	EIC->BindAction(C->OpenMap, ETriggerEvent::Started, this, &AMRPlayerController::OnOpenMap);
 	EIC->BindAction(C->MenuUp, ETriggerEvent::Started, this, &AMRPlayerController::OnMenuUp);
 	EIC->BindAction(C->MenuDown, ETriggerEvent::Started, this, &AMRPlayerController::OnMenuDown);
@@ -655,6 +657,15 @@ void AMRPlayerController::OnAssistUp(const FInputActionValue&) { if (UMRSaveGame
 void AMRPlayerController::OnAssistDown(const FInputActionValue&) { if (UMRSaveGame* P = GetProfile()) P->AssistLevel = FMath::Max(0, P->AssistLevel - 1); }
 void AMRPlayerController::OnRespawn(const FInputActionValue&) { if (AMRRideVehicle* V = GetVehicle()) V->RequestRespawn(); }
 void AMRPlayerController::OnOpenMenu(const FInputActionValue&) { if (!IsMenuOpen()) OpenMenu(EMRMenuScreen::Main); }
+void AMRPlayerController::OnDismount(const FInputActionValue&) { if (AMRRideVehicle* V = GetVehicle()) V->ToggleOnFoot(); }
+
+void AMRPlayerController::MRMap(const FString& MapName)
+{
+	if (!FMRModManager::OpenCustomMap(MapName))
+	{
+		ClientMessage(TEXT("Custom maps are limited to mounted Mods/ maps in standalone or -AllowClientMods sessions."));
+	}
+}
 
 void AMRPlayerController::OnCamera(const FInputActionValue&)
 {
@@ -732,6 +743,36 @@ bool AMRPlayerController::InputKey(const FInputKeyParams& Params)
 		}
 	}
 
+	// Canvas menus are also clickable.  Keep the hit-test in the controller so
+	// keyboard, pad and mouse all operate on the same menu model.
+	if (IsMenuOpen() && !bAwaitingKey)
+	{
+		if (K == EKeys::MouseScrollUp && Params.Event == IE_Pressed) { MoveSelection(-1); return true; }
+		if (K == EKeys::MouseScrollDown && Params.Event == IE_Pressed) { MoveSelection(+1); return true; }
+		if (K == EKeys::LeftMouseButton && Params.Event == IE_Pressed)
+		{
+			float MX = 0.f, MY = 0.f;
+			if (GetMousePosition(MX, MY))
+			{
+				int32 VW = 1920, VH = 1080;
+				GetViewportSize(VW, VH);
+				const float Scale = FMath::Max(0.5f, VW / 1920.f);
+				const bool bGarage = Screen == EMRMenuScreen::Garage || Screen == EMRMenuScreen::Rider;
+				const float W = (bGarage ? 760.f : 1000.f) * Scale;
+				const float H = (110.f + Items.Num() * 40.f + 60.f) * Scale;
+				const float X = bGarage ? 60.f * Scale : (VW - W) * 0.5f;
+				const float Y = FMath::Max(40.f * Scale, (VH - H) * 0.5f);
+				const int32 Hit = FMath::FloorToInt((MY - (Y + 96.f * Scale)) / (40.f * Scale));
+				if (MX >= X && MX <= X + W && Hit >= 0 && Hit < Items.Num())
+				{
+					Selected = Hit;
+					if (Items[Selected].bEnabled) OnMenuConfirm(FInputActionValue());
+				}
+			}
+			return true;
+		}
+	}
+
 	if (SC && SC->IsOnline() && !IsMenuOpen() && !bMapOpen && Params.Event == IE_Pressed)
 	{
 		if (K == EKeys::T || K == EKeys::Enter) { OpenChat(FString()); SkipChar = K == EKeys::T ? TEXT('t') : 0; return true; }
@@ -759,6 +800,11 @@ void AMRPlayerController::OpenMenu(EMRMenuScreen NewScreen)
 	Selected = 0;
 	RebuildMenu();
 	ApplyInputContexts();
+	bShowMouseCursor = true;
+	FInputModeGameAndUI MenuInput;
+	MenuInput.SetHideCursorDuringCapture(false);
+	MenuInput.SetLockMouseToViewportBehavior(EMouseLockMode::DoNotLock);
+	SetInputMode(MenuInput);
 	if (AMRRideVehicle* V = GetVehicle())
 	{
 		if (Screen == EMRMenuScreen::Garage || Screen == EMRMenuScreen::Rider) V->SetCameraMode(EMRCameraMode::GaragePreview);
@@ -774,6 +820,8 @@ void AMRPlayerController::CloseMenu()
 	bAwaitingKey = false;
 	SaveProfile();
 	ApplyInputContexts();
+	bShowMouseCursor = false;
+	SetInputMode(FInputModeGameOnly());
 	ApplyProfileToVehicle();
 }
 
@@ -1086,6 +1134,7 @@ void AMRPlayerController::RebuildMenu()
 		Add(LOCTEXT("Rider", "Rider - character editor"), FText::GetEmpty(), Go(EMRMenuScreen::Rider));
 		Add(LOCTEXT("Settings", "Settings"), FText::GetEmpty(), Go(EMRMenuScreen::Settings));
 		Add(LOCTEXT("Controls", "Controls"), FText::GetEmpty(), Go(EMRMenuScreen::Controls));
+		Add(LOCTEXT("Mods", "Mods & custom maps"), FText::FromString(FMRModManager::GetStatus()), Go(EMRMenuScreen::Mods));
 		Add(LOCTEXT("Credits", "Credits"), FText::GetEmpty(), Go(EMRMenuScreen::Credits));
 		Add(LOCTEXT("Exit", "Exit game"), FText::GetEmpty(), [this]() { SaveProfile(); UKismetSystemLibrary::QuitGame(this, this, EQuitPreference::Quit, false); });
 		break;
@@ -1347,6 +1396,16 @@ void AMRPlayerController::RebuildMenu()
 		Info(LOCTEXT("Fixed", "Steer: A/D or left stick X.  Lean back/forward: Up/Down or left stick Y.  Look: mouse or right stick."));
 		Add(LOCTEXT("ResetKeys", "Reset all to defaults"), FText::GetEmpty(), [this, P]() { P->KeyBindings.Reset(); UMRInputConfig::Get()->Rebuild(P->KeyBindings, P->bInvertLookY); ApplyInputContexts(); });
 		Footer = LOCTEXT("ControlsFooter", "A / Enter: rebind (keyboard key sets keyboard, pad button sets pad)");
+		break;
+	}
+
+	case EMRMenuScreen::Mods:
+	{
+		Title = LOCTEXT("ModsTitle", "Mods & custom maps");
+		Footer = LOCTEXT("ModsFooter", "Put .pak files in Mods/. Custom maps are local/private only.");
+		Add(LOCTEXT("ModStatus", "Mounted client mods"), FText::FromString(FMRModManager::GetStatus()), nullptr);
+		Add(LOCTEXT("ModDocs", "Build a mod"), LOCTEXT("ModDocsHint", "Use Tools/mods/build_mod.ps1 with UnrealPak"), nullptr);
+		Add(LOCTEXT("ModMapHint", "Custom map command"), LOCTEXT("ModMapCommand", "MRMap Mods/YourMap"), nullptr);
 		break;
 	}
 

@@ -25,6 +25,7 @@ public class ManchesterRide : ModuleRules
 			"SignalProcessing",
 			"ApplicationCore",
 			"ProceduralMeshComponent",
+			"PakFile",
 			"Json",
 			"Slate",
 			"SlateCore",

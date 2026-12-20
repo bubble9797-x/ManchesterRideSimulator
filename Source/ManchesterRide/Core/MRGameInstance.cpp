@@ -2,6 +2,7 @@
 
 #include "ManchesterRide.h"
 #include "Core/MRSaveGame.h"
+#include "Core/MRModManager.h"
 #include "Net/MRNetworkSettings.h"
 
 #include "Async/Async.h"
@@ -33,6 +34,7 @@ namespace
 void UMRGameInstance::Init()
 {
 	Super::Init();
+	FMRModManager::LoadClientMods();
 
 	if (UGameplayStatics::DoesSaveGameExist(UMRSaveGame::SlotName, 0))
 	{
