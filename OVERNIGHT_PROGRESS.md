@@ -12,9 +12,12 @@
 - Ran a visual smoke test of the cooked Shipping package. The Sur-Ron Light Bee X, rider, map, speed HUD and procedural environment rendered successfully.
 - Copied the installer to `outputs/ManchesterRide-Setup.exe` and refreshed the output checksums.
 - Re-ran the Playit UDP handshake through `scooter-invoked.tun.ply.gg:38420` and matched the local server identity.
+- Rebuilt the Linux x86-64 relay with Go 1.27.5, ran `go test ./...`, and produced refreshed ZIP and executable-bit-preserving TAR.GZ packages.
+- Confirmed scrape wheelies are implemented in simulation (`bRearFender`, rear-guard contact angle and sustained-wheelie clamping) and rendering (ground trace plus animated spark trail).
 
 ## Remaining
 
 - A second-machine external multiplayer test and Bluetooth phone hardware test remain unavailable in this environment.
 - An AMD D3D12 driver warning appeared on this PC during visual smoke testing; it was dismissed without changing game settings.
 - The pull request remains open as a draft for owner review. No merge, paid service, or release has been performed.
+- A full Unreal Linux game build is not available on this Windows host: the Epic UE 5.5.4 installation has no HostLinux SDK/toolchain and WSL is not installed. The Windows game and Linux/Windows server packages are available.
