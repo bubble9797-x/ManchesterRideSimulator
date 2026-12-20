@@ -1,0 +1,20 @@
+# Overnight progress
+
+## Completed
+
+- Read the Windows handover and applied the supplied patch on `ride/windows-update`.
+- Passed 4,722 MSVC simulation checks, including all 166 requested bikes, wheelies, guard contact, jumps and burnouts.
+- Built and tested the Windows relay with two protocol clients, account persistence, operator state and live `/getupdate` transfers.
+- Installed Playit.gg, linked the agent, and verified the existing public UDP endpoint against the local server identity.
+- Added Windows 10 relay packaging, Playit setup documentation, publisher-verified in-game updates and rollback-safe installer updates.
+- Compiled Unreal Engine 5.5.4 editor and Win64 Shipping targets, regenerated materials, cooked and staged the game, and produced `Saved/Installer/ManchesterRide-Setup.exe`.
+- Ran the packaged installer in a clean directory. Version 0.3.0 installed successfully, the Shipping executable remained alive for 12 seconds, and silent uninstall succeeded after stopping the test process.
+- Ran a visual smoke test of the cooked Shipping package. The Sur-Ron Light Bee X, rider, map, speed HUD and procedural environment rendered successfully.
+- Copied the installer to `outputs/ManchesterRide-Setup.exe` and refreshed the output checksums.
+- Re-ran the Playit UDP handshake through `scooter-invoked.tun.ply.gg:38420` and matched the local server identity.
+
+## Remaining
+
+- A second-machine external multiplayer test and Bluetooth phone hardware test remain unavailable in this environment.
+- An AMD D3D12 driver warning appeared on this PC during visual smoke testing; it was dismissed without changing game settings.
+- The pull request remains open as a draft for owner review. No merge, paid service, or release has been performed.
