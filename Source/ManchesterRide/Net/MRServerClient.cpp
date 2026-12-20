@@ -733,12 +733,12 @@ void UMRServerClient::CheckOffer(FReader& R)
 		return;
 	}
 
-	// A multiplayer host can supply bytes, but only the project's main branch
-	// can authorize their exact hash and length for this build.
+	// A multiplayer host can supply bytes, but only the publisher manifest on the
+	// update branch can authorize their exact hash and length for this build.
 	const TArray<uint8> Hash(Sha, 32);
 	const FString Digest = BytesToHex(Sha, 32);
 	const FString Expected = FString::Printf(TEXT("%u %llu %s"), Build, Size, *Digest);
-	const FString URL = FString::Printf(TEXT("https://raw.githubusercontent.com/bubble9797-x/ManchesterRideSimulator/main/updates/%u.sha256"), Build);
+	const FString URL = FString::Printf(TEXT("https://raw.githubusercontent.com/bubble9797-x/ManchesterRideSimulator/ride/windows-update/updates/%u.sha256"), Build);
 	const uint64 Generation = ++UpdateGeneration;
 	bCheckingOffer = true;
 	StatusText = LOCTEXT("CheckingPublisher", "Checking the game update with the publisher...");
@@ -765,8 +765,9 @@ void UMRServerClient::CheckOffer(FReader& R)
 		bCheckingOffer = false;
 		if (!bAccept)
 		{
-			if (!IsOnline()) Disconnect();
-			else StatusText = LOCTEXT("SkippedUpdate", "Update skipped. Type /getupdate when ready.");
+			// LoginNeedUpdate is sent before LoginOK, so declining must always leave
+			// the client disconnected; an old build may not join this server.
+			Disconnect();
 			return;
 		}
 		ResetSession();

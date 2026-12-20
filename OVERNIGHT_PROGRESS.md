@@ -24,3 +24,5 @@
 - WSL setup was initiated and Windows installed the required optional components, but a reboot is required before a Linux distribution can be installed or used. No unattended reboot was performed.
 - Implemented and editor-compiled client-only `.pak` mod mounting, a safe `MRMap Mods/...` custom-map command, mouse menu navigation, expanded map streaming radius, and a local G-to-dismount/WASD walking mode.
 - Rebuilt the Win64 Shipping target and cooked/staged the game successfully after these changes. The installer was regenerated; a full walking/networked multiplayer playtest remains outstanding.
+- Created game build 4 / version 0.4.0, regenerated the Windows installer, published `updates/4.sha256` on the update branch, and staged the installer in the running Windows server's update directory.
+- Verified the live server rejects a build-1 client before login with `LoginNeedUpdate` and advertises build 4 (0.4.0); declining the client update now always disconnects instead of joining.
