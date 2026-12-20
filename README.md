@@ -1,5 +1,7 @@
 # Manchester Riding Simulator
 
+See [the ride update](docs/RIDE_UPDATE.md) for the Windows build, PlayFlow server, controls and verification status.
+
 An open-world multiplayer riding simulator set in Greater Manchester, built in Unreal
 Engine 5: e-scooters, e-bikes, BMX, mountain, road and downhill bikes, dirt bikes
 and motorcycles. **Every vehicle is free.** Wheelies are easy, physics is convincing,
@@ -25,7 +27,7 @@ and friends join through Playit.gg.
    from drive `M:` (a `subst` mapping that keeps MSVC paths under 260 characters)
    with MSVC 14.44 pinned.
 3. Open `M:\ManchesterRide.uproject` in UE 5.5 and press Play. You spawn at Piccadilly Gardens on a hardtail
-   eMTB. The main menu has the Garage (415 free vehicles), Rider (character editor),
+   eMTB. The main menu has the Garage (543 free vehicles), Rider (character editor),
    Multiplayer and the test district.
 
 Optional photoreal map (Google 3D tiles via Cesium ion, your own free token):
@@ -45,7 +47,7 @@ node Tools/geo_pipeline/test_geo.mjs
 ```
 
 The first builds the riding physics with g++ (CLion's bundled MinGW works) and runs
-2,149 checks over all 415 vehicles. `Tests/SimTests/build_and_run.bat` does the same with MSVC. The second
+4,722 checks over all 543 vehicles. `Tests/SimTests/build_and_run.bat` does the same with MSVC. The second
 validates the map projection.
 
 ## Rebuilding the map

@@ -1,10 +1,14 @@
 # Dedicated server
 
 The game's **Multiplayer** screen joins one always-on server (`DedicatedServer` in `Config/DefaultGame.ini`,
-default `209.25.141.16:38420`, a Playit.gg UDP tunnel to port 9010 on the host's Debian PC).
+default `209.25.141.16:38420`, the previous Playit.gg allocation, which needs verification before use).
 
 The old ways (host a listen session / join by address, Unreal replication) are still under
 *Multiplayer > Other ways to play*.
+
+## Windows 10 and Playit.gg
+
+Run `Tools\server\build_windows_server.bat` with Go 1.24+ to build and test the Windows x64 relay. Open `Saved\Server\windows\ManchesterServer.exe` on the host. The [Windows setup guide](../Tools/server/windows/README.txt) covers the loopback-only default, migration from Linux, free UDP tunnel and operator commands. Use the allocated public address and port in `DedicatedServer` once verified. To override it locally use `-Server=127.0.0.1:9010`.
 
 ## Why it isn't an Unreal dedicated server
 
@@ -41,11 +45,19 @@ the listen-server design), and adds accounts, chat, voice and updates.
   `MRPAYLD2` trailer. A game with a lower build gets `LoginNeedUpdate`, pulls 1 KB chunks with a
   sliding window, checks the SHA-256, and runs `Setup.exe /update`.
 
-## Releasing an update
+## Distributing a Windows game update
 
-1. Bump `MR_GAME_BUILD` (and `MR_GAME_VERSION`) in `MRVersion.h`.
-2. `Tools\package_game.bat`, then `Tools\installer\make_installer.bat`.
-3. Copy `Saved\Installer\ManchesterRide-Setup.exe` into the server's `updates/` folder and type `update`.
+1. Increase `MR_GAME_BUILD` and `MR_GAME_VERSION` in `MRVersion.h` for each build. Run `Build-Windows.cmd` and test the resulting package locally.
+2. The installer builder writes `Saved/Installer/<build>.sha256` containing the build, byte length and SHA-256 of the exact EXE. After owner approval, publish that record alone at `updates/<build>.sha256` on the official repository's main branch. Keep the EXE out of Git. The client reads this file over HTTPS before accepting a download. A missing or mismatched record blocks it.
+3. Copy the approved EXE into the server data directory under `updates/`. Transfer with a temporary extension, then rename it to a unique .exe name. The relay selects the most recently modified installer at startup or on `update push`. Remove withdrawn files from the directory before restarting.
+4. Run `update push` in the server console or `/update push` as an in-game operator. Check `update status`. To stop offering updates for the current session, use `update off`.
+5. Online riders on build 3 or newer can type `/getupdate` to request the offer without leaving first. Older clients must reconnect. Players joining on an outdated build get an offer at login. Use only trusted servers with legacy clients, which lack the independent publisher check.
+
+Build 3 checks the publisher record, asks the player to confirm, downloads the full installer over UDP and checks its SHA-256. The Windows updater stages files, skips identical files, keeps player saves, attempts rollback on file errors and starts the game with `-JoinServer`. Automatic rejoining needs a saved login. Keep enough free space for the download and extracted files. This updater does not prune obsolete files. A release that removes or renames cooked assets needs a migration plan.
+
+## Continuous hosting
+
+See [the Linux service guide](../Tools/server/linux/README.md) for persistent data and automatic restarts on an existing x86-64 VM. The service cannot prevent a hosting provider from suspending a VM.
 
 Bump `ProtoVersion` in both `protocol.go` and `MRServerLink.h` only when the wire format changes:
 older games are then refused at the handshake with a "network protocol" message.
@@ -55,3 +67,7 @@ older games are then refused at the handshake with a "network protocol" message.
 `-Server=127.0.0.1:9011` points the game at a local server.
 `-ServerLogin=name:password [-ServerRegister]` logs in at start.
 `-UserDir=<folder>` keeps the test's profile and saved login away from the real one.
+
+### Windows relay integration test
+
+With UDP 9010 free, run `Tools\server\build_windows_server.bat`, then `Tools\server\build_linktest.bat` and `pwsh -File Tools/server/test_windows_server.ps1`. Two protocol clients exchange rider states and synthetic voice packets. The test checks account and identity persistence, then downloads a disposable fixture through both the online command and the older login path. It never runs the fixture. Test data remains under the ignored `Saved/Server/test` folder.

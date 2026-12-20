@@ -46,6 +46,7 @@ public:
 	UPROPERTY() FString PlayerName = TEXT("Rider");
 	UPROPERTY() FName VehicleId = TEXT("ebike_hardtail");
 	UPROPERTY() FLinearColor PaintColor = FLinearColor(0.75f, 0.08f, 0.08f);
+	UPROPERTY() int32 GuardPattern = 0;
 	UPROPERTY() FLinearColor JacketColor = FLinearColor(0.04f, 0.10f, 0.35f);
 	UPROPERTY() FLinearColor HelmetColor = FLinearColor(0.92f, 0.92f, 0.92f);
 	UPROPERTY() FMRRiderLook RiderLook; // character editor (Main menu > Rider)
@@ -59,6 +60,8 @@ public:
 	UPROPERTY() bool bABS = true;
 	UPROPERTY() float SteerSensitivity = 1.f;
 	UPROPERTY() float BrakeSensitivity = 1.f;
+	UPROPERTY() float WheelieSensitivity = 1.f;
+	UPROPERTY() float StickDeadZone = 0.08f;
 	UPROPERTY() float CameraSensitivity = 1.f;
 	UPROPERTY() bool bInvertLookY = false;
 	UPROPERTY() bool bVibration = true;

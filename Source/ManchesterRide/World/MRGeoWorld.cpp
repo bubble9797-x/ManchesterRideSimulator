@@ -156,7 +156,7 @@ namespace GeoBuild
 	 * height + Offset, so the terrain never pokes through and there is no gap to fall into.
 	 * Bridge decks (DeckZ set by the pipeline, interpolated between the abutments) ignore the ground.
 	 */
-	void Ribbon(FSec& S, const TArray<FVector2D>& InPts, const TArray<float>& InDeckZ, float Width, float Offset, const FMRTerrain* T)
+	void Ribbon(FSec& S, const TArray<FVector2D>& InPts, const TArray<float>& InDeckZ, float Width, float Offset, const FMRTerrain* T, bool bRamp = false)
 	{
 		if (InPts.Num() < 2) return;
 		const bool bDeck = InDeckZ.Num() == InPts.Num();
@@ -204,7 +204,7 @@ namespace GeoBuild
 			{
 				const float Across = FMath::Lerp(H, -H, static_cast<float>(c) / (Cols - 1)) * Scale;
 				const FVector2D P = Pts[i] + Nrm * Across;
-				const float Z = FMath::Lerp(GroundAt(T, P.X, P.Y), bDeck ? DeckZ[i] : 0.f, Raise[i]) + Offset;
+				const float Z = bRamp && bDeck ? GroundAt(T,P.X,P.Y)+DeckZ[i] : FMath::Lerp(GroundAt(T, P.X, P.Y), bDeck ? DeckZ[i] : 0.f, Raise[i]) + Offset;
 				Grid.Add(FVector(P, Z));
 			}
 		}
@@ -1180,6 +1180,8 @@ namespace GeoBuild
 		// First pass: where every carriageway is, so kerbs can drop at junctions and nothing solid
 		// (bridge piers, lamp posts, street furniture) is ever built in a road.
 		FSegGrid Carriage;
+		TArray<TPair<FVector2D,FVector2D>> Lots;
+		TArray<FBox2D> Occupied;
 		TArray<FVector2D> ThroughSamples; // every 3 m along public streets (not service roads): buildings on these get a passage
 		if (Root->TryGetArrayField(TEXT("roads"), Roads))
 		{
@@ -1205,6 +1207,14 @@ namespace GeoBuild
 				for (int32 i = 0; i + 1 < Pts.Num(); ++i)
 				{
 					Carriage.Add({ Pts[i], Pts[i + 1], static_cast<float>(Width) * 50.f, 0.f });
+					if (Kind == TEXT("residential"))
+					{
+						const FVector2D Axis = (Pts[i+1]-Pts[i]).GetSafeNormal();
+						const FVector2D Side(-Axis.Y,Axis.X);
+						for (double Along=600; Along<FVector2D::Distance(Pts[i],Pts[i+1]); Along+=1450)
+							for (double Sign : {-1.,1.})
+								Lots.Emplace(Pts[i]+Axis*Along+Side*(Sign*(Width*50+920)),Axis);
+					}
 					if (!bThrough) continue;
 					const int32 N = FMath::Max(1, FMath::CeilToInt(FVector2D::Distance(Pts[i], Pts[i + 1]) / 300.0));
 					for (int32 k = 0; k < N; ++k) ThroughSamples.Add(FMath::Lerp(Pts[i], Pts[i + 1], static_cast<double>(k) / N));
@@ -1321,6 +1331,7 @@ namespace GeoBuild
 			{
 				const TSharedPtr<FJsonObject>& B = V->AsObject();
 				TArray<FVector2D> Ring = ReadPts(B->GetArrayField(TEXT("ring")));
+				if (Ring.Num()>=3) Occupied.Add(FBox2D(Ring));
 				if (Ring.Num() < 3) continue;
 				double H = 7.5, MinH = 0.0;
 				B->TryGetNumberField(TEXT("h"), H);
@@ -1404,6 +1415,62 @@ namespace GeoBuild
 			}
 		}
 
+		for (const auto& Lot : Lots)
+		{
+			const FVector2D C = Lot.Key;
+			const FVector2D Local = C-FVector2D(Cell.X,Cell.Y)*CellSizeCm;
+			if (Local.X<700 || Local.Y<700 || Local.X>CellSizeCm-700 || Local.Y>CellSizeCm-700 ||
+				NoPavement(C) || Carriage.Clearance(C)<650) continue;
+			const FBox2D Bounds(C-FVector2D(615,615),C+FVector2D(615,615));
+			if (Occupied.ContainsByPredicate([&](const FBox2D& B){return Bounds.Intersect(B);})) continue;
+			const FVector2D A=Lot.Value*370., B=FVector2D(-Lot.Value.Y,Lot.Value.X)*440.;
+			TArray<FVector2D> Outline{C-A-B,C+A-B,C+A+B,C-A+B};
+			const float Z=GroundAt(T,C.X,C.Y);
+			if (Outline.ContainsByPredicate([&](const FVector2D& Q){return NoPavement(Q) || FMath::Abs(GroundAt(T,Q.X,Q.Y)-Z)>95;})) continue;
+			Occupied.Add(Bounds);
+			const float Shade=Hash01(C.X,C.Y,23);
+			const float Top=Z+540+Shade*70;
+			Extrude(Secs[Brick],Outline,Z-120,Top);
+			PitchedRoof(Secs[Brick],Outline,Top,Shade<0.35f);
+			PaintNewVerts(Secs[Brick],BuildingColour(Brick,TEXT("semi"),Shade),false);
+			Outline.Add(C-A-B);
+			AddMapLine(MapLines,Outline,AMRGeoWorld::EMapLine::Building);
+		}
+
+		const bool Race = Cell==FIntPoint(-120,-11);
+		if (Race || Cell==FIntPoint(84,-30))
+		{
+			const FVector2D Hub((Cell.X+0.5)*CellSizeCm,(Cell.Y+0.5)*CellSizeCm);
+			TArray<FVector2D> Loop;
+			for (int32 Step=0; Step<=96; ++Step)
+			{
+				const double Angle=Step*2.0*PI/96;
+				Loop.Add(Hub+FVector2D(9400*FMath::Cos(Angle),6600*FMath::Sin(Angle)+1100*FMath::Sin(3*Angle)));
+			}
+			Ribbon(Secs[Race?MinorRoad:DirtPath],Loop,{},Race?10.f:4.f,5.f,T);
+			AddMapLine(MapLines,Loop,AMRGeoWorld::EMapLine::MinorRoad);
+			if (Race)
+			{
+				for (double Edge : {-460.,460.}) Ribbon(Secs[MarkWhite],OffsetLine(Loop,Edge),{},0.2f,8.f,T);
+				Ribbon(Secs[MarkWhite],{Hub+FVector2D(8900,0),Hub+FVector2D(9900,0)}, {},0.7f,9.f,T);
+			}
+			else
+			{
+				Ribbon(Secs[Paving],{Hub-FVector2D(9200,0),Hub+FVector2D(9200,0)}, {},46.f,5.f,T);
+				for (int32 Lane=-1; Lane<=1; ++Lane)
+				{
+					TArray<FVector2D> Run;
+					TArray<float> Heights;
+					for (int32 J=-24; J<=24; ++J)
+					{
+						const FVector2D Q=Hub+FVector2D(J*250,Lane*1350);
+						Run.Add(Q);
+						Heights.Add(10.f+(150.f+Lane*45.f)*FMath::Max(0.f,1.f-FMath::Abs(FMath::Abs(J)-12)/4.f));
+					}
+					Ribbon(Secs[Paving],Run,Heights,7.f,0.f,T,true);
+				}
+			}
+		}
 		// Stadiums: built once, by the cell that contains the pitch centre.
 		for (const FStadium& St : Stadiums)
 		{

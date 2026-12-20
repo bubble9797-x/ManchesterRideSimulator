@@ -1,0 +1,30 @@
+# Overnight progress
+
+## Completed
+
+- Read the Windows handover and applied the supplied patch on `ride/windows-update`.
+- Passed 4,722 MSVC simulation checks, including all 166 requested bikes, wheelies, guard contact, jumps and burnouts.
+- Built and tested the Windows relay with two protocol clients, account persistence, operator state and live `/getupdate` transfers.
+- Installed Playit.gg, linked the agent, and verified the existing public UDP endpoint against the local server identity.
+- Added Windows 10 relay packaging, Playit setup documentation, publisher-verified in-game updates and rollback-safe installer updates.
+- Compiled Unreal Engine 5.5.4 editor and Win64 Shipping targets, regenerated materials, cooked and staged the game, and produced `Saved/Installer/ManchesterRide-Setup.exe`.
+- Ran the packaged installer in a clean directory. Version 0.3.0 installed successfully, the Shipping executable remained alive for 12 seconds, and silent uninstall succeeded after stopping the test process.
+- Ran a visual smoke test of the cooked Shipping package. The Sur-Ron Light Bee X, rider, map, speed HUD and procedural environment rendered successfully.
+- Copied the installer to `outputs/ManchesterRide-Setup.exe` and refreshed the output checksums.
+- Re-ran the Playit UDP handshake through `scooter-invoked.tun.ply.gg:38420` and matched the local server identity.
+- Rebuilt the Linux x86-64 relay with Go 1.27.5, ran `go test ./...`, and produced refreshed ZIP and executable-bit-preserving TAR.GZ packages.
+- Confirmed scrape wheelies are implemented in simulation (`bRearFender`, rear-guard contact angle and sustained-wheelie clamping) and rendering (ground trace plus animated spark trail).
+
+## Remaining
+
+- A second-machine external multiplayer test and Bluetooth phone hardware test remain unavailable in this environment.
+- An AMD D3D12 driver warning appeared on this PC during visual smoke testing; it was dismissed without changing game settings.
+- The pull request remains open as a draft for owner review. No merge, paid service, or release has been performed.
+- A full Unreal Linux game build is not available on this Windows host: the Epic UE 5.5.4 installation has no HostLinux SDK/toolchain and WSL is not installed. The Windows game and Linux/Windows server packages are available.
+- WSL setup was initiated and Windows installed the required optional components, but a reboot is required before a Linux distribution can be installed or used. No unattended reboot was performed.
+- Implemented and editor-compiled client-only `.pak` mod mounting, a safe `MRMap Mods/...` custom-map command, mouse menu navigation, expanded map streaming radius, and a local G-to-dismount/WASD walking mode.
+- Rebuilt the Win64 Shipping target and cooked/staged the game successfully after these changes. The installer was regenerated; a full walking/networked multiplayer playtest remains outstanding.
+- Created game build 4 / version 0.4.0, regenerated the Windows installer, published `updates/4.sha256` on the update branch, and staged the installer in the running Windows server's update directory.
+- Verified the live server rejects a build-1 client before login with `LoginNeedUpdate` and advertises build 4 (0.4.0); declining the client update now always disconnects instead of joining.
+- Build 5 (0.5.0) adds residential infill, a western circuit (world XY -3059200, -268800 cm), an eastern dirt loop and skate ramps (2163200, -755200 cm), temporary tyre marks, local helmet-coloured rear guard bands/slashes, menu styling, and Lowest graphics (50% resolution). A seated and standing wheelie with at least half a second in each stance earns 250 extra points.
+- 4,909 simulation checks passed including 185 rear-guard models on level ground. Remaining checks include rough-road scrapes, multiplayer wall impacts, pattern previews, street clearance, ramp access, circuit seams and performance on low-end hardware. Hard wall impacts compress the local bike and suppress rider ejection. Other crash types retain ragdolls.

@@ -36,16 +36,17 @@ var commandHelp = map[string]cmdInfo{
 	"weather":   {"weather clear|cloudy|overcast|rain|storm|fog", "set everyone's weather", true},
 	"time":      {"time set <0-24> | time day|noon|night|midnight", "set everyone's time of day", true},
 	"motd":      {"motd [message]", "show or set the join message", true},
-	"update":    {"update [status|off]", "offer the newest installer in updates/ to players", true},
+	"update":    {"update [push|status|off]", "offer the newest installer in updates/ to players", true},
 	"accounts":  {"accounts list | delete <name> | password <name> <new> | logout <name>", "manage accounts (console only)", true},
 	"status":    {"status", "server health", true},
 	"reload":    {"reload", "re-read server.properties and the lists", true},
 	"save":      {"save", "write everything to disk", true},
 	"stop":      {"stop", "shut the server down", true},
+	"getupdate": {"getupdate", "download an offered game update and restart", false},
 	"version":   {"version", "server and game versions", false},
 }
 
-const serverVersion = "1.0.0"
+const serverVersion = "1.1.0"
 
 func (s *Server) reply(p *Player, text string) {
 	if p == nil {
@@ -424,6 +425,18 @@ func (s *Server) runCommand(p *Player, line string) {
 
 	case "update":
 		s.cmdUpdate(p, args)
+	case "getupdate":
+		if p == nil || len(args) != 0 {
+			s.fail(p, "Type /getupdate in game chat.")
+		} else if u := s.update; u == nil || p.sess.build >= u.Build {
+			s.reply(p, "There is no newer game build available.")
+		} else {
+			// Only a player requesting the update gets the download metadata.
+			w := &W{}
+			w.U8(SUpdate)
+			u.writeOffer(w)
+			p.sess.ch.Reliable(w.b)
+		}
 
 	case "accounts":
 		if p != nil {
@@ -565,6 +578,10 @@ func (s *Server) cmdUpdate(p *Player, args []string) {
 	if len(args) > 0 {
 		sub = strings.ToLower(args[0])
 	}
+	if len(args) > 1 {
+		s.fail(p, "Usage: "+slash(p)+commandHelp["update"].usage)
+		return
+	}
 	switch sub {
 	case "status":
 		if s.update == nil {
@@ -573,10 +590,14 @@ func (s *Server) cmdUpdate(p *Player, args []string) {
 			s.reply(p, fmt.Sprintf("Offering %s (build %d): %s, %.0f MB, sha256 %x", s.update.Version, s.update.Build, s.update.Name, float64(s.update.Size)/1048576, s.update.Sha[:8]))
 		}
 	case "off":
+		if s.updBusy {
+			s.fail(p, "Wait for the current update check to finish.")
+			return
+		}
 		s.update.Close()
 		s.update = nil
 		s.reply(p, "Stopped offering game updates. Any game version can join.")
-	case "", "load", "reload":
+	case "", "push", "load", "reload":
 		if s.updBusy {
 			s.fail(p, "Already loading an update, wait a moment.")
 			return
@@ -602,6 +623,11 @@ func (s *Server) applyUpdate(p *Player, u *Update, err error) {
 		s.fail(p, "Can't use that update: "+err.Error())
 		return
 	}
+	if s.update != nil && u.Build == s.update.Build && u.Sha != s.update.Sha {
+		s.fail(p, "This build number already identifies different files. Increase MR_GAME_BUILD first.")
+		u.Close()
+		return
+	}
 	if s.update != nil && u.Build < s.update.Build {
 		s.fail(p, fmt.Sprintf("%s is build %d, older than the build %d already offered. Not changed.", u.Name, u.Build, s.update.Build))
 		u.Close()
@@ -621,7 +647,7 @@ func (s *Server) applyUpdate(p *Player, u *Update, err error) {
 	for _, o := range s.players {
 		if o.sess.build < u.Build {
 			o.sess.ch.Reliable(w.b)
-			s.tell(o, ChatSystem, "", "Game version "+u.Version+" is on the server. Leave and rejoin the server to install it.")
+			s.tell(o, ChatSystem, "", "Game version "+u.Version+" is on the server. Type /getupdate to download and restart, or rejoin later.")
 		}
 	}
 }

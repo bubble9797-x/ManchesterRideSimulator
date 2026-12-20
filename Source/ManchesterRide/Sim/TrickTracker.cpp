@@ -44,6 +44,7 @@ namespace MRSim
 				}
 				ComboPts = 0; ComboN = 0;
 				bInWheelie = bInStoppie = bInSlide = false;
+				StandingTime = SeatedTime = 0.f;
 				WheelieTime = WheelieDistance = StoppieTime = StoppieDistance = SlideTime = 0.f;
 			}
 			bWasCrashed = true;
@@ -60,6 +61,7 @@ namespace MRSim
 		{
 			bInWheelie = true;
 			WheelieTime += Dt;
+			(In.bStand ? StandingTime : SeatedTime) += Dt;
 			WheelieDistance += Dist;
 			if (In.Throttle > 0.1f) WheeliePoweredTime += Dt;
 			const float Bp = WheelieBalanceAngle(P);
@@ -77,11 +79,17 @@ namespace MRSim
 				const float Quality = WheelieAngleScore / WheelieTime; // 0..1 how close to balance point
 				E.Points = static_cast<int>(WheelieDistance * (bManual ? 14.f : 10.f) * (1.f + Quality));
 				E.Label = Fmt(bManual ? "Manual %.1f m (%.1f s)" : "Wheelie %.1f m (%.1f s)", WheelieDistance, WheelieTime);
+				if (StandingTime >= 0.5f && SeatedTime >= 0.5f)
+				{
+					E.Label = "Seat switch combo";
+					E.Points += 250;
+				}
 				if (WheelieDistance > BestWheelieDist) BestWheelieDist = WheelieDistance;
 				if (WheelieTime > BestWheelieT) BestWheelieT = WheelieTime;
 				AddToCombo(E);
 			}
 			bInWheelie = false;
+			StandingTime = SeatedTime = 0.f;
 			WheelieTime = WheelieDistance = WheeliePoweredTime = WheelieAngleScore = 0.f;
 		}
 

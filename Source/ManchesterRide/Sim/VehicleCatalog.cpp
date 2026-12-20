@@ -678,6 +678,42 @@ namespace MRSim
 			}
 			AddLineup(V);
 			AddNamedElectric(V);
+			struct FModel { const char* Name; const char* Base; const char* Id; };
+			static const FModel Models[] = {
+#include "Roster.inl"
+			};
+			auto Key = [](const std::string& Name) {
+				std::string K;
+				for (char C : Name) if (C != ' ' && C != '-') K += (C >= 'A' && C <= 'Z') ? char(C + 32) : C;
+				if (K == "starkvargmx") return std::string("starkfuturevarg");
+				if (K == "starkvargex") return std::string("starkfuturevargex");
+				if (K == "segwaydirtebikex260") return std::string("segwayx260");
+				if (K == "beta350rr") return std::string("betarr350");
+				if (K == "beta480rr") return std::string("betarr480");
+				return K;
+			};
+			for (const auto& Model : Models)
+			{
+				FVehicleEntry* Match = nullptr;
+				const FVehicleEntry* Base = nullptr;
+				for (auto& E : V) {
+					if (Key(E.DisplayName) == Key(Model.Name)) Match = &E;
+					if (Key(E.DisplayName) == Key(Model.Base)) Base = &E;
+				}
+				if (Match) Match->DisplayName = Model.Name;
+				else if (Base) {
+					FVehicleEntry E = *Base;
+					E.Id = Model.Id;
+					E.DisplayName = Model.Name;
+					E.Description = std::string("Simulation profile based on ") + Model.Base;
+					V.push_back(E);
+				}
+			}
+			for (auto& E : V) {
+				E.Params.bRearFender = E.Params.Category == EVehicleCategory::DirtBike ||
+					E.Id.find("supermoto") != std::string::npos;
+				if (E.Id.find("supermoto") != std::string::npos) E.Params.Tyre = ETyre::Sport;
+			}
 			return V;
 		}
 	}

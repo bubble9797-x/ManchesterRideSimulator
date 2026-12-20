@@ -72,4 +72,11 @@ try {
   $o.Write([System.BitConverter]::GetBytes([int64]$length), 0, 8)
 } finally { $o.Dispose() }
 Remove-Item $zip -Force
+# Prepare an approval record beside the build. Publication is a separate owner decision.
+$record = Join-Path (Split-Path $Out) "$build.sha256"
+$sha = [Security.Cryptography.SHA256]::Create()
+$stream = [IO.File]::OpenRead($Out)
+try { $digest = [BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-', '') }
+finally { $stream.Dispose(); $sha.Dispose() }
+"$build $((Get-Item -LiteralPath $Out).Length) $digest" | Set-Content -LiteralPath $record -Encoding Ascii
 "{0}  {1:N0} MB  (version {2}, build {3})" -f $Out, ((Get-Item $Out).Length / 1MB), $version, $build

@@ -1,7 +1,9 @@
 #include "Core/MRPlayerController.h"
+#include "Vehicles/MRPhone.h"
 
 #include "ManchesterRide.h"
 #include "Core/MRGameInstance.h"
+#include "Core/MRModManager.h"
 #include "Core/MRGameMode.h"
 #include "Core/MRGameState.h"
 #include "Core/MRPlayerState.h"
@@ -275,6 +277,7 @@ void AMRPlayerController::BindAllActions()
 	EIC->BindAction(C->CameraToggle, ETriggerEvent::Started, this, &AMRPlayerController::OnCamera);
 	EIC->BindAction(C->Respawn, ETriggerEvent::Started, this, &AMRPlayerController::OnRespawn);
 	EIC->BindAction(C->OpenMenu, ETriggerEvent::Started, this, &AMRPlayerController::OnOpenMenu);
+	EIC->BindAction(C->Dismount, ETriggerEvent::Started, this, &AMRPlayerController::OnDismount);
 	EIC->BindAction(C->OpenMap, ETriggerEvent::Started, this, &AMRPlayerController::OnOpenMap);
 	EIC->BindAction(C->MenuUp, ETriggerEvent::Started, this, &AMRPlayerController::OnMenuUp);
 	EIC->BindAction(C->MenuDown, ETriggerEvent::Started, this, &AMRPlayerController::OnMenuDown);
@@ -623,13 +626,20 @@ void AMRPlayerController::UpdateRidingInput(float DeltaTime)
 		In.RearBrake = FMath::Clamp(Axis(C->RearBrake) * P->BrakeSensitivity, 0.f, 1.f);
 		// Progressive steering curve gives fine control near centre on a stick; keyboard
 		// input (exactly +-1) is ramped so tapping A/D doesn't snap the bars.
-		const float RawSteer = FMath::Clamp(Axis(C->Steer), -1.f, 1.f);
+		auto Stick = [P](float Value)
+		{
+			const float Dead = FMath::Clamp(P->StickDeadZone, 0.f, 0.4f);
+			return FMath::Sign(Value) * FMath::Clamp((FMath::Abs(Value)-Dead)/(1.f-Dead),0.f,1.f);
+		};
+		const float RawSteer = Stick(Axis(C->Steer));
 		const float Curved = FMath::Sign(RawSteer) * FMath::Pow(FMath::Abs(RawSteer), 1.5f);
 		SmoothedSteer = FMath::FInterpConstantTo(SmoothedSteer, Curved, DeltaTime, 5.f);
 		In.Steer = SmoothedSteer;
-		In.Balance = FMath::Clamp(Axis(C->Balance), -1.f, 1.f);
+		In.Balance = FMath::Clamp(Stick(Axis(C->Balance)) * P->WheelieSensitivity, -1.f, 1.f);
 		In.Clutch = FMath::Clamp(Axis(C->Clutch), 0.f, 1.f);
 		In.bWheelie = Button(C->Wheelie);
+		if (WasInputKeyJustPressed(EKeys::F8)) MRPhone::OpenSettings();
+		In.bStand = Button(C->Stand);
 		In.bHop = Button(C->Hop);
 		bPlayerListHeld = Button(C->PlayerList);
 
@@ -652,6 +662,15 @@ void AMRPlayerController::OnAssistUp(const FInputActionValue&) { if (UMRSaveGame
 void AMRPlayerController::OnAssistDown(const FInputActionValue&) { if (UMRSaveGame* P = GetProfile()) P->AssistLevel = FMath::Max(0, P->AssistLevel - 1); }
 void AMRPlayerController::OnRespawn(const FInputActionValue&) { if (AMRRideVehicle* V = GetVehicle()) V->RequestRespawn(); }
 void AMRPlayerController::OnOpenMenu(const FInputActionValue&) { if (!IsMenuOpen()) OpenMenu(EMRMenuScreen::Main); }
+void AMRPlayerController::OnDismount(const FInputActionValue&) { if (AMRRideVehicle* V = GetVehicle()) V->ToggleOnFoot(); }
+
+void AMRPlayerController::MRMap(const FString& MapName)
+{
+	if (!FMRModManager::OpenCustomMap(MapName))
+	{
+		ClientMessage(TEXT("Custom maps are limited to mounted Mods/ maps in standalone or -AllowClientMods sessions."));
+	}
+}
 
 void AMRPlayerController::OnCamera(const FInputActionValue&)
 {
@@ -729,6 +748,36 @@ bool AMRPlayerController::InputKey(const FInputKeyParams& Params)
 		}
 	}
 
+	// Canvas menus are also clickable.  Keep the hit-test in the controller so
+	// keyboard, pad and mouse all operate on the same menu model.
+	if (IsMenuOpen() && !bAwaitingKey)
+	{
+		if (K == EKeys::MouseScrollUp && Params.Event == IE_Pressed) { MoveSelection(-1); return true; }
+		if (K == EKeys::MouseScrollDown && Params.Event == IE_Pressed) { MoveSelection(+1); return true; }
+		if (K == EKeys::LeftMouseButton && Params.Event == IE_Pressed)
+		{
+			float MX = 0.f, MY = 0.f;
+			if (GetMousePosition(MX, MY))
+			{
+				int32 VW = 1920, VH = 1080;
+				GetViewportSize(VW, VH);
+				const float Scale = FMath::Max(0.5f, VW / 1920.f);
+				const bool bGarage = Screen == EMRMenuScreen::Garage || Screen == EMRMenuScreen::Rider;
+				const float W = (bGarage ? 760.f : 1000.f) * Scale;
+				const float H = (110.f + Items.Num() * 40.f + 60.f) * Scale;
+				const float X = bGarage ? 60.f * Scale : (VW - W) * 0.5f;
+				const float Y = FMath::Max(40.f * Scale, (VH - H) * 0.5f);
+				const int32 Hit = FMath::FloorToInt((MY - (Y + 96.f * Scale)) / (40.f * Scale));
+				if (MX >= X && MX <= X + W && Hit >= 0 && Hit < Items.Num())
+				{
+					Selected = Hit;
+					if (Items[Selected].bEnabled) OnMenuConfirm(FInputActionValue());
+				}
+			}
+			return true;
+		}
+	}
+
 	if (SC && SC->IsOnline() && !IsMenuOpen() && !bMapOpen && Params.Event == IE_Pressed)
 	{
 		if (K == EKeys::T || K == EKeys::Enter) { OpenChat(FString()); SkipChar = K == EKeys::T ? TEXT('t') : 0; return true; }
@@ -756,6 +805,11 @@ void AMRPlayerController::OpenMenu(EMRMenuScreen NewScreen)
 	Selected = 0;
 	RebuildMenu();
 	ApplyInputContexts();
+	bShowMouseCursor = true;
+	FInputModeGameAndUI MenuInput;
+	MenuInput.SetHideCursorDuringCapture(false);
+	MenuInput.SetLockMouseToViewportBehavior(EMouseLockMode::DoNotLock);
+	SetInputMode(MenuInput);
 	if (AMRRideVehicle* V = GetVehicle())
 	{
 		if (Screen == EMRMenuScreen::Garage || Screen == EMRMenuScreen::Rider) V->SetCameraMode(EMRCameraMode::GaragePreview);
@@ -771,6 +825,8 @@ void AMRPlayerController::CloseMenu()
 	bAwaitingKey = false;
 	SaveProfile();
 	ApplyInputContexts();
+	bShowMouseCursor = false;
+	SetInputMode(FInputModeGameOnly());
 	ApplyProfileToVehicle();
 }
 
@@ -1072,6 +1128,19 @@ void AMRPlayerController::RebuildMenu()
 	case EMRMenuScreen::Main:
 		Title = LOCTEXT("TitleMain", "MANCHESTER RIDING SIMULATOR");
 		Add(LOCTEXT("Ride", "Ride (free roam)"), FText::GetEmpty(), [this]() { CloseMenu(); });
+		Add(LOCTEXT("WesternCircuit", "Route to western race circuit"), FText::GetEmpty(), [this]()
+		{
+			SetWaypoint(FVector2D(-3059200,-268800)); CloseMenu(); OnOpenMap(FInputActionValue());
+		});
+		Add(LOCTEXT("EasternPark", "Route to eastern skate park"), FText::GetEmpty(), [this]()
+		{
+			SetWaypoint(FVector2D(2163200,-755200)); CloseMenu(); OnOpenMap(FInputActionValue());
+		});
+		if (GetNetMode() == NM_Standalone && !(GetServer() && GetServer()->IsOnline()) && bHasWaypoint)
+			Add(LOCTEXT("SoloTravel", "Fast travel to waypoint (solo)"), FText::GetEmpty(), [this]()
+			{
+				TeleportToWaypoint(); CloseMenu();
+			});
 		Add(LOCTEXT("MP", "Multiplayer"), GetServer() && GetServer()->IsOnline() ? FText::Format(LOCTEXT("MPOnline", "online as {0}"), FText::FromString(GetServer()->GetMyName())) : FText::GetEmpty(),
 			Go(EMRMenuScreen::Server));
 		if (!GI->IsInMultiplayer() && AMRGeoWorld::HasGeoData())
@@ -1083,6 +1152,7 @@ void AMRPlayerController::RebuildMenu()
 		Add(LOCTEXT("Rider", "Rider - character editor"), FText::GetEmpty(), Go(EMRMenuScreen::Rider));
 		Add(LOCTEXT("Settings", "Settings"), FText::GetEmpty(), Go(EMRMenuScreen::Settings));
 		Add(LOCTEXT("Controls", "Controls"), FText::GetEmpty(), Go(EMRMenuScreen::Controls));
+		Add(LOCTEXT("Mods", "Mods & custom maps"), FText::FromString(FMRModManager::GetStatus()), Go(EMRMenuScreen::Mods));
 		Add(LOCTEXT("Credits", "Credits"), FText::GetEmpty(), Go(EMRMenuScreen::Credits));
 		Add(LOCTEXT("Exit", "Exit game"), FText::GetEmpty(), [this]() { SaveProfile(); UKismetSystemLibrary::QuitGame(this, this, EQuitPreference::Quit, false); });
 		break;
@@ -1197,6 +1267,8 @@ void AMRPlayerController::RebuildMenu()
 		Info(VI.Category, VI.Powertrain);
 		Info(VI.Description);
 		Info(LOCTEXT("Stats", "Mass (with rider) / governed top speed"), FText::Format(LOCTEXT("StatsFmt", "{0} kg / {1} mph"), Num(VI.MassKg), Num(VI.GovernedTopSpeedMph)));
+		Add(LOCTEXT("GuardPattern", "Rear guard"), FText::FromString(P->GuardPattern == 1 ? TEXT("Bands") : P->GuardPattern == 2 ? TEXT("Slashes") : TEXT("Solid")), nullptr,
+			[P](int32 D) { P->GuardPattern = (P->GuardPattern + D + 3) % 3; });
 		Add(LOCTEXT("Paint", "Paint"), FText::FromString(PaletteNames[NearestPalette(P->PaintColor)]), nullptr,
 			[P](int32 D) { P->PaintColor = Palette[(NearestPalette(P->PaintColor) + D + PaletteCount) % PaletteCount]; });
 		Add(LOCTEXT("Jacket", "Rider jacket"), FText::FromString(PaletteNames[NearestPalette(P->JacketColor)]), nullptr,
@@ -1266,8 +1338,12 @@ void AMRPlayerController::RebuildMenu()
 	case EMRMenuScreen::Settings:
 	{
 		Title = LOCTEXT("TitleSettings", "SETTINGS");
+		Add(LOCTEXT("WheelieSensitivity", "Wheelie sensitivity"), Num(P->WheelieSensitivity, 1), nullptr,
+			[P](int32 D) { P->WheelieSensitivity = FMath::Clamp(P->WheelieSensitivity+D*0.1f,0.3f,2.f); });
+		Add(LOCTEXT("StickDeadZone", "Stick dead zone"), Num(P->StickDeadZone, 2), nullptr,
+			[P](int32 D) { P->StickDeadZone = FMath::Clamp(P->StickDeadZone+D*0.02f,0.f,0.4f); });
 		Add(LOCTEXT("Gfx", "Graphics preset"), UMRGameInstance::GraphicsPresetName(P->GraphicsPreset), nullptr,
-			[GI, P](int32 D) { GI->ApplyGraphicsPreset(FMath::Clamp(P->GraphicsPreset + D, 0, 3)); });
+			[GI, P](int32 D) { GI->ApplyGraphicsPreset(FMath::Clamp(P->GraphicsPreset + D, -1, 3)); });
 		Add(LOCTEXT("Wheelie", "Wheelie / stunt assist"), AssistName(P->WheelieAssist), nullptr,
 			[this, P](int32 D) { P->WheelieAssist = static_cast<uint8>(FMath::Clamp<int32>(P->WheelieAssist + D, 0, 2)); ApplyProfileToVehicle(); });
 		Add(LOCTEXT("AutoClutch", "Auto clutch (motorbikes)"), OnOff(P->bAutoClutch), nullptr, [this, P](int32) { P->bAutoClutch = !P->bAutoClutch; ApplyProfileToVehicle(); });
@@ -1344,6 +1420,16 @@ void AMRPlayerController::RebuildMenu()
 		Info(LOCTEXT("Fixed", "Steer: A/D or left stick X.  Lean back/forward: Up/Down or left stick Y.  Look: mouse or right stick."));
 		Add(LOCTEXT("ResetKeys", "Reset all to defaults"), FText::GetEmpty(), [this, P]() { P->KeyBindings.Reset(); UMRInputConfig::Get()->Rebuild(P->KeyBindings, P->bInvertLookY); ApplyInputContexts(); });
 		Footer = LOCTEXT("ControlsFooter", "A / Enter: rebind (keyboard key sets keyboard, pad button sets pad)");
+		break;
+	}
+
+	case EMRMenuScreen::Mods:
+	{
+		Title = LOCTEXT("ModsTitle", "Mods & custom maps");
+		Footer = LOCTEXT("ModsFooter", "Put .pak files in Mods/. Custom maps are local/private only.");
+		Add(LOCTEXT("ModStatus", "Mounted client mods"), FText::FromString(FMRModManager::GetStatus()), nullptr);
+		Add(LOCTEXT("ModDocs", "Build a mod"), LOCTEXT("ModDocsHint", "Use Tools/mods/build_mod.ps1 with UnrealPak"), nullptr);
+		Add(LOCTEXT("ModMapHint", "Custom map command"), LOCTEXT("ModMapCommand", "MRMap Mods/YourMap"), nullptr);
 		break;
 	}
 

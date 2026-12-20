@@ -24,6 +24,7 @@ enum class EMRMenuScreen : uint8
 	Rider,      // character editor
 	Settings,
 	Controls,
+	Mods,
 	Credits,
 	Server,         // the Manchester Ride dedicated server: join / account / voice
 	ServerLogin,
@@ -125,6 +126,8 @@ public:
 	UFUNCTION(Exec) void MRTime(float Hours);
 	UFUNCTION(Exec) void MRBind(const FString& Action, const FString& Key);
 	UFUNCTION(Exec) void MRCompetition(const FString& Type, float Seconds);
+	/** Opens a mounted client map; only standalone or -AllowClientMods sessions may use it. */
+	UFUNCTION(Exec) void MRMap(const FString& MapName);
 
 protected:
 	UFUNCTION(Server, Reliable) void ServerChangeVehicle(FName VehicleId, FLinearColor Paint, FLinearColor Jacket, FLinearColor Helmet);
@@ -141,6 +144,7 @@ private:
 	void OnCamera(const FInputActionValue& V);
 	void OnRespawn(const FInputActionValue& V);
 	void OnOpenMenu(const FInputActionValue& V);
+	void OnDismount(const FInputActionValue& V);
 	void OnOpenMap(const FInputActionValue& V);
 	void UpdateMapInput(float DeltaTime);
 	bool bMapOpen = false;

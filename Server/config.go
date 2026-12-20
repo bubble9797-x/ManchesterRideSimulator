@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"fmt"
 	"os"
+	"runtime"
 	"strconv"
 	"strings"
 )
@@ -16,9 +17,18 @@ type Config struct {
 	order []string
 }
 
+// The Playit agent runs on the same Windows PC. Fresh servers only need
+// loopback. Existing server.properties files keep their configured address.
+func defaultBindAddress() string {
+	if runtime.GOOS == "windows" {
+		return "127.0.0.1"
+	}
+	return "0.0.0.0"
+}
+
 var configDefaults = []struct{ key, val, help string }{
 	{"server-name", "Manchester Ride Server", "Name shown in the game's multiplayer screen"},
-	{"server-ip", "0.0.0.0", "Address to listen on (0.0.0.0 = all)"},
+	{"server-ip", defaultBindAddress(), "Address to listen on (0.0.0.0 = all)"},
 	{"server-port", "9010", "UDP port. Your Playit.gg UDP tunnel must point at this port on this machine"},
 	{"max-players", "16", "Most riders online at once"},
 	{"motd", "Welcome to the Manchester Ride server!", "Message of the day, shown when you join"},

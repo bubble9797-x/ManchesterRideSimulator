@@ -459,12 +459,7 @@ func (s *Server) loginResult(sess *Session, code uint8, msg string) {
 	w.U8(code)
 	w.Str(msg)
 	if code == LoginNeedUpdate && s.update != nil {
-		u := s.update
-		w.Str(u.Version)
-		w.U32(u.Build)
-		w.U64(uint64(u.Size))
-		w.Bytes(u.Sha[:])
-		w.U32(ChunkSize)
+		s.update.writeOffer(w)
 	}
 	sess.ch.Reliable(w.b)
 }

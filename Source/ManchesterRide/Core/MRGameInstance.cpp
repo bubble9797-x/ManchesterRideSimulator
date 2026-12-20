@@ -2,6 +2,7 @@
 
 #include "ManchesterRide.h"
 #include "Core/MRSaveGame.h"
+#include "Core/MRModManager.h"
 #include "Net/MRNetworkSettings.h"
 
 #include "Async/Async.h"
@@ -33,6 +34,7 @@ namespace
 void UMRGameInstance::Init()
 {
 	Super::Init();
+	FMRModManager::LoadClientMods();
 
 	if (UGameplayStatics::DoesSaveGameExist(UMRSaveGame::SlotName, 0))
 	{
@@ -386,6 +388,7 @@ FText UMRGameInstance::GraphicsPresetName(int32 Preset)
 {
 	switch (Preset)
 	{
+	case -1: return LOCTEXT("Lowest", "Lowest");
 	case 0: return LOCTEXT("Low", "Low");
 	case 1: return LOCTEXT("Medium", "Medium");
 	case 2: return LOCTEXT("High", "High");
@@ -395,13 +398,14 @@ FText UMRGameInstance::GraphicsPresetName(int32 Preset)
 
 void UMRGameInstance::ApplyGraphicsPreset(int32 Preset)
 {
-	Preset = FMath::Clamp(Preset, 0, 3);
+	Preset = FMath::Clamp(Preset, -1, 3);
 	if (Profile) Profile->GraphicsPreset = Preset;
 	UGameUserSettings* S = GEngine ? GEngine->GetGameUserSettings() : nullptr;
 	if (!S) return;
 	// Engine scalability levels 0..3 = Low/Medium/High/Epic. With UE5 defaults, Lumen GI and
 	// reflections are only active at High and above, which is what keeps Low/Medium fast.
-	S->SetOverallScalabilityLevel(Preset);
+	S->SetOverallScalabilityLevel(FMath::Max(0, Preset));
+	S->SetResolutionScaleValueEx(Preset < 0 ? 50.f : 100.f);
 	S->SetFrameRateLimit(Preset == 3 ? 0.f : 60.f);
 	S->SetVSyncEnabled(false);
 	S->ApplySettings(false);

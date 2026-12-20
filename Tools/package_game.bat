@@ -5,7 +5,8 @@ rem
 rem The code is built with Build.bat rather than BuildCookRun -build: with the project at the root of M:
 rem the automation tool passes -remoteini="M:\" and the trailing backslash swallows the closing quote.
 setlocal
-set "UE=C:\Program Files\Epic Games\UE_5.5"
+set "UE=%MR_UE_ROOT%"
+if not defined UE set "UE=C:\Program Files\Epic Games\UE_5.5"
 set "MSVC=14.44.35207"
 for %%I in ("%~dp0..") do set "PROJ=%%~fI"
 if not exist M:\ManchesterRide.uproject (

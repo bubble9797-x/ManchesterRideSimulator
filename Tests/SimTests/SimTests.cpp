@@ -17,6 +17,7 @@
 #include <cstdlib>
 #include <vector>
 #include <functional>
+#include <set>
 #include <string>
 
 using namespace MRSim;
@@ -317,6 +318,26 @@ static void TestRealisticWheelie()
 	Safe.Launch(4.f);
 	Safe.Run(3.f, Yank);
 	CHECK(!Safe.bEverCrashed, "casual mode must prevent loop-outs");
+	FVehicleParams GuardParams = V("moto_sport1000");
+	GuardParams.bRearFender = true;
+	FHarness Guard(GuardParams);
+	Guard.A.WheelieAssist = EWheelieAssist::Realistic;
+	Guard.Launch(8.f);
+	Guard.Run(4.f, Yank);
+	CHECK(!Guard.bEverCrashed && Guard.MaxPitch > 1.f, "guard supports sustained scrape");
+	Guard.Run(1.f, FRiderInput{});
+	CHECK(!Guard.bEverCrashed, "scrape release stays upright");
+	for (const auto& Bike : FVehicleCatalog::All())
+	{
+		if (!Bike.Params.bRearFender) continue;
+		FHarness Ride(Bike.Params);
+		Ride.A.WheelieAssist = EWheelieAssist::Realistic;
+		Ride.Launch(8.f);
+		Ride.Run(3.f,Yank);
+		Ride.Run(1.f,FRiderInput{});
+		if (Ride.bEverCrashed || Ride.MaxPitch < 1.f) std::printf("guard failure %s\n", Bike.Id.c_str());
+		CHECK(!Ride.bEverCrashed && Ride.MaxPitch >= 1.f, "catalogue scrape and release");
+	}
 }
 
 static void TestStoppie()
@@ -555,6 +576,69 @@ int main(int Argc, char** Argv)
 	TestSlide();
 	TestWholeCatalogue();
 	TestLineup();
+	struct FRow { const char* Name; const char* Base; const char* Id; };
+	const FRow Roster[] = {
+#include "Roster.inl"
+	};
+	static_assert(sizeof(Roster) / sizeof(Roster[0]) == 166, "requested bike count");
+	std::set<std::string> RequestedIds;
+	for (const auto& Row : Roster) {
+		int N = 0;
+		const FVehicleEntry* Bike = nullptr;
+		for (const auto& E : FVehicleCatalog::All()) {
+			if (E.DisplayName == Row.Name) { ++N; Bike = &E; }
+		}
+		CHECK(N == 1, "%s appeared %d times", Row.Name, N);
+		if (!Bike) continue;
+		CHECK(RequestedIds.insert(Bike->Id).second && FVehicleCatalog::Find(Bike->Id) == Bike,
+			"%s ambiguous model/livery lookup", Row.Name);
+		CHECK(Bike->Params.bRearFender, "%s missing guard", Row.Name);
+		FHarness Burn(Bike->Params);
+		Burn.Run(1.f,{});
+		FRiderInput Both; Both.Throttle = Both.FrontBrake = 1.f;
+		Burn.Run(1.f,Both);
+		CHECK(Burn.S.bBurnout && Burn.S.Speed == 0.f, "%s burnout", Row.Name);
+		Both.FrontBrake = 0.f;
+		Burn.Run(1.f,Both);
+		CHECK(!Burn.S.bBurnout && Burn.S.Speed > 1.f, "%s drive out", Row.Name);
+		FHarness Jump(Bike->Params);
+		Jump.Run(1.f,{});
+		FRiderInput Charge; Charge.bHop = true;
+		Jump.Run(0.6f,Charge);
+		Jump.Run(2.f,{});
+		CHECK(Jump.MaxAirTime > 0.6f && !Jump.bEverCrashed && !Jump.S.bAirborne,
+			"%s jump %.2f",Row.Name,Jump.MaxAirTime);
+	}
+	for (const auto& E : FVehicleCatalog::All()) {
+		if (!E.Params.bRearFender) continue;
+		FHarness H(E.Params);
+		H.Launch(8.f);
+		FRiderInput Lift;
+		Lift.bStand = true; Lift.bWheelie = true; Lift.Balance = 1.f; Lift.Throttle = 0.3f;
+		H.Run(2.f,Lift);
+		float Tip = H.Z + E.Params.Wheelbase*(0.82f*std::cos(H.S.Pitch)-0.38f*std::sin(H.S.Pitch));
+		CHECK(!H.bEverCrashed && std::fabs(Tip)<0.03f, "%s gap %.3f pitch %.2f", E.Id.c_str(),Tip,H.S.Pitch);
+		for (float Grade : {-0.08f, 0.08f}) {
+			FHarness Hill(E.Params);
+			Hill.G.Height = [Grade](float X) { return Grade * X; };
+			Hill.S.GroundPitch = std::atan(Grade);
+			Hill.Launch(8.f);
+			Hill.Run(2.f,Lift);
+			const float Angle = FRideSimulator::BodyWorldPitch(Hill.S);
+			const float TipX = Hill.X - E.Params.Wheelbase*(0.38f*std::cos(Angle)+0.82f*std::sin(Angle));
+			const float TipZ = Hill.Z + E.Params.Wheelbase*(0.82f*std::cos(Angle)-0.38f*std::sin(Angle));
+			const float Gap = (TipZ - Hill.G.Height(TipX)) / std::sqrt(1.f + Grade*Grade);
+			CHECK(!Hill.bEverCrashed && Hill.S.bRearGrounded && Hill.S.Pitch > 0.8f && std::fabs(Gap)<0.03f,
+				"%s grade %.2f gap %.3f pitch %.2f", E.Id.c_str(), Grade, Gap, Hill.S.Pitch);
+		}
+		FHarness Braking = H;
+		Lift.RearBrake = 1.f;
+		Braking.Run(0.75f,Lift);
+		CHECK(!Braking.bEverCrashed && Braking.S.Pitch < 0.05f && std::fabs(Braking.S.PitchRate) < 0.05f,
+			"%s brake recovery %.2f rate %.2f", E.Id.c_str(), Braking.S.Pitch, Braking.S.PitchRate);
+		H.Run(3.f,{});
+		CHECK(!H.bEverCrashed && H.S.Pitch<0.05f, "%s recovery", E.Id.c_str());
+	}
 	TestDeterminism();
 	TestGeo();
 	std::printf("\n%d checks, %d failures\n", GChecks, GFailures);

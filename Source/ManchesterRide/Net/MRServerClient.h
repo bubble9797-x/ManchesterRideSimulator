@@ -127,6 +127,10 @@ private:
 	void TickVoice(double Now);
 	void PlayVoice(FMRServerRider& R, const uint8_t* Data, int32 Len);
 	void StopVoice();
+	void CheckOffer(MRNet::FReader& Reader);
+	uint64 UpdateGeneration = 0;
+	double UpdateRequestUntil = 0, LastChunkTime = 0;
+	bool bCheckingOffer = false;
 	void StartDownload(const FString& Version, uint32 Build, uint64 Size, const uint8_t* Sha, uint32 ChunkSize);
 	void TickDownload(double Now);
 	void OnChunk(uint32 Index, const uint8_t* Data, int32 Len);
