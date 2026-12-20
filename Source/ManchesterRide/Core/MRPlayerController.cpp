@@ -626,11 +626,16 @@ void AMRPlayerController::UpdateRidingInput(float DeltaTime)
 		In.RearBrake = FMath::Clamp(Axis(C->RearBrake) * P->BrakeSensitivity, 0.f, 1.f);
 		// Progressive steering curve gives fine control near centre on a stick; keyboard
 		// input (exactly +-1) is ramped so tapping A/D doesn't snap the bars.
-		const float RawSteer = FMath::Clamp(Axis(C->Steer), -1.f, 1.f);
+		auto Stick = [P](float Value)
+		{
+			const float Dead = FMath::Clamp(P->StickDeadZone, 0.f, 0.4f);
+			return FMath::Sign(Value) * FMath::Clamp((FMath::Abs(Value)-Dead)/(1.f-Dead),0.f,1.f);
+		};
+		const float RawSteer = Stick(Axis(C->Steer));
 		const float Curved = FMath::Sign(RawSteer) * FMath::Pow(FMath::Abs(RawSteer), 1.5f);
 		SmoothedSteer = FMath::FInterpConstantTo(SmoothedSteer, Curved, DeltaTime, 5.f);
 		In.Steer = SmoothedSteer;
-		In.Balance = FMath::Clamp(Axis(C->Balance), -1.f, 1.f);
+		In.Balance = FMath::Clamp(Stick(Axis(C->Balance)) * P->WheelieSensitivity, -1.f, 1.f);
 		In.Clutch = FMath::Clamp(Axis(C->Clutch), 0.f, 1.f);
 		In.bWheelie = Button(C->Wheelie);
 		if (WasInputKeyJustPressed(EKeys::F8)) MRPhone::OpenSettings();
@@ -1123,6 +1128,19 @@ void AMRPlayerController::RebuildMenu()
 	case EMRMenuScreen::Main:
 		Title = LOCTEXT("TitleMain", "MANCHESTER RIDING SIMULATOR");
 		Add(LOCTEXT("Ride", "Ride (free roam)"), FText::GetEmpty(), [this]() { CloseMenu(); });
+		Add(LOCTEXT("WesternCircuit", "Route to western race circuit"), FText::GetEmpty(), [this]()
+		{
+			SetWaypoint(FVector2D(-3059200,-268800)); CloseMenu(); OnOpenMap(FInputActionValue());
+		});
+		Add(LOCTEXT("EasternPark", "Route to eastern skate park"), FText::GetEmpty(), [this]()
+		{
+			SetWaypoint(FVector2D(2163200,-755200)); CloseMenu(); OnOpenMap(FInputActionValue());
+		});
+		if (GetNetMode() == NM_Standalone && !(GetServer() && GetServer()->IsOnline()) && bHasWaypoint)
+			Add(LOCTEXT("SoloTravel", "Fast travel to waypoint (solo)"), FText::GetEmpty(), [this]()
+			{
+				TeleportToWaypoint(); CloseMenu();
+			});
 		Add(LOCTEXT("MP", "Multiplayer"), GetServer() && GetServer()->IsOnline() ? FText::Format(LOCTEXT("MPOnline", "online as {0}"), FText::FromString(GetServer()->GetMyName())) : FText::GetEmpty(),
 			Go(EMRMenuScreen::Server));
 		if (!GI->IsInMultiplayer() && AMRGeoWorld::HasGeoData())
@@ -1320,6 +1338,10 @@ void AMRPlayerController::RebuildMenu()
 	case EMRMenuScreen::Settings:
 	{
 		Title = LOCTEXT("TitleSettings", "SETTINGS");
+		Add(LOCTEXT("WheelieSensitivity", "Wheelie sensitivity"), Num(P->WheelieSensitivity, 1), nullptr,
+			[P](int32 D) { P->WheelieSensitivity = FMath::Clamp(P->WheelieSensitivity+D*0.1f,0.3f,2.f); });
+		Add(LOCTEXT("StickDeadZone", "Stick dead zone"), Num(P->StickDeadZone, 2), nullptr,
+			[P](int32 D) { P->StickDeadZone = FMath::Clamp(P->StickDeadZone+D*0.02f,0.f,0.4f); });
 		Add(LOCTEXT("Gfx", "Graphics preset"), UMRGameInstance::GraphicsPresetName(P->GraphicsPreset), nullptr,
 			[GI, P](int32 D) { GI->ApplyGraphicsPreset(FMath::Clamp(P->GraphicsPreset + D, -1, 3)); });
 		Add(LOCTEXT("Wheelie", "Wheelie / stunt assist"), AssistName(P->WheelieAssist), nullptr,

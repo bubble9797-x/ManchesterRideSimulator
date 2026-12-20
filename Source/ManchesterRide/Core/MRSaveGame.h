@@ -60,6 +60,8 @@ public:
 	UPROPERTY() bool bABS = true;
 	UPROPERTY() float SteerSensitivity = 1.f;
 	UPROPERTY() float BrakeSensitivity = 1.f;
+	UPROPERTY() float WheelieSensitivity = 1.f;
+	UPROPERTY() float StickDeadZone = 0.08f;
 	UPROPERTY() float CameraSensitivity = 1.f;
 	UPROPERTY() bool bInvertLookY = false;
 	UPROPERTY() bool bVibration = true;
