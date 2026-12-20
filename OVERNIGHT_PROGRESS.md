@@ -21,3 +21,4 @@
 - An AMD D3D12 driver warning appeared on this PC during visual smoke testing; it was dismissed without changing game settings.
 - The pull request remains open as a draft for owner review. No merge, paid service, or release has been performed.
 - A full Unreal Linux game build is not available on this Windows host: the Epic UE 5.5.4 installation has no HostLinux SDK/toolchain and WSL is not installed. The Windows game and Linux/Windows server packages are available.
+- WSL setup was initiated and Windows installed the required optional components, but a reboot is required before a Linux distribution can be installed or used. No unattended reboot was performed.
