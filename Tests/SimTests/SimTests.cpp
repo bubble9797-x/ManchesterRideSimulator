@@ -318,6 +318,26 @@ static void TestRealisticWheelie()
 	Safe.Launch(4.f);
 	Safe.Run(3.f, Yank);
 	CHECK(!Safe.bEverCrashed, "casual mode must prevent loop-outs");
+	FVehicleParams GuardParams = V("moto_sport1000");
+	GuardParams.bRearFender = true;
+	FHarness Guard(GuardParams);
+	Guard.A.WheelieAssist = EWheelieAssist::Realistic;
+	Guard.Launch(8.f);
+	Guard.Run(4.f, Yank);
+	CHECK(!Guard.bEverCrashed && Guard.MaxPitch > 1.f, "guard supports sustained scrape");
+	Guard.Run(1.f, FRiderInput{});
+	CHECK(!Guard.bEverCrashed, "scrape release stays upright");
+	for (const auto& Bike : FVehicleCatalog::All())
+	{
+		if (!Bike.Params.bRearFender) continue;
+		FHarness Ride(Bike.Params);
+		Ride.A.WheelieAssist = EWheelieAssist::Realistic;
+		Ride.Launch(8.f);
+		Ride.Run(3.f,Yank);
+		Ride.Run(1.f,FRiderInput{});
+		if (Ride.bEverCrashed || Ride.MaxPitch < 1.f) std::printf("guard failure %s\n", Bike.Id.c_str());
+		CHECK(!Ride.bEverCrashed && Ride.MaxPitch >= 1.f, "catalogue scrape and release");
+	}
 }
 
 static void TestStoppie()

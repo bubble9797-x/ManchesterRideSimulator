@@ -1,4 +1,6 @@
 #include "Vehicles/MRRideVehicle.h"
+#include "Core/MRGameInstance.h"
+#include "Core/MRSaveGame.h"
 
 #include "ManchesterRide.h"
 #include "Audio/MRRideAudioComponent.h"
@@ -381,6 +383,18 @@ void AMRRideVehicle::BuildVisuals()
 		const float Span = Params.Wheelbase * 100.f;
 		const FVector Tip(-0.38f * Span, 0, 0.82f * Span);
 		Beam(BodyPivot, FVector(0,0,Vis.Seat.Z), Tip, 4.f, PaintColor, 0);
+		const auto* Game = GetGameInstance<UMRGameInstance>();
+		const int32 Pattern = Game && Game->GetProfile() && !IsRemoteProxy() ? Game->GetProfile()->GuardPattern : 0;
+		if (Pattern)
+		{
+			const FVector Start(0,0,Vis.Seat.Z);
+			for (int32 Band=1; Band<=4; ++Band)
+			{
+				const FVector Mid = Start + (Tip-Start)*(Band*0.2);
+				const FVector Offset = FVector(0,4,0) + (Tip-Start)*(Pattern==2 ? 0.055 : 0.);
+				Beam(BodyPivot, Mid-Offset, Mid+Offset, 4.6f, HelmetColor, 2);
+			}
+		}
 		AddPart(BodyPivot, CubeMesh, Tip, FRotator::ZeroRotator, FVector(4,12,2), FLinearColor::Gray, -1);
 		for (int32 i=0; i<10; ++i)
 		{
@@ -657,7 +671,7 @@ void AMRRideVehicle::UpdateRiderPose(float DeltaSeconds)
 	// ---- Crash: the rider is thrown off and tumbles (world-space ragdoll) ----
 	static bool bCrashTestDone = false;
 	const bool bForceCrash = bCrashTest && !bCrashTestDone && GetWorld()->GetTimeSeconds() > CrashTestAt;
-	if ((bCrashedNow || bForceCrash) && !bRagdoll && BodyPivot)
+	if (((bCrashedNow && !bWallCrush) || bForceCrash) && !bRagdoll && BodyPivot)
 	{
 		const FTransform BodyXf = BodyPivot->GetComponentTransform();
 		FMRRiderPose W;
@@ -1002,6 +1016,7 @@ void AMRRideVehicle::SimulateLocal(float DeltaSeconds)
 	else
 	{
 		CrashRespawnTimer = 0.f;
+		bWallCrush = false;
 	}
 
 	// Fell out of the world (e.g. off the edge of the streamed area)
@@ -1155,6 +1170,7 @@ void AMRRideVehicle::SimStep(float Dt)
 	if (Hit.bBlockingHit)
 	{
 		HandleWallHit(Hit);
+		if (bWallCrush) return;
 		const FVector Remaining = FVector::VectorPlaneProject(Delta * (1.f - Hit.Time), Hit.ImpactNormal);
 		AddActorWorldOffset(Remaining, true);
 	}
@@ -1178,7 +1194,8 @@ void AMRRideVehicle::HandleWallHit(const FHitResult& Hit)
 	if (ImpactSpeed > 6.5f)
 	{
 		Sim.bCrashed = true;
-		Sim.Speed *= 0.2f;
+		bWallCrush = true;
+		Sim.Speed = Sim.LateralSpeed = 0.f;
 		if (APlayerController* PC = Cast<APlayerController>(GetController()))
 		{
 			PC->PlayDynamicForceFeedback(1.f, 0.4f, true, true, true, true);
@@ -1501,6 +1518,7 @@ void AMRRideVehicle::UpdateVisualPose(float DeltaSeconds)
 
 	// SpinPivot sits on the ground under the box centre (contact frame x = L/2).
 	SpinPivot->SetRelativeRotation(FRotator(0.f, FMath::RadiansToDegrees(DisplayAirYaw), 0.f));
+		BodyPivot->SetRelativeScale3D(bWallCrush && Sim.bCrashed ? FVector(0.72,1.12,0.8) : FVector::OneVector);
 	BodyPivot->SetRelativeLocation(CR - FVector(ContactToCenterFwdCm, 0.f, 0.f));
 	BodyPivot->SetRelativeRotation(FRotator(FMath::RadiansToDegrees(P), 0.f, FMath::RadiansToDegrees(DisplayLean + FootDownLean))); // + leaning onto a foot when stopped
 
@@ -1509,6 +1527,22 @@ void AMRRideVehicle::UpdateVisualPose(float DeltaSeconds)
 	const float Speed = GetSpeedMps();
 	const bool Burning = IsRemoteProxy() ? (LatestRemote.Flags & EMRNetFlags::Burnout) != 0 : Sim.bBurnout;
 	if (Burning) BurnSpin = FMath::Fmod(BurnSpin - 1950.f * DeltaSeconds, 360.f);
+	MarkDelay -= DeltaSeconds;
+	if (Burning && MarkDelay <= 0 && CubeMesh && BaseMaterial)
+	{
+		MarkDelay = 0.09f;
+		const FVector RearPos = SpinPivot->GetComponentLocation() - GetActorForwardVector()*ContactToCenterFwdCm;
+		FHitResult RoadHit;
+		if (GetWorld()->LineTraceSingleByChannel(RoadHit, RearPos+FVector(0,0,25), RearPos-FVector(0,0,30), ECC_Visibility, FCollisionQueryParams(SCENE_QUERY_STAT(TyrePrint),false,this)) && RoadHit.ImpactNormal.Z > 0.75)
+		{
+			auto* Print = AddPart(SpinPivot,CubeMesh,FVector::ZeroVector,FRotator::ZeroRotator,FVector(34,10,0.25),FLinearColor(0.014,0.012,0.012),-1);
+			Print->DetachFromComponent(FDetachmentTransformRules::KeepWorldTransform);
+			Print->SetWorldLocationAndRotation(RoadHit.ImpactPoint+RoadHit.ImpactNormal*0.45,FRotationMatrix::MakeFromZX(RoadHit.ImpactNormal,GetActorForwardVector()).Rotator());
+			Print->SetCastShadow(false);
+			FTimerHandle Expiry;
+			GetWorld()->GetTimerManager().SetTimer(Expiry, FTimerDelegate::CreateWeakLambda(Print,[Print](){Print->DestroyComponent();}),12.f,false);
+		}
+	}
 	if (DashText)
 	{
 		FString Readout = Burning ? FString(TEXT("BURNOUT")) : FString::Printf(TEXT("%d MPH"), FMath::RoundToInt(FMath::Abs(Speed)*2.237f));

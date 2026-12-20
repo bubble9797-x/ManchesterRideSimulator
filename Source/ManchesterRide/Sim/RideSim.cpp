@@ -331,7 +331,12 @@ namespace MRSim
 					S.PitchRate = 0.f;
 				}
 				const float LoopOut = Bp + P.Wheelie.LoopOutMargin;
-				if (S.Pitch > LoopOut)
+				if (P.bRearFender && S.Pitch > LoopOut)
+				{
+					S.Pitch = std::min(S.Pitch, Stop);
+					S.PitchRate = std::min(0.f, S.PitchRate);
+				}
+				else if (S.Pitch > LoopOut)
 				{
 					if (T.bNoLoopOut)
 					{
@@ -456,7 +461,8 @@ namespace MRSim
 
 			const float YawErr = WrapPi(S.AirYaw);
 			const bool bBad = R.LandingImpactSpeed > LandingImpactTolerance(P.Category) * T.LandingImpactMul
-				|| Rel > T.LandingPitchLimit * 1.3f      // rear-first landings are more forgiving
+				|| (Rel > T.LandingPitchLimit * 1.3f &&
+					!(P.bRearFender && bGR && S.AirTime < 0.18f && Impact < 2.5f && Rel < 1.48f))
 				|| Rel < -T.LandingPitchLimit
 				|| std::fabs(YawErr) > T.LandingYawLimit
 				|| std::fabs(S.Lean) > 0.9f;

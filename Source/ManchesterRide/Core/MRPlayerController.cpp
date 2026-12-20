@@ -1249,6 +1249,8 @@ void AMRPlayerController::RebuildMenu()
 		Info(VI.Category, VI.Powertrain);
 		Info(VI.Description);
 		Info(LOCTEXT("Stats", "Mass (with rider) / governed top speed"), FText::Format(LOCTEXT("StatsFmt", "{0} kg / {1} mph"), Num(VI.MassKg), Num(VI.GovernedTopSpeedMph)));
+		Add(LOCTEXT("GuardPattern", "Rear guard"), FText::FromString(P->GuardPattern == 1 ? TEXT("Bands") : P->GuardPattern == 2 ? TEXT("Slashes") : TEXT("Solid")), nullptr,
+			[P](int32 D) { P->GuardPattern = (P->GuardPattern + D + 3) % 3; });
 		Add(LOCTEXT("Paint", "Paint"), FText::FromString(PaletteNames[NearestPalette(P->PaintColor)]), nullptr,
 			[P](int32 D) { P->PaintColor = Palette[(NearestPalette(P->PaintColor) + D + PaletteCount) % PaletteCount]; });
 		Add(LOCTEXT("Jacket", "Rider jacket"), FText::FromString(PaletteNames[NearestPalette(P->JacketColor)]), nullptr,
@@ -1319,7 +1321,7 @@ void AMRPlayerController::RebuildMenu()
 	{
 		Title = LOCTEXT("TitleSettings", "SETTINGS");
 		Add(LOCTEXT("Gfx", "Graphics preset"), UMRGameInstance::GraphicsPresetName(P->GraphicsPreset), nullptr,
-			[GI, P](int32 D) { GI->ApplyGraphicsPreset(FMath::Clamp(P->GraphicsPreset + D, 0, 3)); });
+			[GI, P](int32 D) { GI->ApplyGraphicsPreset(FMath::Clamp(P->GraphicsPreset + D, -1, 3)); });
 		Add(LOCTEXT("Wheelie", "Wheelie / stunt assist"), AssistName(P->WheelieAssist), nullptr,
 			[this, P](int32 D) { P->WheelieAssist = static_cast<uint8>(FMath::Clamp<int32>(P->WheelieAssist + D, 0, 2)); ApplyProfileToVehicle(); });
 		Add(LOCTEXT("AutoClutch", "Auto clutch (motorbikes)"), OnOff(P->bAutoClutch), nullptr, [this, P](int32) { P->bAutoClutch = !P->bAutoClutch; ApplyProfileToVehicle(); });

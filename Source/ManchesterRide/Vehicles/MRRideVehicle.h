@@ -262,6 +262,8 @@ private:
 	float DisplayCompF = 0.f, DisplayCompR = 0.f, WheelSpin = 0.f;
 	FString LastDashText;
 	float BurnSpin = 0.f;
+	bool bWallCrush = false;
+	float MarkDelay = 0.f;
 	UPROPERTY(Transient) TArray<TObjectPtr<UStaticMeshComponent>> Sparks;
 	UPROPERTY(Transient) TObjectPtr<class UTextRenderComponent> DashText;
 

@@ -52,6 +52,7 @@ namespace MRSim
 		void BankCombo();
 
 		bool  bInWheelie = false;
+		float StandingTime = 0.f, SeatedTime = 0.f;
 		float WheelieTime = 0.f, WheelieDistance = 0.f, WheeliePoweredTime = 0.f, WheelieAngleScore = 0.f;
 		bool  bInStoppie = false;
 		float StoppieTime = 0.f, StoppieDistance = 0.f;

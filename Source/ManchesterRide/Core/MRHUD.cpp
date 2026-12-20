@@ -30,11 +30,11 @@ namespace UI
 {
 	const FLinearColor White(1.f, 1.f, 1.f);
 	const FLinearColor Dim(0.65f, 0.67f, 0.7f);
-	const FLinearColor Accent(1.f, 0.72f, 0.1f);   // bee-yellow, a nod to the Manchester worker bee
+	const FLinearColor Accent(0.08f, 0.94f, 0.76f);
 	const FLinearColor Good(0.35f, 0.9f, 0.4f);
 	const FLinearColor Bad(1.f, 0.3f, 0.25f);
-	const FLinearColor PanelBg(0.02f, 0.025f, 0.03f, 0.72f);
-	const FLinearColor Row(1.f, 0.72f, 0.1f, 0.18f);
+	const FLinearColor PanelBg(0.009f,0.016f,0.033f,0.96f);
+	const FLinearColor Row(0.018f,0.13f,0.15f,0.95f);
 	const FLinearColor Route(0.f, 0.42f, 1.f);       // sat-nav line
 	const FLinearColor RouteText(0.5f, 0.75f, 1.f);
 
@@ -271,7 +271,9 @@ void AMRHUD::DrawMenu(AMRPlayerController* PC)
 	{
 		const FMRMenuItem& I = Items[i];
 		const bool bSel = i == PC->GetMenuSelection() && I.bEnabled;
-		if (bSel) Panel(X + 16.f * S, RY - 4.f * S, W - 32.f * S, RowH, UI::Row);
+		Panel(X + 16.f*S, RY - 4.f*S, W - 32.f*S, RowH - 3.f*S,
+			bSel ? UI::Row : FLinearColor(0.035f,0.05f,0.085f,0.64f));
+		if (bSel) Panel(X+16.f*S, RY-4.f*S, 4.f*S, RowH-3.f*S, UI::Accent);
 		const FLinearColor LabelCol = !I.bEnabled ? UI::Dim : (bSel ? UI::Accent : UI::White);
 		Text(I.Label.ToString(), X + 30.f * S, RY + 4.f * S, LabelCol, 1.05f);
 		if (I.EditText)
