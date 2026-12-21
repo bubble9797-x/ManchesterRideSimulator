@@ -526,6 +526,11 @@ void AMRPlayerController::PlayerTick(float DeltaTime)
 
 	if (UMRServerClient* SC = GetServer())
 	{
+		if (SC->InDriveBy())
+		{
+			const bool bActive = !IsMenuOpen() && !bMapOpen && !bChatOpen && !bPlayerListHeld;
+			SC->TickPulse(this, bActive && IsInputKeyDown(EKeys::RightMouseButton), IsInputKeyDown(EKeys::LeftMouseButton) || WasInputKeyJustPressed(EKeys::LeftMouseButton));
+		}
 		if (SC->ConsumeJustJoined() && (Screen == EMRMenuScreen::Server || Screen == EMRMenuScreen::ServerLogin || Screen == EMRMenuScreen::ServerRegister))
 		{
 			LoginPassword.Reset(); RegPassword.Reset(); RegPassword2.Reset();
@@ -603,7 +608,7 @@ void AMRPlayerController::ApplyProfileToVehicle()
 	V->SetAssistSettings(A);
 	V->PreviewBikeColours(P->FrameColor, P->RimColor, P->PlasticColor);
 	V->SetCameraSensitivity(P->CameraSensitivity);
-	V->SetCameraMode((Screen == EMRMenuScreen::Garage || Screen == EMRMenuScreen::Rider) ? EMRCameraMode::GaragePreview : (P->bFirstPerson ? EMRCameraMode::FirstPerson : EMRCameraMode::ThirdPerson));
+	V->SetCameraMode((Screen == EMRMenuScreen::Garage || Screen == EMRMenuScreen::Rider) ? EMRCameraMode::GaragePreview : (P->bFirstPerson && !(GetServer() && GetServer()->InDriveBy()) ? EMRCameraMode::FirstPerson : EMRCameraMode::ThirdPerson));
 	SetViewTarget(V);
 }
 
@@ -678,9 +683,9 @@ void AMRPlayerController::OnGearDown(const FInputActionValue&) { if (AMRRideVehi
 void AMRPlayerController::OnAssistUp(const FInputActionValue&) { if (UMRSaveGame* P = GetProfile()) P->AssistLevel = FMath::Min(3, P->AssistLevel + 1); }
 void AMRPlayerController::OnAssistDown(const FInputActionValue&) { if (UMRSaveGame* P = GetProfile()) P->AssistLevel = FMath::Max(0, P->AssistLevel - 1); }
 void AMRPlayerController::OnRespawn(const FInputActionValue&) { if (AMRRideVehicle* V = GetVehicle()) V->RequestRespawn(); }
-void AMRPlayerController::OnReplay(const FInputActionValue&) { if (!IsMenuOpen() && !bMapOpen) if (AMRRideVehicle* V = GetVehicle()) V->ToggleReplay(); }
+void AMRPlayerController::OnReplay(const FInputActionValue&) { if (!IsMenuOpen() && !bMapOpen && !(GetServer() && GetServer()->InDriveBy())) if (AMRRideVehicle* V = GetVehicle()) V->ToggleReplay(); }
 void AMRPlayerController::OnOpenMenu(const FInputActionValue&) { if (!IsMenuOpen()) OpenMenu(EMRMenuScreen::Main); }
-void AMRPlayerController::OnDismount(const FInputActionValue&) { if (AMRRideVehicle* V = GetVehicle()) V->ToggleOnFoot(); }
+void AMRPlayerController::OnDismount(const FInputActionValue&) { if (!(GetServer() && GetServer()->InDriveBy())) if (AMRRideVehicle* V = GetVehicle()) V->ToggleOnFoot(); }
 
 void AMRPlayerController::MRMap(const FString& MapName)
 {
@@ -694,6 +699,7 @@ void AMRPlayerController::OnCamera(const FInputActionValue&)
 {
 	if (AMRRideVehicle* V = GetVehicle())
 	{
+		if (GetServer() && GetServer()->InDriveBy()) return;
 		V->CycleCameraMode();
 		if (UMRSaveGame* P = GetProfile()) P->bFirstPerson = V->GetCameraMode() == EMRCameraMode::FirstPerson;
 	}
@@ -1042,7 +1048,15 @@ void AMRPlayerController::BuildServerMenu(FAddFn& Add, FInfoFn& Info, FGoFn& Go)
 	{
 		Info(LOCTEXT("SName", "Server"), FText::FromString(SC->GetServerName()));
 		Info(LOCTEXT("SYou", "Logged in as"), FText::Format(LOCTEXT("SYouFmt", "{0}{1}"), FText::FromString(SC->GetMyName()), SC->IsOp() ? LOCTEXT("SOp", "  (operator: /help for commands)") : FText::GetEmpty()));
-		Info(LOCTEXT("SRiders", "Riders online"), FText::Format(LOCTEXT("SRidersFmt", "{0} / {1}     ping {2} ms"), SC->GetRiders().Num() + 1, SC->GetMaxPlayers(), SC->GetPingMs()));
+		Info(LOCTEXT("SRiders", "Riders online"), FText::Format(LOCTEXT("SRidersFmt", "{0}     ping {1} ms"), FText::FromString(SC->RiderCount()), SC->GetPingMs()));
+		if (SC->HasDriveBy())
+		{
+			if (const AMRRideVehicle* Ride = GetVehicle(); !SC->InDriveBy() && (!Ride || Ride->IsOnFoot() || Ride->IsReplayPlaying()))
+				Info(LOCTEXT("DriveMount", "Drive By"), LOCTEXT("Mount", "Return to your vehicle to play"));
+			else
+				Add(SC->InDriveBy() ? LOCTEXT("DriveLeave", "Leave Drive By") : LOCTEXT("DriveJoin", "Play Drive By"),
+					LOCTEXT("DriveRules", "Pulse tag  /  First to 10"), [this, SC]() { SC->ToggleDriveBy(); CloseMenu(); });
+		}
 		Add(LOCTEXT("SChat", "Chat (or press T while riding)"), FText::GetEmpty(), [this]() { CloseMenu(); OpenChat(FString()); });
 		VoiceSettings();
 		Add(LOCTEXT("SLeave", "Leave the server"), FText::GetEmpty(), [SC]() { SC->Disconnect(); });

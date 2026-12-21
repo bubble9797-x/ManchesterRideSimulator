@@ -263,6 +263,7 @@ UStaticMeshComponent* AMRRideVehicle::AddPart(USceneComponent* Parent, UStaticMe
 
 void AMRRideVehicle::ClearVisuals()
 {
+	PulseCore = PulseShell = PulseTrail = nullptr;
 	Sparks.Reset();
 	LastDashText.Reset();
 	if (DashText) { DashText->DestroyComponent(); DashText = nullptr; }
@@ -593,6 +594,14 @@ void AMRRideVehicle::BuildVisuals()
 	UpdateRiderPose(0.f);
 }
 
+void AMRRideVehicle::FocusPulse(FRotator View, bool bLaunch)
+{
+	if (PulseBlend < 0.01f) PulseFollow = View;
+	PulseView = View;
+	PulseHold = 0.24f;
+	if (bLaunch) PulseFlash = 1.f;
+}
+
 void AMRRideVehicle::UpdateRiderPose(float DeltaSeconds)
 {
 	using MRSim::EVehicleCategory;
@@ -600,6 +609,19 @@ void AMRRideVehicle::UpdateRiderPose(float DeltaSeconds)
 	const bool bLocal = IsLocallyControlled();
 	const uint8 NetFlags = LatestRemote.Flags;
 	const bool bCrashedNow = bLocal ? Sim.bCrashed : (NetFlags & EMRNetFlags::Crashed) != 0;
+	if (bCrashedNow || bOnFoot || bReplayPlaying || bRagdoll)
+	{
+		PulseHold = PulseFlash = PulseBlend = 0.f;
+	}
+	PulseHold = FMath::Max(0.f, PulseHold - Dt);
+	PulseFlash = FMath::Max(0.f, PulseFlash - Dt * 6.f);
+	PulseBlend = FMath::FInterpConstantTo(PulseBlend, PulseHold > 0.f ? 1.f : 0.f, Dt, 5.f);
+	if (PulseCore && PulseBlend <= 0.f)
+	{
+		PulseCore->SetVisibility(false);
+		PulseShell->SetVisibility(false);
+		PulseTrail->SetVisibility(false);
+	}
 	const bool bAir = bLocal ? Sim.bAirborne : (NetFlags & EMRNetFlags::Airborne) != 0;
 	const bool bOffRoad = bLocal ? bOnRoughGround : (NetFlags & EMRNetFlags::OffRoad) != 0;
 	const float Spd = GetSpeedMps();
@@ -847,12 +869,51 @@ void AMRRideVehicle::UpdateRiderPose(float DeltaSeconds)
 		T.FootBall[Ds] = FMath::Lerp(T.FootBall[Ds], Ground, Fd) + Lift;
 		T.FootPitch[Ds] = FMath::Lerp(T.FootPitch[Ds], 0.f, Fd);
 	}
+	// Layer the gesture onto the normal steering, lean and pedal pose. Head leads hand.
+	const float Raise = FMath::SmoothStep(0.f, 1.f, PulseBlend);
+	if (Raise > 0.f)
+	{
+		PulseFollow = FMath::RInterpTo(PulseFollow, PulseView, Dt, 16.f);
+		const FTransform& Body = BodyPivot->GetComponentTransform();
+		const FVector Reach = Body.InverseTransformVectorNoScale(PulseFollow.Vector());
+		const FRotator Gaze = Body.InverseTransformVectorNoScale(PulseView.Vector()).Rotation();
+		T.HeadYaw = FMath::Lerp(T.HeadYaw, FMath::DegreesToRadians(FMath::Clamp(float(Gaze.Yaw), -65.f, 65.f)), Raise);
+		T.HeadPitch -= Raise * FMath::DegreesToRadians(FMath::Clamp(float(Gaze.Pitch), -25.f, 25.f));
+		const float Drift = 0.8f * FMath::Sin(GetWorld()->GetTimeSeconds() * 4.2f);
+		const FVector Lift = Hip + FVector(10, 22, RiderDims.Torso + Drift + PulseFlash * 4.f);
+		T.Grip[1] = FMath::Lerp(T.Grip[1], Lift + Reach * (50.f - PulseFlash * 9.f), Raise);
+		T.BodyRoll += 0.08f * Raise * Reach.Y;
+	}
 	T.Hip = Hip;
 	T.HeadHint = Head;
 
 	FMRRiderPose Pose;
 	MRSolveRiderPose(RiderDims, T, Pose);
 	LastRiderPose = Pose;
+	if (Raise > 0.f)
+	{
+		if (!PulseCore)
+		{
+			PulseShell = AddPart(BodyPivot, SphereMesh, {}, {}, FVector(1), FLinearColor(0.04f,0.06f,0.18f), -1);
+			PulseCore = AddPart(BodyPivot, SphereMesh, {}, {}, FVector(1), FLinearColor(0.01f,3.f,4.f), -1);
+			PulseTrail = AddPart(BodyPivot, SphereMesh, {}, {}, FVector(1), FLinearColor(0.2f,4.f,5.f), -1);
+			PulseTrail->SetCastShadow(false);
+		}
+		const FVector Hand = BodyPivot->GetComponentTransform().TransformPosition(Pose.Joint[int32(EMRRiderJoint::HandR)]);
+		const FVector Dir = PulseFollow.Vector();
+		PulseCore->SetVisibility(true);
+		PulseShell->SetVisibility(true);
+		PulseShell->SetWorldLocationAndRotation(Hand + Dir * 5.f, PulseFollow);
+		PulseShell->SetWorldScale3D(FVector(.24,.145,.145)*Raise);
+		PulseCore->SetWorldLocationAndRotation(Hand + Dir * 14.f, PulseFollow);
+		PulseCore->SetWorldScale3D(FVector(.14,.115,.115)*Raise*(1.f+PulseFlash));
+		PulseTrail->SetVisibility(PulseFlash > 0.f);
+		if (PulseFlash > 0.f)
+		{
+			PulseTrail->SetWorldLocationAndRotation(Hand + PulseView.Vector()*(80.f+380.f*(1.f-PulseFlash)), PulseView);
+			PulseTrail->SetWorldScale3D(FVector(1.25,.075,.075)*PulseFlash);
+		}
+	}
 	for (int32 i = 0; i < static_cast<int32>(EMRRiderSeg::Count); ++i)
 		if (RiderSegs[i]) RiderSegs[i]->SetRelativeTransform(Pose.Seg[i]);
 	FirstPersonCamera->SetRelativeLocation(Pose.Eye + FVector(1.5f, 0.f, 0.f));
@@ -1669,7 +1730,7 @@ void AMRRideVehicle::UpdateCamera(float DeltaSeconds)
 {
 	const float Speed = FMath::Abs(GetSpeedMps());
 	LookIdleTime += DeltaSeconds;
-	if (LookIdleTime > 2.f && CameraMode != EMRCameraMode::GaragePreview)
+	if (PulseBlend == 0.f && LookIdleTime > 2.f && CameraMode != EMRCameraMode::GaragePreview)
 	{
 		LookOffset = FMath::RInterpTo(LookOffset, FRotator::ZeroRotator, DeltaSeconds, 2.5f); // recentre behind the rider
 	}
@@ -1700,12 +1761,14 @@ void AMRRideVehicle::UpdateCamera(float DeltaSeconds)
 		return;
 	}
 
-	CameraBoom->TargetArmLength = IsMotorised(Params.Category) ? 460.f : 360.f;
+	CameraBoom->TargetArmLength = (IsMotorised(Params.Category) ? 460.f : 360.f) - 80.f * PulseBlend;
+	CameraBoom->SocketOffset = FVector(0, 72.f, 22.f) * PulseBlend;
+	CameraBoom->CameraRotationLagSpeed = 7.f + 22.f * PulseBlend;
 	// Look down a little more at low speed, flatter at speed; slight horizon roll with lean.
 	const float BasePitch = FMath::Lerp(-14.f, -8.f, FMath::Clamp(Speed / 25.f, 0.f, 1.f));
-	CameraBoom->SetRelativeRotation(FRotator(BasePitch + LookOffset.Pitch, LookOffset.Yaw, 0.f));
+	CameraBoom->SetRelativeRotation(FRotator(FMath::Lerp(BasePitch, -3.f, PulseBlend) + LookOffset.Pitch, LookOffset.Yaw, 0.f));
 	ThirdPersonCamera->SetRelativeRotation(FRotator(0.f, 0.f, FMath::RadiansToDegrees(DisplayLean) * 0.15f));
-	ThirdPersonCamera->SetFieldOfView(FMath::FInterpTo(ThirdPersonCamera->FieldOfView, 82.f + FMath::Clamp(Speed * 0.6f, 0.f, 18.f), DeltaSeconds, 3.f));
+	ThirdPersonCamera->SetFieldOfView(FMath::FInterpTo(ThirdPersonCamera->FieldOfView, FMath::Lerp(82.f + FMath::Clamp(Speed * 0.6f, 0.f, 18.f), 68.f, PulseBlend), DeltaSeconds, 3.f));
 	// First person: keep some lean but reduce it so the horizon is comfortable.
 	FirstPersonCamera->SetRelativeRotation(FRotator(LookOffset.Pitch, LookOffset.Yaw, -FMath::RadiansToDegrees(DisplayLean) * 0.4f));
 }

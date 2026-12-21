@@ -32,6 +32,11 @@ int main(int argc, char** argv)
 	std::vector<uint8_t> File; std::vector<uint8_t> Got; std::map<uint32_t, double> Outstanding; uint32_t NextReq = 0; double Window = 64;
 	std::string Token;
 	const bool WaitForPush = Chat == "--wait-for-update";
+	// In an isolated, empty test relay start --drive-peer before --drive-tag.
+	const bool Tagger = Chat == "--drive-tag", Drive = Tagger || Chat == "--drive-peer";
+	uint16_t Self = 0, Peer = 0;
+	double LastPulse = 0;
+	bool JoinedMode = false, SawTag = false, SawFocus = false;
 	auto BeginTransfer = [&](FReader& R) {
 		if (bDownloading) return false;
 		const std::string Ver = R.Str(); const uint32_t Build = R.U32(); Size = R.U64();
@@ -53,7 +58,7 @@ int main(int argc, char** argv)
 		if (L.GetState() == FServerLink::EState::Connected && !bSentLogin)
 		{
 			printf("connected, server key %s, rtt %.0f\n", L.GetServerFingerprint().c_str(), L.GetRttMs());
-			FWriter W; W.U8(CLogin); W.U8(Mode == "register" ? 1 : Mode == "token" ? 2 : 0); W.Str(Name); W.Str(Pw); W.U32(1); W.Str("linktest");
+			FWriter W; W.U8(CLogin); W.U8(Mode == "register" ? 1 : Mode == "token" ? 2 : 0); W.Str(Name); W.Str(Pw); W.U32(Drive ? 7 : 1); W.Str("linktest");
 			L.SendReliable(W.B);
 			bSentLogin = true;
 		}
@@ -73,9 +78,12 @@ int main(int argc, char** argv)
 					printf("  id %d name %s op %d token %s motd '%s' server '%s' max %d\n", Id, N.c_str(), Op, Token.empty() ? "(kept)" : "(new)", Motd.c_str(), SName.c_str(), Max);
 					// Keep test tokens in memory. No player credentials belong in the checkout.
 					bIn = true;
+					Self = Id;
+					if (Drive && (Max || R.U8() != 1)) return 7;
 					FWriter W; W.U8(CLook); W.Str("bmx_street"); W.U32(0xff0000ff); W.U32(0xff00ff00); W.U32(0xffffffff); W.Str("abc");
 					L.SendReliable(W.B);
-					if (!Chat.empty() && !WaitForPush) { FWriter C; C.U8(CChat); C.Str(Chat); L.SendReliable(C.B); }
+					if (Drive) { FWriter Join; Join.U8(CDriveBy); Join.U8(1); L.SendReliable(Join.B); }
+					else if (!Chat.empty() && !WaitForPush) { FWriter C; C.U8(CChat); C.Str(Chat); L.SendReliable(C.B); }
 				}
 				else if (Code == LoginNeedUpdate)
 				{
@@ -83,7 +91,25 @@ int main(int argc, char** argv)
 				}
 				break;
 			}
-			case SPlayer: { const uint16_t Id = R.U16(); const std::string N = R.Str(); const uint8_t Op = R.U8(); const std::string V = R.Str(); printf("player %d %s op %d vehicle %s\n", Id, N.c_str(), Op, V.c_str()); break; }
+			case SPlayer:
+			{
+				const uint16_t Id = R.U16(); const std::string N = R.Str(); const uint8_t Op = R.U8(); const std::string V = R.Str();
+				printf("player %d %s op %d vehicle %s\n", Id, N.c_str(), Op, V.c_str());
+				if (Drive)
+				{
+					R.U32(); R.U32(); R.U32(); R.Str();
+					if (R.U8()) { if (Id == Self) JoinedMode = true; else Peer = Id; }
+				}
+				break;
+			}
+			case SFocus: if (Drive && R.U16() == Peer) SawFocus = true; break;
+			case SPulse:
+			{
+				const auto From = R.U16(), To = R.U16();
+				const auto Points = R.U8();
+				if (Drive && From == (Tagger ? Self : Peer) && To == (Tagger ? Peer : Self) && Points) SawTag = true;
+				break;
+			}
 			case SPlayerLeave: printf("player %d left\n", R.U16()); break;
 			case SStates: States += R.U8(); break;
 			case SChat: { const uint8_t K = R.U8(); const std::string F = R.Str(), Tx = R.Str(); printf("chat[%d] %s: %s\n", K, F.c_str(), Tx.c_str()); break; }
@@ -141,16 +167,27 @@ int main(int argc, char** argv)
 		if (bIn && T - LastState > 1.0 / 30)
 		{
 			LastState = T;
-			FWriter W; W.U8(CState); W.F32(1000.f * float(T - T0)); W.F32(-2000.f); W.F32(500.f);
+			FWriter W; W.U8(CState); W.F32(Drive ? (Tagger ? 0.f : 2000.f) : 1000.f * float(T - T0)); W.F32(-2000.f); W.F32(500.f);
 			for (int i = 0; i < StateSize - 12 - 4; ++i) W.U8(0);
 			W.F32(float(T - T0));
 			L.SendUnreliable(W.B);
 		}
-		if (bIn && T - LastVoice > 0.04) { LastVoice = T; FWriter W; W.U8(CVoice); W.U16(VoiceSeq++); for (int i = 0; i < 60; ++i) W.U8(uint8_t(i)); L.SendNow(W.B); }
+		if (Tagger && JoinedMode && Peer && T - LastPulse > 0.46)
+		{
+			LastPulse = T;
+			FWriter Focus; Focus.U8(CFocus); Focus.F32(0); Focus.F32(0); L.SendUnreliable(Focus.B);
+			FWriter Pulse; Pulse.U8(CPulse); Pulse.U16(Peer); Pulse.F32(0); Pulse.F32(0); L.SendUnreliable(Pulse.B);
+		}
+		if (bIn && !Drive && T - LastVoice > 0.04) { LastVoice = T; FWriter W; W.U8(CVoice); W.U16(VoiceSeq++); for (int i = 0; i < 60; ++i) W.U8(uint8_t(i)); L.SendNow(W.B); }
 		L.Flush(T);
 		std::this_thread::sleep_for(std::chrono::milliseconds(2));
 	}
 	printf("done: got %d ride states, %d voice packets, rtt %.1f ms\n", States, Voices, L.GetRttMs());
 	L.Close(true);
+	if (Drive)
+	{
+		printf("drive: joined=%d tag=%d focus=%d\n", JoinedMode, SawTag, SawFocus);
+		return JoinedMode && SawTag && (Tagger || SawFocus) ? 0 : 8;
+	}
 	return bIn && !bDownloading && !WaitForPush ? 0 : 6;
 }

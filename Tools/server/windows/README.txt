@@ -28,9 +28,16 @@ a new server, back up its data before replacing anything. An old portable
 server.properties or identity beside the EXE takes priority. To select a
 different data folder explicitly run ManchesterServer.exe -dir "D:\RideData".
 
+Drive By and capacity
+With client build 7, connect and open Multiplayer again. Choose Play Drive By.
+Everyone who joins competes in the same first-to-ten pulse tag round.
+New hosts use max-players=0. Existing hosts can set this in server.properties
+and reload to remove the configured limit. A positive number restores a cap.
+The protocol has 65,535 rider IDs. Bandwidth and host resources limit capacity.
+
 Game updates
 Use an approved installer with a higher build number. For build 3 and later
-the game checks the publisher record on the official repository main branch.
+the game checks the publisher record on the official ride/windows-update branch.
 See docs/DEDICATED_SERVER.md for the release procedure. Copy the installer
 to the updates folder inside the server data directory. Type update push
 in the console, or /update push as an operator in game. Type update status

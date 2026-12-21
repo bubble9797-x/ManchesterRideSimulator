@@ -29,7 +29,10 @@ func newChannel() *Channel {
 	return &Channel{nextSeq: 1, recvNext: 1, recvBuf: map[uint32][]byte{}, srtt: 150}
 }
 
-func (c *Channel) Reliable(msg []byte)   { c.unacked = append(c.unacked, &relMsg{seq: c.nextSeq, data: msg}); c.nextSeq++ }
+func (c *Channel) Reliable(msg []byte) {
+	c.unacked = append(c.unacked, &relMsg{seq: c.nextSeq, data: msg})
+	c.nextSeq++
+}
 func (c *Channel) Unreliable(msg []byte) { c.unrel = append(c.unrel, msg) }
 
 func (c *Channel) rto() time.Duration {
@@ -124,7 +127,9 @@ func (c *Channel) Flush(now time.Time, keepalive bool) [][]byte {
 	rto := c.rto()
 	budget := 64 // reliable messages per flush, so a backlog cannot flood the link
 	for _, m := range c.unacked {
-		if budget == 0 {
+		// Keep a lost packet at the head of the queue inside the peer's
+		// reorder window even when joining a very large roster.
+		if budget == 0 || m.seq-c.unacked[0].seq >= 2048 {
 			break
 		}
 		if m.sends > 0 && now.Sub(m.lastSent) < rto {

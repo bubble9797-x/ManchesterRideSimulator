@@ -46,7 +46,7 @@ var commandHelp = map[string]cmdInfo{
 	"version":   {"version", "server and game versions", false},
 }
 
-const serverVersion = "1.1.0"
+const serverVersion = "1.2.0"
 
 func (s *Server) reply(p *Player, text string) {
 	if p == nil {
@@ -161,7 +161,12 @@ func (s *Server) runCommand(p *Player, line string) {
 			names = append(names, n)
 		}
 		sort.Strings(names)
-		s.reply(p, fmt.Sprintf("There are %d of a max of %d riders online: %s", len(names), s.cfg.Int("max-players"), strings.Join(names, ", ")))
+		s.reply(p, s.population()+" online")
+		for len(names) > 0 {
+			n := min(20, len(names))
+			s.reply(p, strings.Join(names[:n], ", "))
+			names = names[n:]
+		}
 
 	case "msg", "r":
 		var to *Player
@@ -447,7 +452,7 @@ func (s *Server) runCommand(p *Player, line string) {
 
 	case "status":
 		up := time.Since(s.started).Round(time.Second)
-		s.reply(p, fmt.Sprintf("Up %s. %d/%d riders online, %d connections, %d accounts.", up, len(s.players), s.cfg.Int("max-players"), len(s.sessions), len(s.store.Accounts)))
+		s.reply(p, fmt.Sprintf("Up %s. %s online, %d connections, %d accounts.", up, s.population(), len(s.sessions), len(s.store.Accounts)))
 		s.reply(p, fmt.Sprintf("Traffic: %.1f MB in, %.1f MB out. UDP port %d.", float64(s.bytesIn)/1e6, float64(s.bytesOut)/1e6, s.port))
 		if s.update != nil {
 			s.reply(p, fmt.Sprintf("Game update offered: %s (build %d), %s, %.0f MB.", s.update.Version, s.update.Build, s.update.Name, float64(s.update.Size)/1048576))

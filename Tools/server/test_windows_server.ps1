@@ -1,3 +1,4 @@
+param([int]$Port=19071)
 $ErrorActionPreference="Stop"
 # Use only disposable accounts on an isolated loopback relay. No installer is run.
 $root = (Resolve-Path "$PSScriptRoot\..\..").Path
@@ -22,7 +23,7 @@ function New-TestProgram($file,$arguments){
  return $p
 }
 function Start-TestRelay {
- $script:srv=New-TestProgram $exe ''
+ $script:srv=New-TestProgram $exe "-port $Port"
  Start-Sleep -Milliseconds 900
  if($srv.HasExited){throw $srv.StandardOutput.ReadToEnd()}
  $script:data=Join-Path $dir "ManchesterRideServer"
@@ -41,22 +42,27 @@ function Read-TestClient($clientProcess){
 }
 try {
  Start-TestRelay
- $one=New-TestProgram $client "127.0.0.1 9010 RiderOne $pw register 4"
- $two=New-TestProgram $client "127.0.0.1 9010 RiderTwo $pw register 4"
+ $one=New-TestProgram $client "127.0.0.1 $Port RiderOne $pw register 4"
+ $two=New-TestProgram $client "127.0.0.1 $Port RiderTwo $pw register 4"
  foreach($c in $one,$two){
   $msg=Read-TestClient $c
   if($msg -notmatch 'got [1-9][0-9]* ride states, [1-9][0-9]* voice packets'){throw 'missing ride or voice packets'}
  }
+ $peer=New-TestProgram $client "127.0.0.1 $Port RiderTwo $pw login 7 --drive-peer"
+ Start-Sleep -Milliseconds 900
+ $tagger=New-TestProgram $client "127.0.0.1 $Port RiderOne $pw login 4 --drive-tag"
+ if((Read-TestClient $tagger) -notmatch 'joined=1 tag=1' -or (Read-TestClient $peer) -notmatch 'joined=1 tag=1 focus=1'){throw 'drive by exchange failed'}
+ "PASS Drive By opt-in, pose and confirmed tag"
  $identity=(Get-FileHash "$data/server-identity.key").Hash
  $srv.StandardInput.WriteLine('op RiderOne')
  Start-Sleep -Milliseconds 350
  Stop-TestRelay
  Start-TestRelay
  if((Get-FileHash "$data/server-identity.key").Hash -ne $identity){throw 'identity changed'}
- $msg=Read-TestClient (New-TestProgram $client "127.0.0.1 9010 RiderOne $pw login 1 /status")
+ $msg=Read-TestClient (New-TestProgram $client "127.0.0.1 $Port RiderOne $pw login 1 /status")
  if($msg -notmatch 'name RiderOne op 1'){throw 'operator persistence failed'}
  "PASS account login and operator and server key persistence"
- $live=New-TestProgram $client "127.0.0.1 9010 RiderOne $pw login 10 --wait-for-update"
+ $live=New-TestProgram $client "127.0.0.1 $Port RiderOne $pw login 10 --wait-for-update"
  Start-Sleep -Milliseconds 1400
  # Generate a non-executable in-memory fixture with a valid update trailer.
  $bytes = New-Object byte[] 316141
@@ -73,7 +79,7 @@ try {
  $msg=Read-TestClient $live
  if($msg -notmatch 'requesting /getupdate' -or $msg -notmatch 'sha256 MATCHES'){throw 'live transfer failed'}
  'PASS live update notice and /getupdate without disconnect'
- $msg=Read-TestClient (New-TestProgram $client "127.0.0.1 9010 RiderTwo $pw login 8")
+ $msg=Read-TestClient (New-TestProgram $client "127.0.0.1 $Port RiderTwo $pw login 8")
  if($msg -notmatch 'sha256 MATCHES'){throw 'bad update'}
  "PASS update transfer from server console to game protocol client"
 } finally {Stop-TestRelay}

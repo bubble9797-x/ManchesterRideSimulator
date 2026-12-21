@@ -92,6 +92,15 @@ public:
 	EMRCameraMode GetCameraMode() const { return CameraMode; }
 	void AddLookInput(FVector2D Delta);
 	void ToggleReplay();
+	void FocusPulse(FRotator View, bool bLaunch);
+	bool IsFocusingPulse() const { return PulseHold > 0.f; }
+private:
+	UPROPERTY(Transient) TObjectPtr<UStaticMeshComponent> PulseCore;
+	UPROPERTY(Transient) TObjectPtr<UStaticMeshComponent> PulseShell;
+	UPROPERTY(Transient) TObjectPtr<UStaticMeshComponent> PulseTrail;
+	FRotator PulseView = FRotator::ZeroRotator, PulseFollow = FRotator::ZeroRotator;
+	float PulseHold = 0, PulseBlend = 0, PulseFlash = 0;
+public:
 	bool IsReplayPlaying() const { return bReplayPlaying; }
 	void SetCameraSensitivity(float In) { CameraSensitivity = In; }
 

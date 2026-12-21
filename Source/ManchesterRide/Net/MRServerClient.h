@@ -40,6 +40,9 @@ struct FMRChatLine
 struct FMRServerRider
 {
 	uint16 Id = 0;
+	bool bDriveBy = false;
+	uint8 Tags = 0;
+	double ShieldUntil = 0;
 	FString Name;
 	bool bOp = false;
 	FName VehicleId;
@@ -97,7 +100,15 @@ public:
 	bool IsOp() const { return bOp; }
 	const FString& GetServerName() const { return ServerName; }
 	const FString& GetMotd() const { return Motd; }
-	int32 GetMaxPlayers() const { return MaxPlayers; }
+	FString RiderCount() const;
+	bool HasDriveBy() const { return bSupportsDrive; }
+	bool InDriveBy() const { return bDrive; }
+	void ToggleDriveBy();
+	void TickPulse(APlayerController* PC, bool bFocus, bool bLaunch);
+	FString DriveStatus() const;
+	bool HasPulseLock() const { return PulseTarget != 0; }
+	float PulseCharge() const { return FMath::Clamp(float(1.0 - (NextPulse - FPlatformTime::Seconds()) / 0.42), 0.f, 1.f); }
+	FString PulseFeedback() const { return FPlatformTime::Seconds() < FeedbackEnd ? Feedback : FString(); }
 	int32 GetPingMs() const { return PingMs; }
 	bool IsTransmitting() const { return bTransmitting; }
 	bool IsRiderTalking(const FMRServerRider& R) const { return FPlatformTime::Seconds() - R.LastVoiceTime < 0.35; }
@@ -159,6 +170,11 @@ private:
 	FString MyName, ServerName, Motd;
 	bool bOp = false;
 	int32 MaxPlayers = 0;
+	bool bSupportsDrive = false, bDrive = false;
+	uint8 Tags = 0;
+	uint16 PulseTarget = 0;
+	double NextPulse = 0, NextFocus = 0, FeedbackEnd = 0, NextToggle = 0;
+	FString Feedback;
 	int32 PingMs = 0;
 	double LastStateSent = 0.0, LastPing = 0.0;
 	TMap<uint16, FMRServerRider> Riders;

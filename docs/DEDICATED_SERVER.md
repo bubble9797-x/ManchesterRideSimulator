@@ -55,6 +55,34 @@ the listen-server design), and adds accounts, chat, voice and updates.
 
 Build 3 checks the publisher record, asks the player to confirm, downloads the full installer over UDP and checks its SHA-256. The Windows updater stages files, skips identical files, keeps player saves, attempts rollback on file errors and starts the game with `-JoinServer`. Automatic rejoining needs a saved login. Keep enough free space for the download and extracted files. This updater does not prune obsolete files. A release that removes or renames cooked assets needs a migration plan.
 
+## Drive By on the dedicated server
+
+Use relay 1.2.0 and client build 7. Connect, return to Multiplayer and choose **Play Drive By**.
+Friends who choose it on the same server share one public round. Use the full map to meet up.
+Hold the right mouse button to bring up the pulse tagger. Use the left mouse button to send a pulse.
+Cyan names mark participants. A green reticle marks a vehicle in view within 60 metres.
+A tag earns one point. The tagged vehicle gets a 1.5 second shield.
+The first rider to ten wins and the next round starts immediately. Leaving clears your score.
+Choose **Leave Drive By** to resume free ride, walking, replay and first-person camera controls.
+
+Animation notes are based on the [Infinity Ward interview with Mark Grigsby](https://blog.activision.com/au/en/call-of-duty/2019-07/Modern-Warfare-Initial-Intel-Detailing-Advancements-in-Animation-and-Authenticity).
+The original procedural gesture uses a leading head turn, a trailing hand, small idle movements
+and a short response on launch. The normal rider solver continues handling the legs and steering.
+The local effect plays immediately. Points wait for a server reply.
+
+The relay accepts mode changes only from signed-in sessions. It checks tag timing, participant
+status, crash flags, recent positions, distance and direction. Clients check visibility against
+local street geometry. Positions and view direction are client-reported, so this is casual play.
+The two new tail fields on player records and the capability byte on successful login are optional.
+Older games can still reach the update check over protocol 1. Legacy Unreal listen servers
+do not run this mode.
+
+Set `max-players=0` in server.properties and use `reload` on a new relay to remove a previous
+configured limit. New servers default to zero. Positive values restore a limit.
+The protocol reserves ID zero, leaving 65,535 IDs. This is not a capacity estimate.
+Busy areas, voice traffic and tunnel bandwidth can become bottlenecks much earlier.
+Over 32 riders, distant vehicle states update less often. Use Tab and the mouse wheel to page the roster.
+
 ## Continuous hosting
 
 See [the Linux service guide](../Tools/server/linux/README.md) for persistent data and automatic restarts on an existing x86-64 VM. The service cannot prevent a hosting provider from suspending a VM.
@@ -70,4 +98,4 @@ older games are then refused at the handshake with a "network protocol" message.
 
 ### Windows relay integration test
 
-With UDP 9010 free, run `Tools\server\build_windows_server.bat`, then `Tools\server\build_linktest.bat` and `pwsh -File Tools/server/test_windows_server.ps1`. Two protocol clients exchange rider states and synthetic voice packets. The test checks account and identity persistence, then downloads a disposable fixture through both the online command and the older login path. It never runs the fixture. Test data remains under the ignored `Saved/Server/test` folder.
+With loopback UDP 19071 free, run `Tools\server\build_windows_server.bat`, then `Tools\server\build_linktest.bat` and `pwsh -File Tools/server/test_windows_server.ps1`. Two protocol clients exchange rider states, synthetic voice packets, Drive By mode changes, focus and a confirmed tag. The test checks account and identity persistence, then downloads a disposable fixture through both the online command and the older login path. It never runs the fixture. Test data remains under the ignored `Saved/Server/test` folder.

@@ -35,6 +35,7 @@ private:
 	// Dedicated server
 	void DrawChat(AMRPlayerController* PC);
 	void DrawVoice();
+	int32 RiderPage = 0;
 	void DrawServerPlayerList();
 	void DrawUpdate();
 

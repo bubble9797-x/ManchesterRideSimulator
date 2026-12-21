@@ -29,15 +29,18 @@ const (
 	HelloSize = 256
 
 	// client -> server
-	CLogin    = 0x01 // u8 mode(0 password,1 register,2 token)  str user  str secret  u32 build  str version
-	CState    = 0x02 // 35-byte ride state (unreliable)
-	CLook     = 0x03 // str vehicle u32 paint u32 jacket u32 helmet str look
-	CChat     = 0x04 // str text ('/' = command)
-	CVoice    = 0x05 // u16 seq  opus... (unreliable)
-	CPing     = 0x06 // u32 clientMs (unreliable)
-	CFileReq  = 0x07 // u16 n  u32 chunk[n] (unreliable)
-	CBye      = 0x08
-	CLogout   = 0x09 // forget the remembered-login token
+	CLogin   = 0x01 // u8 mode(0 password,1 register,2 token)  str user  str secret  u32 build  str version
+	CState   = 0x02 // 35-byte ride state (unreliable)
+	CLook    = 0x03 // str vehicle u32 paint u32 jacket u32 helmet str look
+	CChat    = 0x04 // str text ('/' = command)
+	CVoice   = 0x05 // u16 seq  opus... (unreliable)
+	CPing    = 0x06 // u32 clientMs (unreliable)
+	CFileReq = 0x07 // u16 n  u32 chunk[n] (unreliable)
+	CBye     = 0x08
+	CDriveBy = 0x0A
+	CPulse   = 0x0B
+	CFocus   = 0x0C
+	CLogout  = 0x09 // forget the remembered-login token
 
 	// server -> client
 	SLoginResult = 0x81
@@ -52,6 +55,8 @@ const (
 	STeleport    = 0x8A // u8 mode(0 unreal cm, 1 lat/lon)  f64 a f64 b f64 c  f32 yaw
 	SEnv         = 0x8B // i8 weather (-1 keep)  f32 hours (-1 keep)
 	SUpdate      = 0x8C // str version u32 build  (a newer game is on the server)
+	SPulse       = 0x8E
+	SFocus       = 0x8F
 	SPings       = 0x8D // u8 n  n x (u16 id, u16 ms)
 
 	StateSize = 35

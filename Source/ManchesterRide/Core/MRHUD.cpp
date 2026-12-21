@@ -99,6 +99,27 @@ void AMRHUD::DrawHUD()
 	if (SC && SC->IsOnline())
 	{
 		DrawVoice();
+		if (SC->InDriveBy() && V && !PC->IsMenuOpen() && !PC->IsChatOpen() && !PC->IsPlayerListHeld())
+		{
+			const float CX = Canvas->ClipX * .5f, CY = Canvas->ClipY * .5f;
+			const FLinearColor Cyan(.05f,.91f,1.f);
+			const FLinearColor Tint = SC->HasPulseLock() ? UI::Good : Cyan;
+			Panel(CX-230*S, 86*S, 460*S, 68*S, UI::PanelBg);
+			Text(SC->DriveStatus(), CX, 92*S, Cyan, .9f, false, true);
+			Text(TEXT("Hold RMB to equip    /    LMB to pulse"), CX, 121*S, UI::White, .76f, false, true);
+			Bar(CX-230*S, 151*S, 460*S, 3*S, SC->PulseCharge(), Tint);
+			if (V->IsFocusingPulse())
+			{
+				const float Gap = (6.f+7.f*(1.f-SC->PulseCharge()))*S;
+				for (int32 Sign : {-1,1})
+				{
+					DrawLine(CX+Sign*Gap,CY,CX+Sign*(Gap+10*S),CY,Tint,2*S);
+					DrawLine(CX,CY+Sign*Gap,CX,CY+Sign*(Gap+10*S),Tint,2*S);
+				}
+				DrawRect(Tint, CX-1.5f*S, CY-1.5f*S, 3*S, 3*S);
+			}
+			Text(SC->PulseFeedback(), CX, CY+45*S, UI::White, 1.1f, false, true);
+		}
 		if (!PC->IsMenuOpen()) DrawChat(PC);
 	}
 	if (PC->IsMenuOpen()) DrawMenu(PC);
@@ -180,8 +201,15 @@ void AMRHUD::DrawServerPlayerList()
 	const float W = 900.f * S, RowH = 32.f * S;
 	const float X = (Canvas->ClipX - W) * 0.5f, Y = 160.f * S;
 	const int32 N = SC->GetRiders().Num() + 1;
-	Panel(X, Y, W, (110.f * S) + N * RowH, UI::PanelBg);
-	Text(FString::Printf(TEXT("%s   %d / %d riders"), *SC->GetServerName(), N, SC->GetMaxPlayers()), X + 20.f * S, Y + 14.f * S, UI::Accent, 1.f);
+	constexpr int32 PerPage = 22;
+	const int32 Pages = FMath::Max(1, FMath::DivideAndRoundUp(N-1, PerPage));
+	if (PlayerOwner->WasInputKeyJustPressed(EKeys::MouseScrollDown)) ++RiderPage;
+	if (PlayerOwner->WasInputKeyJustPressed(EKeys::MouseScrollUp)) --RiderPage;
+	RiderPage = FMath::Clamp(RiderPage, 0, Pages-1);
+	const int32 Start = RiderPage*PerPage, End = FMath::Min(Start+PerPage, N-1);
+	Panel(X, Y, W, (110.f * S) + (1+End-Start) * RowH, UI::PanelBg);
+	if (Pages > 1) Text(FString::Printf(TEXT("Scroll   %d / %d"), RiderPage+1, Pages), X+W-20*S, Y+14*S, UI::White, .85f, true);
+	Text(FString::Printf(TEXT("%s   %s riders"), *SC->GetServerName(), *SC->RiderCount()), X + 20.f * S, Y + 14.f * S, UI::Accent, 1.f);
 	Text(TEXT("Rider"), X + 20.f * S, Y + 54.f * S, UI::Dim, 0.85f);
 	Text(TEXT("Vehicle"), X + 340.f * S, Y + 54.f * S, UI::Dim, 0.85f);
 	Text(TEXT("Ping"), X + W - 20.f * S, Y + 54.f * S, UI::Dim, 0.85f, true);
@@ -198,9 +226,13 @@ void AMRHUD::DrawServerPlayerList()
 	const AMRPlayerController* PC = Cast<AMRPlayerController>(PlayerOwner);
 	const AMRRideVehicle* Me = PC ? PC->GetVehicle() : nullptr;
 	Row(SC->GetMyName(), SC->IsOp(), Me ? Me->GetVehicleId() : NAME_None, SC->GetPingMs(), SC->IsTransmitting(), true);
-	for (const TPair<uint16, FMRServerRider>& P : SC->GetRiders())
+	TArray<uint16> Ids;
+	SC->GetRiders().GetKeys(Ids);
+	Ids.Sort();
+	for (int32 Index = Start; Index < End; ++Index)
 	{
-		Row(P.Value.Name, P.Value.bOp, P.Value.VehicleId, P.Value.PingMs, SC->IsRiderTalking(P.Value), false);
+		const FMRServerRider& Other = SC->GetRiders().FindChecked(Ids[Index]);
+		Row(Other.Name, Other.bOp, Other.VehicleId, Other.PingMs, SC->IsRiderTalking(Other), false);
 	}
 }
 
@@ -380,6 +412,11 @@ void AMRHUD::DrawRidingHUD(AMRPlayerController* PC, AMRRideVehicle* V)
 
 void AMRHUD::DrawNameTags(AMRRideVehicle* Self)
 {
+	TMap<const AMRRideVehicle*, const FMRServerRider*> ByActor;
+	const UMRServerClient* SC = UMRServerClient::Get(this);
+	if (SC)
+		for (const auto& Pair : SC->GetRiders())
+			if (Pair.Value.Actor.IsValid()) ByActor.Add(Pair.Value.Actor.Get(), &Pair.Value);
 	const FVector Cam = PlayerOwner->PlayerCameraManager ? PlayerOwner->PlayerCameraManager->GetCameraLocation() : Self->GetActorLocation();
 	const FVector CamFwd = PlayerOwner->PlayerCameraManager ? PlayerOwner->PlayerCameraManager->GetCameraRotation().Vector() : FVector::ForwardVector;
 	for (TActorIterator<AMRRideVehicle> It(GetWorld()); It; ++It)
@@ -388,20 +425,21 @@ void AMRHUD::DrawNameTags(AMRRideVehicle* Self)
 		if (Other == Self) continue;
 		FString Name = Other->GetRiderDisplayName();
 		if (Name.IsEmpty()) continue;
-		if (const UMRServerClient* SC = UMRServerClient::Get(this))
+		const FMRServerRider* Rider = ByActor.FindRef(Other);
+		const bool bPlaying = Rider && SC->InDriveBy() && Rider->bDriveBy;
+		if (bPlaying)
 		{
-			for (const TPair<uint16, FMRServerRider>& R : SC->GetRiders())
-			{
-				if (R.Value.Actor.Get() == Other && SC->IsRiderTalking(R.Value)) Name = TEXT("(( ") + Name + TEXT(" ))");
-			}
+			Name += FString::Printf(TEXT("   /   %d"), Rider->Tags);
+			if (Rider->ShieldUntil > FPlatformTime::Seconds()) Name += TEXT("   SHIELD");
 		}
+		if (Rider && SC->IsRiderTalking(*Rider)) Name = TEXT("(( ") + Name + TEXT(" ))");
 		const FVector Head = Other->GetActorLocation() + FVector(0, 0, 190.f);
 		const float Dist = FVector::Dist(Cam, Head) / 100.f;
 		if (Dist > 400.f || FVector::DotProduct(Head - Cam, CamFwd) <= 0.f) continue;
 		const FVector Screen = Project(Head, false);
 		const float Alpha = FMath::Clamp(1.2f - Dist / 400.f, 0.25f, 1.f);
 		const float Scale = FMath::Clamp(1.2f - Dist / 300.f, 0.6f, 1.1f);
-		Text(Name, Screen.X, Screen.Y, FLinearColor(1.f, 1.f, 1.f, Alpha), Scale, false, true);
+		Text(Name, Screen.X, Screen.Y, bPlaying ? FLinearColor(.1f,.94f,1.f,Alpha) : FLinearColor(1.f, 1.f, 1.f, Alpha), Scale, false, true);
 		Text(FString::Printf(TEXT("%d m"), FMath::RoundToInt(Dist)), Screen.X, Screen.Y + 24.f * S * Scale, FLinearColor(0.8f, 0.8f, 0.8f, Alpha * 0.8f), Scale * 0.75f, false, true);
 	}
 }
@@ -729,6 +767,18 @@ void AMRHUD::DrawFullMap(AMRPlayerController* PC)
 		}
 	}
 
+	// Distant players still have map pins even when their meshes are unloaded.
+	if (const UMRServerClient* Relay = UMRServerClient::Get(this))
+	{
+		for (const auto& Pair : Relay->GetRiders())
+		{
+			const FMRServerRider& Rider = Pair.Value;
+			if (!Rider.bHasState || Rider.Actor.IsValid()) continue;
+			const FVector2D P = ToScreen(FVector2f(FVector2D(FVector(Rider.LastState.Location))));
+			DrawRect(FLinearColor(0.2f, 0.45f, 1.f), P.X-5*S, P.Y-5*S, 10*S, 10*S);
+			Text(Rider.Name, P.X, P.Y+8*S, FLinearColor(0.1f, 0.2f, 0.6f), 0.75f, false, true);
+		}
+	}
 	// Frame: title, where you are, scale bar, north arrow, controls.
 	Panel(0, 0, W, 70.f * S, FLinearColor(0.02f, 0.025f, 0.03f, 0.85f));
 	Text(TEXT("GREATER MANCHESTER"), 30.f * S, 16.f * S, UI::Accent, 1.5f);
@@ -773,7 +823,7 @@ void AMRHUD::DrawSessionInfo(AMRPlayerController* PC)
 	const UMRServerClient* SC = UMRServerClient::Get(this);
 	if (SC && SC->IsOnline())
 	{
-		Line = FString::Printf(TEXT("%s   %d/%d riders   ping %d ms   T chat  V talk  Tab riders"), *SC->GetServerName(), SC->GetRiders().Num() + 1, SC->GetMaxPlayers(), SC->GetPingMs());
+		Line = FString::Printf(TEXT("%s   %s riders   ping %d ms   T chat  V talk  Tab riders"), *SC->GetServerName(), *SC->RiderCount(), SC->GetPingMs());
 	}
 	else if (GI && GI->IsInMultiplayer())
 	{

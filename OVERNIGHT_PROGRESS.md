@@ -31,3 +31,17 @@
 - Verified the live server rejects a build-1 client before login with `LoginNeedUpdate` and advertises build 4 (0.4.0); declining the client update now always disconnects instead of joining.
 - Build 5 (0.5.0) adds residential infill, a western circuit (world XY -3059200, -268800 cm), an eastern dirt loop and skate ramps (2163200, -755200 cm), temporary tyre marks, local helmet-coloured rear guard bands/slashes, menu styling, and Lowest graphics (50% resolution). A seated and standing wheelie with at least half a second in each stance earns 250 extra points.
 - 4,909 simulation checks passed including 185 rear-guard models on level ground. Remaining checks include rough-road scrapes, multiplayer wall impacts, pattern previews, street clearance, ramp access, circuit seams and performance on low-end hardware. Hard wall impacts compress the local bike and suppress rider ejection. Other crash types retain ragdolls.
+
+## Build 7 / Drive By
+
+Completed
+- Added a dedicated server menu option for opt-in third-person pulse tag on the current two-wheeler catalogue. Competitors share one first-to-ten round. Returned scores, shields, membership changes, camera and upper-body gestures are connected to the relay.
+- Added zero as the default uncapped rider setting in relay 1.2.0. Explicit positive limits are preserved. Added ping pages, nearby movement priority, distant map updates and roster scrolling.
+- Built UE 5.5.4 Win64 Editor and Shipping and cooked the Windows game. After the final HUD and proximity voice adjustments, rebuilt both targets and refreshed the packaged executable. A headless packaged client logged into an isolated local server as 0.7.0.
+- 4,909 simulation checks passed. Go tests and vet passed. Tests covered 32 login admissions, a positive cap, 512 ping entries, scoring, shields, participant exclusion, invalid states, round reset and update frequency.
+- Two standalone clients exchanged pose and score events on loopback. Relay integration tests also passed for voice, accounts, reconnects and update fixtures. A separate local load test reached 20 simultaneous protocol clients exchanging movement and voice.
+
+Remaining
+- Test the rendered gesture, camera, menu controls and multiplayer feel across real networks. The relay has no city collision data, so the client checks street visibility. No drivable car is present in the catalogue.
+- Check the live relay is clear or get restart approval. Existing hosts need max-players=0. The 65,535 nonzero protocol IDs do not establish practical capacity.
+- Keep the live update on build 6 until the rollout is approved and the publisher record is verified.

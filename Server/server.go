@@ -18,6 +18,7 @@ type packet struct {
 }
 
 type Player struct {
+	driveState
 	id      uint16
 	sess    *Session
 	acc     *Account
@@ -31,6 +32,7 @@ type Player struct {
 	state   [StateSize]byte
 	hasPos  bool
 	dirty   bool
+	poseSeq uint32
 	chatLog []time.Time
 	voiceN  int
 	voiceAt time.Time
@@ -300,6 +302,8 @@ func (s *Server) handleMsg(sess *Session, m []byte) {
 			return
 		}
 		s.handleLogin(sess, mode, user, secret, build, ver)
+	case CDriveBy, CPulse, CFocus:
+		s.driveMessage(p, m, time.Now())
 	case CState:
 		if p == nil || len(m) != 1+StateSize {
 			return
@@ -312,6 +316,7 @@ func (s *Server) handleMsg(sess *Session, m []byte) {
 		}
 		copy(p.state[:], m[1:])
 		p.hasPos = true
+		p.lastPose = time.Now()
 		p.dirty = true
 	case CLook:
 		if p == nil {
@@ -594,7 +599,11 @@ func (s *Server) finishLogin(sess *Session, a *Account, issueToken bool) {
 			s.kick(o, "You logged in from another computer.")
 		}
 	}
-	if s.onlineCount() >= s.cfg.Int("max-players") && !op {
+	if s.onlineCount() >= math.MaxUint16 {
+		s.loginResult(sess, LoginFull, "All rider IDs are in use.")
+		return
+	}
+	if limit := s.riderLimit(); limit > 0 && s.onlineCount() >= limit && !op {
 		s.loginResult(sess, LoginFull, fmt.Sprintf("The server is full (%d riders). Try again soon.", s.cfg.Int("max-players")))
 		return
 	}
@@ -626,7 +635,8 @@ func (s *Server) finishLogin(sess *Session, a *Account, issueToken bool) {
 	w.U8(b2u(op))
 	w.Str(s.cfg.Str("motd"))
 	w.Str(s.cfg.Str("server-name"))
-	w.U16(uint16(s.cfg.Int("max-players")))
+	w.U16(uint16(s.riderLimit()))
+	w.U8(1) // supports Drive By
 	sess.ch.Reliable(w.b)
 	for _, o := range s.players {
 		if o != p {
@@ -659,6 +669,8 @@ func (s *Server) playerMsg(p *Player) []byte {
 	w.U32(p.jacket)
 	w.U32(p.helmet)
 	w.Str(p.look)
+	w.U8(b2u(p.drive))
+	w.U8(p.points)
 	return w.b
 }
 
@@ -756,7 +768,8 @@ func (s *Server) tick() {
 			s.drop(sess, "timed out")
 		case sess.player == nil && !sess.closing && now.Sub(sess.active) > 2*time.Minute:
 			delete(s.sessions, sess.link.id) // connected but not logging in or downloading
-		case len(sess.ch.unacked) > 4000:
+		// A new session queues one reliable roster entry per existing rider.
+		case len(sess.ch.unacked) > 4000+len(s.players):
 			s.drop(sess, "not responding")
 		}
 	}
@@ -767,6 +780,7 @@ func (s *Server) tick() {
 		if p.dirty {
 			dirty = append(dirty, p)
 			p.dirty = false
+			p.poseSeq++
 		}
 	}
 	if len(dirty) > 0 {
@@ -784,6 +798,13 @@ func (s *Server) tick() {
 				if p == to {
 					continue
 				}
+				// Keep map pins current at ~2 Hz outside the visible area. Spread the
+				// distant updates across ticks to avoid a burst every half second.
+				if len(s.players) > 32 && to.hasPos && (p.poseSeq+uint32(p.id))%15 != 0 {
+					if _, _, _, d2 := p.deltaTo(to); d2 > 100000*100000 {
+						continue
+					}
+				}
 				if w == nil {
 					w = &W{b: make([]byte, 2, 2+30*(2+StateSize))}
 					w.b[0] = SStates
@@ -800,20 +821,25 @@ func (s *Server) tick() {
 
 	if now.Sub(s.lastPings) > time.Second && len(s.players) > 0 {
 		s.lastPings = now
-		w := &W{}
-		w.U8(SPings)
-		w.U8(uint8(min(len(s.players), 255)))
-		i := 0
-		for _, p := range s.players {
-			if i++; i > 255 {
-				break
+		w := &W{b: []byte{SPings, 0}}
+		flush := func() {
+			if w.b[1] == 0 {
+				return
 			}
+			for _, p := range s.players {
+				p.sess.ch.Unreliable(w.b)
+			}
+			w = &W{b: []byte{SPings, 0}}
+		}
+		for _, p := range s.players {
 			w.U16(p.id)
 			w.U16(uint16(min(p.sess.ch.srtt, 9999)))
+			w.b[1]++
+			if w.b[1] == 255 {
+				flush()
+			}
 		}
-		for _, p := range s.players {
-			p.sess.ch.Unreliable(w.b)
-		}
+		flush()
 	}
 
 	for _, sess := range s.sessions {
