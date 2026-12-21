@@ -40,6 +40,7 @@ Completed
 - Built UE 5.5.4 Win64 Editor and Shipping and cooked the Windows game. After the final HUD and proximity voice adjustments, rebuilt both targets and refreshed the packaged executable. A headless packaged client logged into an isolated local server as 0.7.0.
 - 4,909 simulation checks passed. Go tests and vet passed. Tests covered 32 login admissions, a positive cap, 512 ping entries, scoring, shields, participant exclusion, invalid states, round reset and update frequency.
 - Two standalone clients exchanged pose and score events on loopback. Relay integration tests also passed for voice, accounts, reconnects and update fixtures. A separate local load test reached 20 simultaneous protocol clients exchanging movement and voice.
+- Checked the build 7 installer trailer and SHA-256, verified all 21,177 archive entries and matched the included Shipping binary to the compiled game. An older test client received the full 486,316,723 bytes from an isolated relay and confirmed the hash. The setup program itself has not been run.
 
 Remaining
 - Test the rendered gesture, camera, menu controls and multiplayer feel across real networks. The relay has no city collision data, so the client checks street visibility. No drivable car is present in the catalogue.
