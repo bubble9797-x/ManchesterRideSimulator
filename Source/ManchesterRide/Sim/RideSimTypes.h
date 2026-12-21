@@ -158,6 +158,7 @@ namespace MRSim
 		float Clutch = 0.f;        // 0..1 pulled (combustion only; ignored if auto clutch)
 		bool  bWheelie = false;    // dedicated wheelie button held
 		bool  bStand = false;
+		bool  bOneHand = false, bNoHand = false, bKneeKnock = false;
 		bool  bHop = false;        // bunny hop button held (fires on release)
 		int   GearRequest = 0;     // -1 down, +1 up, 0 none (edge-triggered by caller)
 		int   AssistLevel = 2;     // e-bike assist index 0..3

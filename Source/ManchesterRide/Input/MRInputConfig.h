@@ -56,6 +56,10 @@ public:
 	UPROPERTY() TObjectPtr<UInputAction> OpenMap;
 	UPROPERTY() TObjectPtr<UInputAction> OpenMenu;
 	UPROPERTY() TObjectPtr<UInputAction> PlayerList;
+	UPROPERTY() TObjectPtr<UInputAction> Replay;
+	UPROPERTY() TObjectPtr<UInputAction> OneHand;
+	UPROPERTY() TObjectPtr<UInputAction> NoHand;
+	UPROPERTY() TObjectPtr<UInputAction> KneeKnock;
 
 	// Menu navigation
 	UPROPERTY() TObjectPtr<UInputAction> MenuUp;

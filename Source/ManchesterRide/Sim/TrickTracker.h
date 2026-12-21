@@ -16,6 +16,7 @@ namespace MRSim
 		BunnyHop,
 		Air,       // jump; spins and flips are added to its label/points
 		Slide,     // controlled rear slide
+		OneHand, NoHand, KneeKnock, SeatStand,
 		Bail,      // crash: combo lost
 	};
 
@@ -54,6 +55,8 @@ namespace MRSim
 		bool  bInWheelie = false;
 		float StandingTime = 0.f, SeatedTime = 0.f;
 		float WheelieTime = 0.f, WheelieDistance = 0.f, WheeliePoweredTime = 0.f, WheelieAngleScore = 0.f;
+		ETrick ActiveGesture = ETrick::Wheelie;
+		float GestureTime = 0.f;
 		bool  bInStoppie = false;
 		float StoppieTime = 0.f, StoppieDistance = 0.f;
 		bool  bInSlide = false;

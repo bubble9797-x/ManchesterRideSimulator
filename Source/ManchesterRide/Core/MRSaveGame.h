@@ -46,7 +46,20 @@ public:
 	UPROPERTY() FString PlayerName = TEXT("Rider");
 	UPROPERTY() FName VehicleId = TEXT("ebike_hardtail");
 	UPROPERTY() FLinearColor PaintColor = FLinearColor(0.75f, 0.08f, 0.08f);
+	UPROPERTY() FLinearColor FrameColor = FLinearColor(0.75f, 0.08f, 0.08f);
+	UPROPERTY() FLinearColor RimColor = FLinearColor(0.72f, 0.72f, 0.76f);
+	UPROPERTY() FLinearColor PlasticColor = FLinearColor(0.03f, 0.03f, 0.035f);
 	UPROPERTY() int32 GuardPattern = 0;
+	UPROPERTY() uint8 StickerStyle = 0;
+	UPROPERTY() float StickerPosition = 0.5f;
+	UPROPERTY() FString NumberPlate = TEXT("MR 01");
+	UPROPERTY() bool bHasSavedBikeDesign = false;
+	UPROPERTY() FLinearColor SavedFrameColor = FLinearColor(0.75f, 0.08f, 0.08f);
+	UPROPERTY() FLinearColor SavedRimColor = FLinearColor(0.72f, 0.72f, 0.76f);
+	UPROPERTY() FLinearColor SavedPlasticColor = FLinearColor(0.03f, 0.03f, 0.035f);
+	UPROPERTY() uint8 SavedStickerStyle = 0;
+	UPROPERTY() float SavedStickerPosition = 0.5f;
+	UPROPERTY() FString SavedNumberPlate = TEXT("MR 01");
 	UPROPERTY() FLinearColor JacketColor = FLinearColor(0.04f, 0.10f, 0.35f);
 	UPROPERTY() FLinearColor HelmetColor = FLinearColor(0.92f, 0.92f, 0.92f);
 	UPROPERTY() FMRRiderLook RiderLook; // character editor (Main menu > Rider)
@@ -65,6 +78,7 @@ public:
 	UPROPERTY() float CameraSensitivity = 1.f;
 	UPROPERTY() bool bInvertLookY = false;
 	UPROPERTY() bool bVibration = true;
+	UPROPERTY() bool bSteeringWheelMode = false;
 	/** Photoreal map: Google Photorealistic 3D Tiles streamed through Cesium ion (needs the Cesium plugin). */
 	UPROPERTY() bool bPhotoMap = false;
 	/** The player's own Cesium ion access token, pasted in Settings. Stored only in the local profile. */
@@ -99,5 +113,6 @@ public:
 	UPROPERTY() float BestWheelieDistance = 0.f;
 	UPROPERTY() float BestWheelieTime = 0.f;
 	UPROPERTY() int32 BestTrickScore = 0;
+	UPROPERTY() float BestActivitySeconds = 0.f;
 	UPROPERTY() double TotalDistanceKm = 0.0;
 };

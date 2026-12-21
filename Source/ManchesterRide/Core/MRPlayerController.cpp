@@ -279,6 +279,7 @@ void AMRPlayerController::BindAllActions()
 	EIC->BindAction(C->OpenMenu, ETriggerEvent::Started, this, &AMRPlayerController::OnOpenMenu);
 	EIC->BindAction(C->Dismount, ETriggerEvent::Started, this, &AMRPlayerController::OnDismount);
 	EIC->BindAction(C->OpenMap, ETriggerEvent::Started, this, &AMRPlayerController::OnOpenMap);
+	EIC->BindAction(C->Replay, ETriggerEvent::Started, this, &AMRPlayerController::OnReplay);
 	EIC->BindAction(C->MenuUp, ETriggerEvent::Started, this, &AMRPlayerController::OnMenuUp);
 	EIC->BindAction(C->MenuDown, ETriggerEvent::Started, this, &AMRPlayerController::OnMenuDown);
 	EIC->BindAction(C->MenuLeft, ETriggerEvent::Started, this, &AMRPlayerController::OnMenuLeft);
@@ -510,6 +511,17 @@ void AMRPlayerController::PlayerTick(float DeltaTime)
 		else UpdateMapInput(DeltaTime);
 	}
 	UpdateRoute();
+	if (bActivityActive && V && FVector2D::Distance(FVector2D(V->GetActorLocation()), ActivityDestination) < 2500.f)
+	{
+		bActivityActive = false;
+		const float Time = GetWorld()->GetTimeSeconds() - ActivityStarted;
+		if (UMRSaveGame* P = GetProfile())
+		{
+			if (P->BestActivitySeconds <= 0.f || Time < P->BestActivitySeconds) P->BestActivitySeconds = Time;
+			SaveProfile();
+		}
+		ClientMessage(FString::Printf(TEXT("Activity complete in %.2f seconds. Best %.2f"), Time, GetProfile() ? GetProfile()->BestActivitySeconds : Time));
+	}
 	UpdateRidingInput(DeltaTime);
 
 	if (UMRServerClient* SC = GetServer())
@@ -589,6 +601,7 @@ void AMRPlayerController::ApplyProfileToVehicle()
 	A.bABS = P->bABS;
 	A.SteerSensitivity = P->SteerSensitivity;
 	V->SetAssistSettings(A);
+	V->PreviewBikeColours(P->FrameColor, P->RimColor, P->PlasticColor);
 	V->SetCameraSensitivity(P->CameraSensitivity);
 	V->SetCameraMode((Screen == EMRMenuScreen::Garage || Screen == EMRMenuScreen::Rider) ? EMRCameraMode::GaragePreview : (P->bFirstPerson ? EMRCameraMode::FirstPerson : EMRCameraMode::ThirdPerson));
 	SetViewTarget(V);
@@ -609,6 +622,7 @@ void AMRPlayerController::UpdateRidingInput(float DeltaTime)
 		auto Button = [&](const UInputAction* A) { return EIn->GetActionValue(A).Get<bool>(); };
 
 		In.Throttle = FMath::Clamp(Axis(C->Throttle), 0.f, 1.f);
+		if (P->bSteeringWheelMode) In.Throttle = FMath::Clamp(Axis(C->Throttle), 0.f, 1.f);
 		In.FrontBrake = FMath::Clamp(Axis(C->FrontBrake) * P->BrakeSensitivity, 0.f, 1.f);
 		// S/brake brakes while rolling forwards; once stopped (and not pedalling) holding it reverses.
 		// Latched so it keeps reversing through zero instead of flicking back to braking.
@@ -632,14 +646,17 @@ void AMRPlayerController::UpdateRidingInput(float DeltaTime)
 			return FMath::Sign(Value) * FMath::Clamp((FMath::Abs(Value)-Dead)/(1.f-Dead),0.f,1.f);
 		};
 		const float RawSteer = Stick(Axis(C->Steer));
-		const float Curved = FMath::Sign(RawSteer) * FMath::Pow(FMath::Abs(RawSteer), 1.5f);
-		SmoothedSteer = FMath::FInterpConstantTo(SmoothedSteer, Curved, DeltaTime, 5.f);
+		const float Curved = FMath::Sign(RawSteer) * FMath::Pow(FMath::Abs(RawSteer), P->bSteeringWheelMode ? 0.85f : 1.5f);
+		SmoothedSteer = FMath::FInterpTo(SmoothedSteer, Curved, DeltaTime, P->bSteeringWheelMode ? 8.f : 5.f);
 		In.Steer = SmoothedSteer;
 		In.Balance = FMath::Clamp(Stick(Axis(C->Balance)) * P->WheelieSensitivity, -1.f, 1.f);
 		In.Clutch = FMath::Clamp(Axis(C->Clutch), 0.f, 1.f);
 		In.bWheelie = Button(C->Wheelie);
 		if (WasInputKeyJustPressed(EKeys::F8)) MRPhone::OpenSettings();
 		In.bStand = Button(C->Stand);
+		In.bOneHand = Button(C->OneHand);
+		In.bNoHand = Button(C->NoHand);
+		In.bKneeKnock = Button(C->KneeKnock);
 		In.bHop = Button(C->Hop);
 		bPlayerListHeld = Button(C->PlayerList);
 
@@ -661,6 +678,7 @@ void AMRPlayerController::OnGearDown(const FInputActionValue&) { if (AMRRideVehi
 void AMRPlayerController::OnAssistUp(const FInputActionValue&) { if (UMRSaveGame* P = GetProfile()) P->AssistLevel = FMath::Min(3, P->AssistLevel + 1); }
 void AMRPlayerController::OnAssistDown(const FInputActionValue&) { if (UMRSaveGame* P = GetProfile()) P->AssistLevel = FMath::Max(0, P->AssistLevel - 1); }
 void AMRPlayerController::OnRespawn(const FInputActionValue&) { if (AMRRideVehicle* V = GetVehicle()) V->RequestRespawn(); }
+void AMRPlayerController::OnReplay(const FInputActionValue&) { if (!IsMenuOpen() && !bMapOpen) if (AMRRideVehicle* V = GetVehicle()) V->ToggleReplay(); }
 void AMRPlayerController::OnOpenMenu(const FInputActionValue&) { if (!IsMenuOpen()) OpenMenu(EMRMenuScreen::Main); }
 void AMRPlayerController::OnDismount(const FInputActionValue&) { if (AMRRideVehicle* V = GetVehicle()) V->ToggleOnFoot(); }
 
@@ -885,6 +903,7 @@ void AMRPlayerController::ApplyCustomisation(bool bRespawnVehicle)
 	UMRSaveGame* P = GetProfile();
 	if (!P) return;
 	P->PaintPerVehicle.Add(P->VehicleId, P->PaintColor);
+	if (AMRRideVehicle* V = GetVehicle()) V->PreviewBikeColours(P->FrameColor, P->RimColor, P->PlasticColor);
 	SaveProfile();
 	if (bRespawnVehicle)
 	{
@@ -1141,6 +1160,18 @@ void AMRPlayerController::RebuildMenu()
 			{
 				TeleportToWaypoint(); CloseMenu();
 			});
+		if (bHasWaypoint && GetVehicle() && FVector2D::Distance(FVector2D(GetVehicle()->GetActorLocation()), Waypoint) > 10000.f)
+			Add(LOCTEXT("TimedRoute", "Start timed route to waypoint"), FText::GetEmpty(), [this]()
+			{
+				ActivityDestination = Waypoint; ActivityStarted = GetWorld()->GetTimeSeconds(); bActivityActive = true; CloseMenu();
+			});
+		if (bActivityActive)
+			Add(LOCTEXT("CancelActivity", "Cancel timed route"), FText::GetEmpty(), [this]() { bActivityActive = false; RebuildMenu(); });
+		if (bHasWaypoint && GetServer() && GetServer()->IsOnline())
+			Add(LOCTEXT("ShareRoute", "Share waypoint with ride-out"), FText::GetEmpty(), [this]()
+			{
+				GetServer()->SendChat(FString::Printf(TEXT("Ride-out waypoint: X %.0f Y %.0f"), Waypoint.X, Waypoint.Y));
+			});
 		Add(LOCTEXT("MP", "Multiplayer"), GetServer() && GetServer()->IsOnline() ? FText::Format(LOCTEXT("MPOnline", "online as {0}"), FText::FromString(GetServer()->GetMyName())) : FText::GetEmpty(),
 			Go(EMRMenuScreen::Server));
 		if (!GI->IsInMultiplayer() && AMRGeoWorld::HasGeoData())
@@ -1269,6 +1300,30 @@ void AMRPlayerController::RebuildMenu()
 		Info(LOCTEXT("Stats", "Mass (with rider) / governed top speed"), FText::Format(LOCTEXT("StatsFmt", "{0} kg / {1} mph"), Num(VI.MassKg), Num(VI.GovernedTopSpeedMph)));
 		Add(LOCTEXT("GuardPattern", "Rear guard"), FText::FromString(P->GuardPattern == 1 ? TEXT("Bands") : P->GuardPattern == 2 ? TEXT("Slashes") : TEXT("Solid")), nullptr,
 			[P](int32 D) { P->GuardPattern = (P->GuardPattern + D + 3) % 3; });
+		Add(LOCTEXT("FrameColour", "Frame colour"), FText::FromString(PaletteNames[NearestPalette(P->FrameColor)]), nullptr,
+			[this, P](int32 D) { P->FrameColor = Palette[(NearestPalette(P->FrameColor) + D + PaletteCount) % PaletteCount]; P->PaintColor = P->FrameColor; if (AMRRideVehicle* V=GetVehicle()) V->PreviewBikeColours(P->FrameColor,P->RimColor,P->PlasticColor); });
+		Add(LOCTEXT("RimColour", "Rim colour"), FText::FromString(PaletteNames[NearestPalette(P->RimColor)]), nullptr,
+			[this, P](int32 D) { P->RimColor = Palette[(NearestPalette(P->RimColor) + D + PaletteCount) % PaletteCount]; if (AMRRideVehicle* V=GetVehicle()) V->PreviewBikeColours(P->FrameColor,P->RimColor,P->PlasticColor); });
+		Add(LOCTEXT("PlasticColour", "Plastic colour"), FText::FromString(PaletteNames[NearestPalette(P->PlasticColor)]), nullptr,
+			[this, P](int32 D) { P->PlasticColor = Palette[(NearestPalette(P->PlasticColor) + D + PaletteCount) % PaletteCount]; if (AMRRideVehicle* V=GetVehicle()) V->PreviewBikeColours(P->FrameColor,P->RimColor,P->PlasticColor); });
+		Add(LOCTEXT("StickerStyle", "Sticker style"), FText::FromString(FString::Printf(TEXT("Style %d"), P->StickerStyle + 1)), nullptr,
+			[P](int32 D) { P->StickerStyle = static_cast<uint8>((P->StickerStyle + D + 4) % 4); });
+		Add(LOCTEXT("StickerPosition", "Sticker position"), Num(P->StickerPosition, 2), nullptr,
+			[P](int32 D) { P->StickerPosition = FMath::Clamp(P->StickerPosition + D * 0.05f, 0.f, 1.f); });
+		FMRMenuItem& Plate = Add(LOCTEXT("NumberPlate", "Number plate"), FText::FromString(P->NumberPlate), nullptr);
+		Plate.EditText = &P->NumberPlate; Plate.MaxLen = 8;
+		Add(LOCTEXT("SaveBikeDesign", "Save bike design"), FText::GetEmpty(), [this, P]()
+		{
+			P->SavedFrameColor=P->FrameColor; P->SavedRimColor=P->RimColor; P->SavedPlasticColor=P->PlasticColor;
+			P->SavedStickerStyle=P->StickerStyle; P->SavedStickerPosition=P->StickerPosition; P->SavedNumberPlate=P->NumberPlate;
+			P->bHasSavedBikeDesign=true; SaveProfile();
+		});
+		if (P->bHasSavedBikeDesign) Add(LOCTEXT("LoadBikeDesign", "Load saved bike design"), FText::GetEmpty(), [this, P]()
+		{
+			P->FrameColor=P->SavedFrameColor; P->RimColor=P->SavedRimColor; P->PlasticColor=P->SavedPlasticColor;
+			P->StickerStyle=P->SavedStickerStyle; P->StickerPosition=P->SavedStickerPosition; P->NumberPlate=P->SavedNumberPlate;
+			if (AMRRideVehicle* V=GetVehicle()) V->PreviewBikeColours(P->FrameColor,P->RimColor,P->PlasticColor); SaveProfile();
+		});
 		Add(LOCTEXT("Paint", "Paint"), FText::FromString(PaletteNames[NearestPalette(P->PaintColor)]), nullptr,
 			[P](int32 D) { P->PaintColor = Palette[(NearestPalette(P->PaintColor) + D + PaletteCount) % PaletteCount]; });
 		Add(LOCTEXT("Jacket", "Rider jacket"), FText::FromString(PaletteNames[NearestPalette(P->JacketColor)]), nullptr,
@@ -1278,7 +1333,7 @@ void AMRPlayerController::RebuildMenu()
 		Add(LOCTEXT("RideThis", "Ride this vehicle"), FText::GetEmpty(), [this, P]()
 		{
 			P->VehicleId = GarageVehicle;
-			if (const FLinearColor* Saved = P->PaintPerVehicle.Find(GarageVehicle)) P->PaintColor = *Saved;
+			if (const FLinearColor* Saved = P->PaintPerVehicle.Find(GarageVehicle)) { P->PaintColor = *Saved; P->FrameColor = *Saved; }
 			ApplyCustomisation(true);
 			CloseMenu();
 		});
@@ -1355,6 +1410,7 @@ void AMRPlayerController::RebuildMenu()
 		Add(LOCTEXT("CamSens", "Camera sensitivity"), Num(P->CameraSensitivity, 1), nullptr, [this, P](int32 D) { P->CameraSensitivity = FMath::Clamp(P->CameraSensitivity + D * 0.1f, 0.2f, 3.f); ApplyProfileToVehicle(); });
 		Add(LOCTEXT("Invert", "Invert look Y"), OnOff(P->bInvertLookY), nullptr, [this, P](int32) { P->bInvertLookY = !P->bInvertLookY; UMRInputConfig::Get()->Rebuild(P->KeyBindings, P->bInvertLookY); });
 		Add(LOCTEXT("Vibration", "Controller vibration"), OnOff(P->bVibration), nullptr, [this, P](int32) { P->bVibration = !P->bVibration; SetDisableHaptics(!P->bVibration); });
+		Add(LOCTEXT("SteeringWheel", "Steering wheel mode"), OnOff(P->bSteeringWheelMode), nullptr, [this, P](int32) { P->bSteeringWheelMode = !P->bSteeringWheelMode; UMRInputConfig::Get()->Rebuild(P->KeyBindings, P->bInvertLookY); });
 		Add(LOCTEXT("Name", "Player name (A: paste)"), FText::FromString(P->PlayerName), [this, P]()
 		{
 			const FString N = Paste();

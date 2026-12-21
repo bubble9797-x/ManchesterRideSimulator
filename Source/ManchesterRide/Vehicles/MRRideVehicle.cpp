@@ -144,6 +144,7 @@ void AMRRideVehicle::InitVehicle(FName InVehicleId, FLinearColor InPaint, FLinea
 {
 	VehicleId = UMRVehicleLibrary::IsValidVehicle(InVehicleId) ? InVehicleId : UMRVehicleLibrary::GetDefaultVehicleId();
 	PaintColor = InPaint;
+	BikeFrameColor = InPaint;
 	JacketColor = InJacket;
 	HelmetColor = InHelmet;
 	if (HasActorBegunPlay())
@@ -271,6 +272,9 @@ void AMRRideVehicle::ClearVisuals()
 	}
 	VisualParts.Reset();
 	PaintMaterials.Reset();
+	FrameMaterials.Reset();
+	RimMaterials.Reset();
+	PlasticMaterials.Reset();
 	JacketMaterials.Reset();
 	HelmetMaterials.Reset();
 	for (UProceduralMeshComponent* C : VehicleMeshes)
@@ -313,9 +317,9 @@ void AMRRideVehicle::AddVehicleMesh(USceneComponent* Parent, const FMRPartMesh& 
 		FLinearColor Col; float Metal = 0.f, Rough = 0.5f, Emit = 0.f, Kind = 0.f, Coat = 0.f;
 		switch (static_cast<EMRVisMat>(m))
 		{
-		case EMRVisMat::Paint:  Col = PaintColor; Metal = 0.35f; Rough = 0.4f; Kind = 1.f; Coat = 1.f; PaintMaterials.Add(MID); break; // metallic base under lacquer
-		case EMRVisMat::Alloy:  Col = FLinearColor(0.70f, 0.70f, 0.72f); Metal = 1.f; Rough = 0.32f; Kind = 2.f; break;
-		case EMRVisMat::Black:  Col = FLinearColor(0.03f, 0.03f, 0.033f); Metal = 0.1f; Rough = 0.45f; Kind = 4.f; Coat = 0.3f; break;
+		case EMRVisMat::Paint:  Col = BikeFrameColor; Metal = 0.35f; Rough = 0.4f; Kind = 1.f; Coat = 1.f; PaintMaterials.Add(MID); FrameMaterials.Add(MID); break; // metallic base under lacquer
+		case EMRVisMat::Alloy:  Col = BikeRimColor; Metal = 1.f; Rough = 0.32f; Kind = 2.f; RimMaterials.Add(MID); break;
+		case EMRVisMat::Black:  Col = BikePlasticColor; Metal = 0.1f; Rough = 0.45f; Kind = 4.f; Coat = 0.3f; PlasticMaterials.Add(MID); break;
 		case EMRVisMat::Rubber: Col = FLinearColor(0.025f, 0.024f, 0.023f); Metal = 0.f; Rough = 0.85f; Kind = 3.f; break;
 		case EMRVisMat::Chrome: Col = FLinearColor(0.9f, 0.9f, 0.92f); Metal = 1.f; Rough = 0.08f; Kind = 2.f; break;
 		case EMRVisMat::Gold:   Col = FLinearColor(0.85f, 0.58f, 0.22f); Metal = 1.f; Rough = 0.22f; Kind = 2.f; break;
@@ -884,7 +888,10 @@ void AMRRideVehicle::UpdateRagdoll(float DeltaSeconds)
 
 void AMRRideVehicle::UpdateMaterials()
 {
-	for (UMaterialInstanceDynamic* M : PaintMaterials) if (M) M->SetVectorParameterValue(TEXT("Color"), PaintColor);
+	for (UMaterialInstanceDynamic* M : PaintMaterials) if (M) M->SetVectorParameterValue(TEXT("Color"), BikeFrameColor);
+	for (UMaterialInstanceDynamic* M : FrameMaterials) if (M) M->SetVectorParameterValue(TEXT("Color"), BikeFrameColor);
+	for (UMaterialInstanceDynamic* M : RimMaterials) if (M) M->SetVectorParameterValue(TEXT("Color"), BikeRimColor);
+	for (UMaterialInstanceDynamic* M : PlasticMaterials) if (M) M->SetVectorParameterValue(TEXT("Color"), BikePlasticColor);
 	for (UMaterialInstanceDynamic* M : JacketMaterials) if (M) M->SetVectorParameterValue(TEXT("Color"), JacketColor);
 	for (UMaterialInstanceDynamic* M : HelmetMaterials) if (M) M->SetVectorParameterValue(TEXT("Color"), HelmetColor);
 }
@@ -914,6 +921,26 @@ void AMRRideVehicle::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
 	if (!bConfigApplied) return;
+	if (bReplayPlaying)
+	{
+		ReplayClock += DeltaSeconds * 0.85f;
+		const int32 Frame = FMath::Clamp(FMath::FloorToInt(ReplayClock * 30.f), 0, ReplayFrames.Num() - 1);
+		if (ReplayFrames.IsValidIndex(Frame))
+		{
+			SetActorTransform(ReplayFrames[Frame].Transform, false, nullptr, ETeleportType::TeleportPhysics);
+			DisplayPitch = ReplayFrames[Frame].Pitch;
+			DisplayLean = ReplayFrames[Frame].Lean;
+		}
+		if (Frame >= ReplayFrames.Num() - 1)
+		{
+			bReplayPlaying = false;
+			SetActorTransform(ReplayReturnTransform, false, nullptr, ETeleportType::TeleportPhysics);
+		}
+		UpdateVisualPose(DeltaSeconds);
+		UpdateCamera(DeltaSeconds);
+		UpdateAudio();
+		return;
+	}
 
 	if (const AMRWorldEnvironment* Env = AMRWorldEnvironment::Get(this))
 	{
@@ -925,6 +952,11 @@ void AMRRideVehicle::Tick(float DeltaSeconds)
 	{
 		SimulateLocal(DeltaSeconds);
 		KeepAboveGround();
+		FReplayFrame& NewFrame = ReplayFrames.AddDefaulted_GetRef();
+		NewFrame.Transform = GetActorTransform();
+		NewFrame.Pitch = DisplayPitch;
+		NewFrame.Lean = DisplayLean;
+		if (ReplayFrames.Num() > 900) ReplayFrames.RemoveAt(0, ReplayFrames.Num() - 900, EAllowShrinking::No);
 
 		SendTimer += DeltaSeconds;
 		const float SendInterval = 1.f / FMath::Max(5.f, GetDefault<UMRNetworkSettings>()->ClientSendRate);
@@ -960,6 +992,20 @@ void AMRRideVehicle::Tick(float DeltaSeconds)
 		TrickPopups[i].TimeShown += DeltaSeconds;
 		if (TrickPopups[i].TimeShown > 3.f) TrickPopups.RemoveAt(i);
 	}
+}
+
+void AMRRideVehicle::ToggleReplay()
+{
+	if (bReplayPlaying)
+	{
+		bReplayPlaying = false;
+		SetActorTransform(ReplayReturnTransform, false, nullptr, ETeleportType::TeleportPhysics);
+		return;
+	}
+	if (ReplayFrames.Num() < 30) return;
+	ReplayReturnTransform = GetActorTransform();
+	ReplayClock = 0.f;
+	bReplayPlaying = true;
 }
 
 // ---------------------------------------------------------------------------

@@ -67,6 +67,10 @@ void UMRInputConfig::CreateActions()
 	Respawn      = MakeAction(this, TEXT("IA_Respawn"), EInputActionValueType::Boolean);
 	OpenMenu     = MakeAction(this, TEXT("IA_Menu"), EInputActionValueType::Boolean);
 	PlayerList   = MakeAction(this, TEXT("IA_PlayerList"), EInputActionValueType::Boolean);
+	Replay       = MakeAction(this, TEXT("IA_Replay"), EInputActionValueType::Boolean);
+	OneHand      = MakeAction(this, TEXT("IA_OneHand"), EInputActionValueType::Boolean);
+	NoHand       = MakeAction(this, TEXT("IA_NoHand"), EInputActionValueType::Boolean);
+	KneeKnock    = MakeAction(this, TEXT("IA_KneeKnock"), EInputActionValueType::Boolean);
 	OpenMap      = MakeAction(this, TEXT("IA_Map"), EInputActionValueType::Boolean);
 
 	MenuUp       = MakeAction(this, TEXT("IA_MenuUp"), EInputActionValueType::Boolean);
@@ -94,6 +98,7 @@ void UMRInputConfig::CreateActions()
 		{ TEXT("Respawn"),    NSLOCTEXT("MR", "BRespawn", "Respawn"),               Respawn,      EKeys::R,           EKeys::Gamepad_DPad_Left },
 		{ TEXT("PlayerList"), NSLOCTEXT("MR", "BPlayers", "Player list"),           PlayerList,   EKeys::Tab,         EKeys::Gamepad_DPad_Right },
 		{ TEXT("Map"),        NSLOCTEXT("MR", "BMap", "Map (full screen)"),           OpenMap,      EKeys::M,           EKeys::Gamepad_RightThumbstick },
+		{ TEXT("Replay"),     NSLOCTEXT("MR", "BReplay", "Replay last 30 seconds"),   Replay,       EKeys::F9,          EKeys::Gamepad_Special_Left },
 	};
 }
 
@@ -160,6 +165,10 @@ void UMRInputConfig::Rebuild(const TArray<FMRKeyBinding>& Overrides, bool bInver
 		if (bInvertLookY) AddNegate(R, Pad, false, true);
 	}
 	R->MapKey(OpenMenu, EKeys::Escape);
+	R->MapKey(Replay, EKeys::F9);
+	R->MapKey(OneHand, EKeys::One);
+	R->MapKey(NoHand, EKeys::Two);
+	R->MapKey(KneeKnock, EKeys::Three);
 	R->MapKey(OpenMenu, EKeys::Gamepad_Special_Right);
 
 	// Menu context (keyboard arrows/enter/escape, d-pad, left stick, A/B)

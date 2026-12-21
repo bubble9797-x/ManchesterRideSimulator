@@ -146,6 +146,7 @@ private:
 	void OnOpenMenu(const FInputActionValue& V);
 	void OnDismount(const FInputActionValue& V);
 	void OnOpenMap(const FInputActionValue& V);
+	void OnReplay(const FInputActionValue& V);
 	void UpdateMapInput(float DeltaTime);
 	bool bMapOpen = false;
 	FVector2D MapCentre = FVector2D::ZeroVector;
@@ -164,6 +165,9 @@ private:
 	int32 RouteRequestId = 0;
 	double LastRouteRequest = -100.0;
 	float ArrivedTime = -100.f;
+	bool bActivityActive = false;
+	FVector2D ActivityDestination = FVector2D::ZeroVector;
+	float ActivityStarted = 0.f;
 	void OnMenuUp(const FInputActionValue& V);
 	void OnMenuDown(const FInputActionValue& V);
 	void OnMenuLeft(const FInputActionValue& V);

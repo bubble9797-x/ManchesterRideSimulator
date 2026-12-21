@@ -2,6 +2,9 @@
 
 ## Completed
 
+- Build 6 adds a 30-second local replay buffer on F9, one-hand/no-hand/knee-knock/seat-stand trick inputs on 1/2/3/F, saved frame/rim/plastic bike colours, sticker and plate design fields, timed waypoint routes with personal bests, multiplayer waypoint sharing, venue pins on the full map, and steering-wheel mode using the standard steering-wheel/gamepad axes with speed-sensitive motorcycle steering.
+- Editor build and 4,909 simulation checks pass. Replay and wheel hardware still require physical playtests.
+
 - Read the Windows handover and applied the supplied patch on `ride/windows-update`.
 - Passed 4,722 MSVC simulation checks, including all 166 requested bikes, wheelies, guard contact, jumps and burnouts.
 - Built and tested the Windows relay with two protocol clients, account persistence, operator state and live `/getupdate` transfers.

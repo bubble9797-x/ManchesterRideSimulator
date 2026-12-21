@@ -66,6 +66,23 @@ namespace MRSim
 			if (In.Throttle > 0.1f) WheeliePoweredTime += Dt;
 			const float Bp = WheelieBalanceAngle(P);
 			WheelieAngleScore += Dt * (1.f - std::min(1.f, std::fabs(S.Pitch - Bp) / Bp));
+			const ETrick Gesture = In.bOneHand ? ETrick::OneHand : In.bNoHand ? ETrick::NoHand : In.bKneeKnock ? ETrick::KneeKnock : In.bStand ? ETrick::SeatStand : ETrick::Wheelie;
+			if (Gesture != ETrick::Wheelie)
+			{
+				if (ActiveGesture == Gesture) GestureTime += Dt;
+				else { ActiveGesture = Gesture; GestureTime = Dt; }
+			}
+			else if (ActiveGesture != ETrick::Wheelie)
+			{
+				if (GestureTime >= 0.25f)
+				{
+					FTrickEvent G; G.Trick=ActiveGesture; G.Duration=GestureTime;
+					G.Points=static_cast<int>(GestureTime*(ActiveGesture==ETrick::NoHand ? 220.f : ActiveGesture==ETrick::KneeKnock ? 180.f : 140.f));
+					G.Label=ActiveGesture==ETrick::OneHand ? "One hander" : ActiveGesture==ETrick::NoHand ? "No hander" : ActiveGesture==ETrick::KneeKnock ? "Knee knocker" : "Seat stand";
+					AddToCombo(G);
+				}
+				ActiveGesture=ETrick::Wheelie; GestureTime=0.f;
+			}
 		}
 		else if (bInWheelie)
 		{
@@ -89,6 +106,12 @@ namespace MRSim
 				AddToCombo(E);
 			}
 			bInWheelie = false;
+			if (ActiveGesture != ETrick::Wheelie && GestureTime >= 0.25f)
+			{
+				FTrickEvent G; G.Trick=ActiveGesture; G.Duration=GestureTime; G.Points=static_cast<int>(GestureTime*160.f);
+				G.Label=ActiveGesture==ETrick::OneHand ? "One hander" : ActiveGesture==ETrick::NoHand ? "No hander" : ActiveGesture==ETrick::KneeKnock ? "Knee knocker" : "Seat stand"; AddToCombo(G);
+			}
+			ActiveGesture = ETrick::Wheelie; GestureTime = 0.f;
 			StandingTime = SeatedTime = 0.f;
 			WheelieTime = WheelieDistance = WheeliePoweredTime = WheelieAngleScore = 0.f;
 		}

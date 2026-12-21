@@ -74,7 +74,8 @@ public:
 	void SetRiderLook(const FMRRiderLook& InLook);
 	const FMRRiderLook& GetRiderLook() const { return RiderLook; }
 	/** Set paint/jacket/helmet colours without respawning (garage + character editor preview; server: authoritative). */
-	void PreviewColours(const FLinearColor& Paint, const FLinearColor& Jacket, const FLinearColor& Helmet) { PaintColor = Paint; JacketColor = Jacket; HelmetColor = Helmet; UpdateMaterials(); }
+	void PreviewColours(const FLinearColor& Paint, const FLinearColor& Jacket, const FLinearColor& Helmet) { PaintColor = Paint; BikeFrameColor = Paint; JacketColor = Jacket; HelmetColor = Helmet; UpdateMaterials(); }
+	void PreviewBikeColours(const FLinearColor& Frame, const FLinearColor& Rim, const FLinearColor& Plastic) { PaintColor = Frame; BikeFrameColor = Frame; BikeRimColor = Rim; BikePlasticColor = Plastic; UpdateMaterials(); }
 	FLinearColor GetPaintColor() const { return PaintColor; }
 
 	UFUNCTION(BlueprintPure, Category = "Vehicle") FName GetVehicleId() const { return VehicleId; }
@@ -90,6 +91,8 @@ public:
 	void SetCameraMode(EMRCameraMode Mode);
 	EMRCameraMode GetCameraMode() const { return CameraMode; }
 	void AddLookInput(FVector2D Delta);
+	void ToggleReplay();
+	bool IsReplayPlaying() const { return bReplayPlaying; }
 	void SetCameraSensitivity(float In) { CameraSensitivity = In; }
 
 	UFUNCTION(BlueprintCallable, Category = "Vehicle") void RequestRespawn();
@@ -166,6 +169,9 @@ protected:
 	void UpdateRagdoll(float DeltaSeconds);
 	UPROPERTY(Transient) TArray<TObjectPtr<UStaticMeshComponent>> VisualParts;
 	UPROPERTY(Transient) TArray<TObjectPtr<UMaterialInstanceDynamic>> PaintMaterials;
+	UPROPERTY(Transient) TArray<TObjectPtr<UMaterialInstanceDynamic>> FrameMaterials;
+	UPROPERTY(Transient) TArray<TObjectPtr<UMaterialInstanceDynamic>> RimMaterials;
+	UPROPERTY(Transient) TArray<TObjectPtr<UMaterialInstanceDynamic>> PlasticMaterials;
 	UPROPERTY(Transient) TArray<TObjectPtr<UMaterialInstanceDynamic>> JacketMaterials;
 	UPROPERTY(Transient) TArray<TObjectPtr<UMaterialInstanceDynamic>> HelmetMaterials;
 
@@ -177,6 +183,9 @@ protected:
 	// ---- Replicated configuration ----
 	UPROPERTY(ReplicatedUsing = OnRep_VehicleConfig) FName VehicleId;
 	UPROPERTY(ReplicatedUsing = OnRep_VehicleConfig) FLinearColor PaintColor = FLinearColor(0.8f, 0.1f, 0.1f);
+	FLinearColor BikeFrameColor = FLinearColor(0.8f, 0.1f, 0.1f);
+	FLinearColor BikeRimColor = FLinearColor(0.72f, 0.72f, 0.76f);
+	FLinearColor BikePlasticColor = FLinearColor(0.03f, 0.03f, 0.035f);
 	UPROPERTY(ReplicatedUsing = OnRep_VehicleConfig) FLinearColor JacketColor = FLinearColor(0.05f, 0.1f, 0.4f);
 	UPROPERTY(ReplicatedUsing = OnRep_VehicleConfig) FLinearColor HelmetColor = FLinearColor(0.9f, 0.9f, 0.9f);
 	UPROPERTY(ReplicatedUsing = OnRep_VehicleConfig) FMRRiderLook RiderLook;
@@ -264,6 +273,11 @@ private:
 	float BurnSpin = 0.f;
 	bool bWallCrush = false;
 	float MarkDelay = 0.f;
+	struct FReplayFrame { FTransform Transform; float Pitch = 0.f; float Lean = 0.f; };
+	TArray<FReplayFrame> ReplayFrames;
+	bool bReplayPlaying = false;
+	float ReplayClock = 0.f;
+	FTransform ReplayReturnTransform;
 	UPROPERTY(Transient) TArray<TObjectPtr<UStaticMeshComponent>> Sparks;
 	UPROPERTY(Transient) TObjectPtr<class UTextRenderComponent> DashText;
 

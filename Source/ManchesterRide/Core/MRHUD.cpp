@@ -660,6 +660,18 @@ void AMRHUD::DrawFullMap(AMRPlayerController* PC)
 			DrawText(L.Name, FLinearColor(0.15f, 0.15f, 0.18f), P.X - Tw * 0.5f, P.Y - Th * 0.5f, Font, 0.7f * S);
 		});
 	}
+	// Activity locations are always available on the map, including dedicated-server multiplayer.
+	auto Venue = [&](const FVector2D& World, const TCHAR* Name, const FLinearColor& Colour, const TCHAR* Glyph)
+	{
+		const FVector2D P = ToScreen(FVector2f(World));
+		if (P.X < -80.f || P.X > W + 80.f || P.Y < -80.f || P.Y > H + 80.f) return;
+		DrawRect(FLinearColor(0.02f,0.03f,0.05f,0.86f), P.X - 42.f*S, P.Y - 42.f*S, 84.f*S, 30.f*S);
+		DrawRect(Colour, P.X - 36.f*S, P.Y - 36.f*S, 24.f*S, 24.f*S);
+		Text(Glyph, P.X - 30.f*S, P.Y - 34.f*S, FLinearColor::White, 0.9f*S, false, true);
+		Text(Name, P.X - 4.f*S, P.Y - 34.f*S, Colour, 0.7f*S, false, false);
+	};
+	Venue(FVector2D(-3059200.f,-268800.f), TEXT("RACE TRACK"), UI::Route, TEXT("R"));
+	Venue(FVector2D(2163200.f,-755200.f), TEXT("DIRT PARK"), FLinearColor(0.68f,0.38f,0.12f), TEXT("D"));
 
 	// Waypoint route: a blue line along the roads from where you are, with a white edge so it reads over any road colour.
 	if (PC->HasWaypoint())
