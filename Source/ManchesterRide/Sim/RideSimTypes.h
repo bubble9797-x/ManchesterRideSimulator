@@ -220,6 +220,9 @@ namespace MRSim
 		float HopCharge = 0.f;
 		bool bBurnout = false;
 		bool  bHopPrimed = false;
+		float GuardHold = 0.f;
+		bool bScraping = false;
+		bool bLowerGuard = false;
 		float AirTime = 0.f;
 		float CrashTimer = 0.f;
 

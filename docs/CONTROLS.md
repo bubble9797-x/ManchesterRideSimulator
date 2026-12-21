@@ -26,6 +26,10 @@ Menus: D-pad / arrows / WASD to move, A / Enter / Space to confirm, B / Esc / Ba
 - **Casual wheelies:** hold the wheelie button while riding at any speed. The
   balance assist finds the balance point; lean back or forward to fine-tune; let go
   to come down. Assist modes are in Settings → Wheelie / stunt assist.
+- **Scrapes on rear-fender bikes** (including the Sur-Ron Light Bee X). Ride forward above 1 m/s.
+  Hold Left Shift or RB/R1 and keep rolling. After 1.4 seconds the bike starts drawing back
+  to the guard. Pulling back skips the delay. Release the wheelie button or apply rear brake to lower.
+  The sparks depend on actual road contact. A BMX without a rear guard can still loop out.
 - **Manuals:** wheelie on a bicycle without pedalling. They score more per metre.
 - **Dirt bikes and motorcycles:** in Balanced or Realistic mode, wheelies come from
   the throttle in low gears. Weak bikes (125s) need a clutch dump: hold the clutch,

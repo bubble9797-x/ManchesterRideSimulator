@@ -330,6 +330,13 @@ static void TestRealisticWheelie()
 	for (const auto& Bike : FVehicleCatalog::All())
 	{
 		if (!Bike.Params.bRearFender) continue;
+		FHarness Auto(Bike.Params);
+		Auto.Launch(8.f);
+		FRiderInput Held; Held.bWheelie=true; Held.Throttle=.35f;
+		Auto.Run(4.f,Held);
+		CHECK(!Auto.bEverCrashed && Auto.S.bScraping, "%s button-only scrape", Bike.Id.c_str());
+		Auto.Run(1.f,FRiderInput{});
+		CHECK(!Auto.bEverCrashed && !Auto.S.bScraping && Auto.S.Pitch<.12f, "%s release", Bike.Id.c_str());
 		FHarness Ride(Bike.Params);
 		Ride.A.WheelieAssist = EWheelieAssist::Realistic;
 		Ride.Launch(8.f);

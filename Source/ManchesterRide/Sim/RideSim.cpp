@@ -258,8 +258,19 @@ namespace MRSim
 		const float K2 = P.PitchRadiusOfGyration * P.PitchRadiusOfGyration;
 		const float Gain = T.PitchGain * P.Wheelie.AssistStrength;
 
+		const bool Pull = P.bRearFender && In.bWheelie && In.RearBrake < .2f && In.Balance > -.25f && S.Speed > 1.f && !In.bHop;
+		S.bScraping = false;
+		if (!Pull || (S.bAirborne && S.AirTime > .15f)) S.GuardHold = 0.f;
+		else if (S.bRearGrounded) S.GuardHold = std::min(2.f, S.GuardHold + Dt);
 		if (S.bAirborne)
 		{
+			S.bLowerGuard = false;
+			// Bridge short gaps in the road without interpreting a held scrape as a flip.
+			if (S.GuardHold > 0.f && S.Pitch > .85f && S.AirTime < .15f)
+			{
+				S.PitchRate = 0.f;
+				return;
+			}
 			float AirPitchRate, AirSpinRate;
 			AirControlRates(P.Category, AirPitchRate, AirSpinRate);
 			float TargetRate = Clamp(In.Balance, -1.f, 1.f) * AirPitchRate;
@@ -292,13 +303,19 @@ namespace MRSim
 			const float Rise = 0.82f * P.Wheelbase - P.Rear.RestLength;
 			const float Stop = std::atan2(Rise,Tail) + std::asin(Clamp(
 				(P.Rear.RestLength - S.CompressionRear) / std::sqrt(Tail*Tail + Rise*Rise), 0.f, 1.f));
-			if (P.bRearFender && S.bRearGrounded &&
-				((In.bWheelie && In.Balance > 0.65f && S.Speed > 1.f) || Th > Stop - 0.08f))
+			if (P.bRearFender && S.bRearGrounded)
 			{
-				const bool Hold = In.bWheelie && In.Balance > 0.65f && S.Speed > 1.f && In.RearBrake < 0.2f;
-				S.Pitch = MoveTowards(Th, Hold ? Stop : 0.f, Dt * (Hold ? 1.5f : 2.4f));
-				S.PitchRate = Hold || S.Pitch <= 0.f ? 0.f : -2.4f;
-				return;
+				// Holding the dedicated wheelie input alone reaches the guard. Pulling back
+				// skips the wait. Lower through the balance point before restoring free pitch.
+				const bool Hold = Pull && (In.Balance > .45f || S.GuardHold >= 1.4f || Th >= Stop-.08f);
+				if (Hold || S.bLowerGuard || Th >= Stop-.08f || In.RearBrake >= .2f)
+				{
+					S.Pitch = MoveTowards(Th, Hold ? Stop : 0.f, Dt * (Hold ? 1.5f : 2.4f));
+					S.bScraping = Hold && S.Pitch >= Stop-.025f;
+					S.bLowerGuard = S.Pitch > 0.f;
+					S.PitchRate = Hold || !S.bLowerGuard ? 0.f : -2.4f;
+					return;
+				}
 			}
 			const float IRear = M * (K2 + Ar * Ar + H * H);
 			float Tau = M * LongAccel * (Ar * std::sin(Th) + H * std::cos(Th))
@@ -409,6 +426,7 @@ namespace MRSim
 
 		// ---------------- Crashed: slide to a halt; the pawn handles respawn ----------------
 		S.bBurnout = false;
+		S.bScraping = false;
 		if (S.bCrashed)
 		{
 			S.CrashTimer += Dt;
@@ -462,7 +480,7 @@ namespace MRSim
 			const float YawErr = WrapPi(S.AirYaw);
 			const bool bBad = R.LandingImpactSpeed > LandingImpactTolerance(P.Category) * T.LandingImpactMul
 				|| (Rel > T.LandingPitchLimit * 1.3f &&
-					!(P.bRearFender && bGR && S.AirTime < 0.18f && Impact < 2.5f && Rel < 1.48f))
+					!(P.bRearFender && bGR && S.AirTime < 0.2f && Impact < 3.5f && Rel < 1.56f))
 				|| Rel < -T.LandingPitchLimit
 				|| std::fabs(YawErr) > T.LandingYawLimit
 				|| std::fabs(S.Lean) > 0.9f;

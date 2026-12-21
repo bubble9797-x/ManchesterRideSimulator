@@ -1447,16 +1447,94 @@ namespace GeoBuild
 				const double Angle=Step*2.0*PI/96;
 				Loop.Add(Hub+FVector2D(9400*FMath::Cos(Angle),6600*FMath::Sin(Angle)+1100*FMath::Sin(3*Angle)));
 			}
-			Ribbon(Secs[Race?MinorRoad:DirtPath],Loop,{},Race?10.f:4.f,5.f,T);
-			AddMapLine(MapLines,Loop,AMRGeoWorld::EMapLine::MinorRoad);
 			if (Race)
 			{
+				Ribbon(Secs[MinorRoad],Loop,{},10.f,5.f,T);
+				AddMapLine(MapLines,Loop,AMRGeoWorld::EMapLine::MinorRoad);
 				for (double Edge : {-460.,460.}) Ribbon(Secs[MarkWhite],OffsetLine(Loop,Edge),{},0.2f,8.f,T);
 				Ribbon(Secs[MarkWhite],{Hub+FVector2D(8900,0),Hub+FVector2D(9900,0)}, {},0.7f,9.f,T);
 			}
 			else
 			{
-				Ribbon(Secs[Paving],{Hub-FVector2D(9200,0),Hub+FVector2D(9200,0)}, {},46.f,5.f,T);
+				// East park. Stream the entire circuit with its hub (furthest turn 360 m).
+				// Build a continuous shoulder on each side of the riding surface.
+				auto Trail = [&](const TArray<FVector2D>& Path, const TArray<double>& Lift,
+					const TArray<double>& Bank, double Half)
+				{
+					FVector Prev[9];
+					for (int32 I=0; I<Path.Num(); ++I)
+					{
+						const FVector2D Tangent=(Path[FMath::Min(I+1,Path.Num()-1)]-Path[FMath::Max(I-1,0)]).GetSafeNormal();
+						const FVector2D Right(Tangent.Y,-Tangent.X);
+						FVector Row[9];
+						for (int32 K=0; K<9; ++K)
+						{
+							const double U=(K-4)*.25;
+							const FVector2D Q=Path[I]+Right*(U*Half);
+							const double Shoulder=FMath::SmoothStep(0.,.5,1.-FMath::Abs(U));
+							const double Z=GroundAt(T,Q.X,Q.Y)+3.+Shoulder*(5.+Lift[I]+Bank[I]*FMath::Square(U+.5));
+							Row[K]=FVector(Q,Z);
+							if (I && K)
+							{
+								FSec& Surface=Secs[K==1 || K==8 ? Gravel : DirtPath];
+								Tri(Surface,Prev[K-1],Prev[K],Row[K],FVector::UpVector);
+								Tri(Surface,Prev[K-1],Row[K],Row[K-1],FVector::UpVector);
+							}
+						}
+						for (int32 K=0; K<9; ++K) Prev[K]=Row[K];
+					}
+					AddMapLine(MapLines,Path,AMRGeoWorld::EMapLine::MinorRoad);
+				};
+				// Two straights, broad 90 m radius banked turns. The circuit clears the stream.
+				TArray<FVector2D> Circuit;
+				TArray<double> Elev, Banking;
+				auto Sample=[&](double X,double Y,double H,double B){
+					Circuit.Add(Hub+FVector2D(X,Y)); Elev.Add(H); Banking.Add(B);
+				};
+				for (int32 Side : {1,-1})
+				{
+					for(int32 I=0; I<500; ++I)
+					{
+						const double X=I*50.;
+						const double Wave=Side>0 ? 48.*FMath::Square(FMath::Sin(X*PI/1250.)) : 0.;
+						Sample(Side>0 ? X-25000. : -X,-Side*9000.,Wave,0.);
+					}
+					for(int32 I=0; I<240; ++I)
+					{
+						const double A=I*PI/240.;
+						Sample((Side>0 ? 0. : -25000.)+Side*9000.*FMath::Sin(A),-Side*9000.*FMath::Cos(A),
+							0.,175.*FMath::SmoothStep(0.,.45,FMath::Sin(A)));
+					}
+				}
+				Sample(-25000.,-9000.,0.,0.);
+				Trail(Circuit,Elev,Banking,900.);
+				// Parallel progression lanes: rollers, short tables, long tables, paired lips.
+				for(int32 Lane=0; Lane<4; ++Lane)
+				{
+					TArray<FVector2D> Line;
+					TArray<double> Heights,Flat;
+					const double Period=Lane==0 ? 1200. : Lane==1 ? 2400. : 4000.;
+					for(int32 I=0; I<=560; ++I)
+					{
+						const double X=I*50.;
+						const double U=FMath::Fmod(X,Period)/Period;
+						const double Fade=FMath::SmoothStep(0.,2200.,FMath::Min(X,28000.-X));
+						double H=0.;
+						if(Lane==0) H=55.*FMath::Square(FMath::Sin(PI*U));
+						else if(Lane<3) H=(Lane==1 ? 115. : 230.)*FMath::SmoothStep(.08,.38,U)*FMath::SmoothStep(.05,.39,1.-U);
+						else H=285.*FMath::SmoothStep(.02,.32,U)*FMath::SmoothStep(.04,.32,1.-U)
+							*(1.-.68*FMath::Square(FMath::Max(0.,1.-FMath::Square((U-.5)/.18))));
+						const double Y=Lane<2 ? -6400.+Lane*2650. : 3750.+(Lane-2)*2650.;
+						Line.Add(Hub+FVector2D(X-25500.,Y));
+						Heights.Add(H*Fade); Flat.Add(0.);
+					}
+					Trail(Line,Heights,Flat,1100.);
+				}
+				// Gravel staging area and return paths around the retained skate plaza.
+				for(double X : {-26600.,3600.})
+					Ribbon(Secs[Gravel],{Hub+FVector2D(X,-8850),Hub+FVector2D(X,8850)}, {},14.f,6.f,T);
+				Ribbon(Secs[Gravel],{Hub+FVector2D(-26600,0),Hub+FVector2D(-9200,0)}, {},8.f,7.f,T);
+				Ribbon(Secs[Paving],{Hub-FVector2D(9200,0),Hub+FVector2D(6500,0)}, {},46.f,5.f,T);
 				for (int32 Lane=-1; Lane<=1; ++Lane)
 				{
 					TArray<FVector2D> Run;

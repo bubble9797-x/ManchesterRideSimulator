@@ -10,6 +10,8 @@
 #include "MRRideVehicle.generated.h"
 
 class UBoxComponent;
+class UCapsuleComponent;
+class UPhysicsConstraintComponent;
 class USpringArmComponent;
 class UCameraComponent;
 class UStaticMeshComponent;
@@ -167,6 +169,15 @@ protected:
 	// Body movement (see UpdateRiderPose): weight shifts, foot down, standing, crash ragdoll.
 	FMRRiderPose LastRiderPose;           // body space, last IK pose
 	FMRRiderRagdoll Ragdoll;
+	UPROPERTY(Transient) TArray<TObjectPtr<UCapsuleComponent>> CrashBodies;
+	UPROPERTY(Transient) TArray<TObjectPtr<UPhysicsConstraintComponent>> CrashJoints;
+	UPROPERTY(Transient) TArray<TObjectPtr<UStaticMeshComponent>> CrashMarks;
+	TArray<FTransform> SegmentOffsets;
+	TSet<int32> MarkedParts;
+	FVector CrashEye;
+	void BeginCrashRig(const FMRRiderPose& Pose, FVector Velocity, FVector Spin);
+	void ClearCrashRig();
+	UFUNCTION() void CrashContact(UPrimitiveComponent* Part, AActor* Other, UPrimitiveComponent* OtherComp, FVector Impulse, const FHitResult& Hit);
 	bool bRagdoll = false;
 	float FootDownBlend = 0.f, StandBlend = 0.f, FootDownLean = 0.f;
 	float BobPos = 0.f, BobVel = 0.f;      // rider vs bike vertical spring (cm), soaks up bumps and landings

@@ -46,3 +46,12 @@ Remaining
 - Test the rendered gesture, camera, menu controls and multiplayer feel across real networks. The relay has no city collision data, so the client checks street visibility. No drivable car is present in the catalogue.
 - Check the live relay is clear or get restart approval. Existing hosts need max-players=0. The 65,535 nonzero protocol IDs do not establish practical capacity.
 - Keep the live update on build 6 until the rollout is approved and the publisher record is verified.
+
+## Build 8 / crash physics, scrape recovery and east park
+
+- Added an Unreal Chaos rig built in C++ at crash time from the live procedural rider pose. Fifteen capsules, fourteen constraints, an initial drive that relaxes, contact-based cosmetic marks and a torso-follow camera. The previous particle model remains a fallback if physics cannot start.
+- Holding just the wheelie button reaches the guard on 185 rear-fender models. Fixed brake recovery. Passed 5,279 simulation checks.
+- Replaced the oval with a roughly 1.07 km banked circuit, four 280 m progression lanes, staging paths and a retained skate area. The hub remains at the Dirt Park pin. The longer part extends west.
+- Editor game test flags -NoMenu -Vehicle=dirt_lemx_surron_lightbeex -RideCheck -CrashTest=11. In a headless local run, 16 consecutive quarter-second samples showed both scrape and sparks. Front pitch returned to zero without a reset. Two triggered falls separated rider and bike, with impact marks and camera pivot tracking. All 1,440 probes on six straight sections hit dirt. Chaos reported bad triangles on some streamed meshes. These probes do not cover all map geometry.
+- Compiled UE 5.5.4 Win64 Editor and Shipping. The packaged client joined a local relay as 0.8.0 and remained running during a 12-second forced crash smoke test.
+- Remaining checks include rendered motion and marks, real multiplayer crashes, all jump landings and berm seams. This is an original procedural physics implementation. No third-party animation data was used. No live rollout or release.

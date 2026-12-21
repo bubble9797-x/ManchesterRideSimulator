@@ -19,6 +19,8 @@
 #include "World/MRWorldEnvironment.h"
 
 #include "Camera/CameraComponent.h"
+#include "Components/CapsuleComponent.h"
+#include "PhysicsEngine/PhysicsConstraintComponent.h"
 #include "Components/BoxComponent.h"
 #include "Engine/CollisionProfile.h"
 #include "Components/StaticMeshComponent.h"
@@ -37,7 +39,7 @@ namespace
 	constexpr int32 MaxSubsteps = 10;
 	constexpr float TraceStartPadM = 0.5f;   // traces start this far above the mount to catch penetration
 	constexpr float BoxClearanceCm = 28.f;   // box bottom height above the contact line
-	constexpr float CrashRespawnDelay = 2.5f;
+	constexpr float CrashRespawnDelay = 4.5f;
 
 	MRSim::ESurface SurfaceFromPhysical(EPhysicalSurface S)
 	{
@@ -264,6 +266,9 @@ UStaticMeshComponent* AMRRideVehicle::AddPart(USceneComponent* Parent, UStaticMe
 void AMRRideVehicle::ClearVisuals()
 {
 	PulseCore = PulseShell = PulseTrail = nullptr;
+	ClearCrashRig();
+	CrashMarks.Reset();
+	MarkedParts.Reset();
 	Sparks.Reset();
 	LastDashText.Reset();
 	if (DashText) { DashText->DestroyComponent(); DashText = nullptr; }
@@ -525,6 +530,7 @@ void AMRRideVehicle::BuildVisuals()
 			if (S.T.Num() == 0) continue;
 			PMC->CreateMeshSection_LinearColor(Section, S.V, S.T, S.N, TArray<FVector2D>(), TArray<FLinearColor>(), TArray<FProcMeshTangent>(), false);
 			const EMRRiderMat Mat = static_cast<EMRRiderMat>(m);
+			if (Mat == EMRRiderMat::Skin && Section == 0) PMC->ComponentTags.Add(TEXT("SkinFirst"));
 			const bool bSkin = (Mat == EMRRiderMat::Skin || Mat == EMRRiderMat::Lips) && SkinMaterial;
 			const int32 Pat = PatternFor(Mat);
 			UMaterialInterface* ParentMat = bSkin ? SkinMaterial.Get() : (Pat >= 0 && RiderMaterial) ? RiderMaterial.Get() : SurfaceMaterial ? SurfaceMaterial.Get() : BaseMaterial.Get();
@@ -697,7 +703,7 @@ void AMRRideVehicle::UpdateRiderPose(float DeltaSeconds)
 	// ---- Crash: the rider is thrown off and tumbles (world-space ragdoll) ----
 	static bool bCrashTestDone = false;
 	const bool bForceCrash = bCrashTest && !bCrashTestDone && GetWorld()->GetTimeSeconds() > CrashTestAt;
-	if (((bCrashedNow && !bWallCrush) || bForceCrash) && !bRagdoll && BodyPivot)
+	if ((bCrashedNow || bForceCrash) && !bRagdoll && BodyPivot)
 	{
 		const FTransform BodyXf = BodyPivot->GetComponentTransform();
 		FMRRiderPose W;
@@ -709,20 +715,23 @@ void AMRRideVehicle::UpdateRiderPose(float DeltaSeconds)
 		const FVector Lat = FVector::CrossProduct(FVector::UpVector, Fwd.IsNearlyZero() ? GetActorForwardVector() : Fwd);
 		const float Sp = Vel.Size2D() / 100.f;
 		// Pitched over the bars: a little lift and a forward tumble that grows with speed.
-		Vel.Z = FMath::Max(static_cast<float>(Vel.Z), 0.f) + FMath::Min(250.f, 25.f * Sp);
+		Vel.Z = FMath::Clamp(Vel.Z, -1200., 350.) + FMath::Min(135.f, 10.f * Sp);
 		const FVector Spin = Lat * FMath::Min(6.f, 0.35f * Sp) + Fwd * (FMath::FRand() - 0.5f) * 1.5f;
 		Ragdoll.Init(W, RiderDims, Vel, Spin);
+		BeginCrashRig(W, Vel, Spin);
 		bRagdoll = true;
 		bCrashTestDone = bCrashTestDone || bForceCrash;
 	}
 	else if (bRagdoll && !bCrashedNow && !bCrashTest)
 	{
+		ClearCrashRig();
 		bRagdoll = false; // respawned: back on the bike
 		FootDownBlend = StandBlend = BobPos = BobVel = 0.f;
 	}
 	if (bRagdoll && bCrashTest && Ragdoll.Time > 3.f)
 	{
 		// Test only: back on the bike, and crash again shortly (screenshots catch every phase).
+		ClearCrashRig();
 		bRagdoll = false;
 		bCrashTestDone = false;
 		CrashTestAt = GetWorld()->GetTimeSeconds() + 0.6f;
@@ -927,6 +936,19 @@ void AMRRideVehicle::UpdateRiderPose(float DeltaSeconds)
 
 void AMRRideVehicle::UpdateRagdoll(float DeltaSeconds)
 {
+	if (CrashBodies.Num())
+	{
+		const float Previous = Ragdoll.Time;
+		Ragdoll.Time += DeltaSeconds;
+		if (Previous < .32f && Ragdoll.Time >= .32f)
+			for (UPhysicsConstraintComponent* Joint : CrashJoints) Joint->SetAngularDriveParams(0.f, 6.f, 200.f);
+		for (int32 I=0; I<CrashBodies.Num(); ++I)
+			RiderSegs[I]->SetWorldTransform(SegmentOffsets[I] * CrashBodies[I]->GetComponentTransform());
+		USceneComponent* Head = RiderSegs[int32(EMRRiderSeg::Head)];
+		Head->SetVisibility(true, true);
+		FirstPersonCamera->SetWorldLocation(Head->GetComponentTransform().TransformPosition(CrashEye));
+		return;
+	}
 	// Ground under each joint (the rider's own bike doesn't count).
 	float GroundZ[FMRRiderRagdoll::NJ];
 	FCollisionQueryParams Q(SCENE_QUERY_STAT(MRRagdollTrace), false, this);
@@ -1011,6 +1033,39 @@ void AMRRideVehicle::Tick(float DeltaSeconds)
 
 	if (IsLocallyControlled())
 	{
+		#if !UE_BUILD_SHIPPING
+		static bool bParkStarted=false, bCheckedLines=false;
+		if (bParkStarted && !bCheckedLines && GetWorld()->GetTimeSeconds()>7.f)
+		{
+			bCheckedLines=true;
+			for (double Y : {-9000.,-6400.,-3750.,3750.,6400.,9000.})
+			{
+				int32 DirtSamples=0;
+				float Peak=0;
+				for (int32 I=0; I<240; ++I)
+				{
+					const FVector2D Q(2163200.-24500.+I*100.,-755200.+Y);
+					float Z=0;
+					AMRGeoWorld::GetGroundHeight(Q.X,Q.Y,Z);
+					FHitResult Hit;
+					FCollisionQueryParams Query(SCENE_QUERY_STAT(ParkCheck),false,this);
+					Query.bReturnPhysicalMaterial=true;
+					if (GetWorld()->LineTraceSingleByChannel(Hit,FVector(Q,Z+500),FVector(Q,Z-150),ECC_Visibility,Query) &&
+						SurfaceFromPhysical(UPhysicalMaterial::DetermineSurfaceType(Hit.PhysMaterial.Get()))==MRSim::ESurface::Dirt)
+					{
+						++DirtSamples;
+						Peak=FMath::Max(Peak,float(Hit.ImpactPoint.Z-Z));
+					}
+				}
+				UE_LOG(LogTemp,Display,TEXT("Park check: y %.0f dirt %d/240 peak %.0f cm"),Y,DirtSamples,Peak);
+			}
+		}
+		if (!bParkStarted && GetWorld()->GetTimeSeconds()>2.f && FParse::Param(FCommandLine::Get(),TEXT("RideCheck")))
+		{
+			bParkStarted=true;
+			TeleportRider(FVector2D(2138200,-755200),0);
+		}
+#endif
 		SimulateLocal(DeltaSeconds);
 		KeepAboveGround();
 		FReplayFrame& NewFrame = ReplayFrames.AddDefaulted_GetRef();
@@ -1215,6 +1270,15 @@ void AMRRideVehicle::SimStep(float Dt)
 {
 	// --- Build inputs ---
 	MRSim::FRiderInput In = Input;
+#if !UE_BUILD_SHIPPING
+	static const bool TestRide=FParse::Param(FCommandLine::Get(),TEXT("RideCheck"));
+	if (TestRide)
+	{
+		const float T0=GetWorld()->GetTimeSeconds();
+		In.bWheelie=T0>4 && T0<10;
+		In.Throttle=T0>3 && T0<10 ? .6f : 0;
+	}
+#endif
 	In.GearRequest = FMath::Clamp(PendingGear, -1, 1);
 	PendingGear -= In.GearRequest;
 
@@ -1343,7 +1407,7 @@ void AMRRideVehicle::ProcessTrickEvents()
 void AMRRideVehicle::UpdateSafeTransform(float DeltaSeconds)
 {
 	SafeTimer += DeltaSeconds;
-	const bool bSafe = !Sim.bCrashed && !Sim.bAirborne && Sim.bFrontGrounded && Sim.bRearGrounded && FMath::Abs(Sim.GroundPitch) < 0.3f;
+	const bool bSafe = !Sim.bCrashed && !Sim.bAirborne && (Sim.bFrontGrounded || Sim.bScraping) && Sim.bRearGrounded && FMath::Abs(Sim.GroundPitch) < 0.3f;
 	if (bSafe && SafeTimer > 1.f)
 	{
 		SafeTimer = 0.f;
@@ -1625,7 +1689,7 @@ void AMRRideVehicle::UpdateVisualPose(float DeltaSeconds)
 
 	// SpinPivot sits on the ground under the box centre (contact frame x = L/2).
 	SpinPivot->SetRelativeRotation(FRotator(0.f, FMath::RadiansToDegrees(DisplayAirYaw), 0.f));
-		BodyPivot->SetRelativeScale3D(bWallCrush && Sim.bCrashed ? FVector(0.72,1.12,0.8) : FVector::OneVector);
+		BodyPivot->SetRelativeScale3D(bWallCrush && Sim.bCrashed && bRagdoll ? FVector(0.72,1.12,0.8) : FVector::OneVector);
 	BodyPivot->SetRelativeLocation(CR - FVector(ContactToCenterFwdCm, 0.f, 0.f));
 	BodyPivot->SetRelativeRotation(FRotator(FMath::RadiansToDegrees(P), 0.f, FMath::RadiansToDegrees(DisplayLean + FootDownLean))); // + leaning onto a foot when stopped
 
@@ -1668,8 +1732,16 @@ void AMRRideVehicle::UpdateVisualPose(float DeltaSeconds)
 		const bool bScraping = IsRemoteProxy()
 			? (LatestRemote.Flags & (EMRNetFlags::RearGrounded | EMRNetFlags::Crashed | EMRNetFlags::Airborne)) == EMRNetFlags::RearGrounded
 			: Sim.bRearGrounded && !Sim.bCrashed && !Sim.bAirborne;
-		const bool Touch = bScraping && P > 0.8f && Speed > 1.f &&
-			GetWorld()->LineTraceSingleByChannel(Hit,Tip+Up*12,Tip-Up*3,ECC_Visibility,FCollisionQueryParams(SCENE_QUERY_STAT(MRScrape),false,this));
+		const bool Touch = bScraping && (IsRemoteProxy() ? P > 1.04f : Sim.bScraping) && Speed > 1.f &&
+			GetWorld()->LineTraceSingleByChannel(Hit,Tip+Up*24,Tip-Up*16,ECC_Visibility,FCollisionQueryParams(SCENE_QUERY_STAT(MRScrape),false,this));
+		#if !UE_BUILD_SHIPPING
+		static int32 Sample=-1;
+		if (FParse::Param(FCommandLine::Get(),TEXT("RideCheck")) && Sample!=int32(4*GetWorld()->GetTimeSeconds()))
+		{
+			Sample=int32(4*GetWorld()->GetTimeSeconds());
+			UE_LOG(LogTemp,Display,TEXT("RideCheck %.2f x %.0f speed %.2f pitch %.2f air %d crash %d scrape %d spark %d marks %d"),GetWorld()->GetTimeSeconds(),GetActorLocation().X,Speed,P,Sim.bAirborne,Sim.bCrashed,Sim.bScraping,Touch,CrashMarks.Num());
+		}
+#endif
 		for (int32 i=0; i<Sparks.Num(); ++i)
 		{
 			Sparks[i]->SetVisibility(Touch);
@@ -1730,6 +1802,26 @@ void AMRRideVehicle::UpdateCamera(float DeltaSeconds)
 {
 	const float Speed = FMath::Abs(GetSpeedMps());
 	LookIdleTime += DeltaSeconds;
+	const bool FollowFall = bRagdoll && !CrashBodies.IsEmpty() && CameraMode != EMRCameraMode::GaragePreview;
+	const bool First = !FollowFall && CameraMode == EMRCameraMode::FirstPerson;
+	if (FirstPersonCamera->IsActive()!=First) FirstPersonCamera->SetActive(First);
+	if (ThirdPersonCamera->IsActive()==First) ThirdPersonCamera->SetActive(!First);
+	if (FollowFall)
+	{
+		const FVector Centre = CrashBodies[0]->GetComponentLocation();
+		CameraBoom->SetWorldLocation(Centre + FVector(0,0,65));
+		CameraBoom->SetRelativeRotation(FRotator(-16, LookOffset.Yaw, 0));
+		CameraBoom->SocketOffset = FVector::ZeroVector;
+		CameraBoom->TargetArmLength = 425.f;
+		ThirdPersonCamera->SetRelativeRotation(FRotator::ZeroRotator);
+		ThirdPersonCamera->SetFieldOfView(FMath::FInterpTo(ThirdPersonCamera->FieldOfView,78.f,DeltaSeconds,4.f));
+#if !UE_BUILD_SHIPPING
+		if (Ragdoll.Time >= 1.5f && Ragdoll.Time-DeltaSeconds < 1.5f)
+			UE_LOG(LogTemp,Display,TEXT("Fall check: torso separation %.0f cm, camera pivot distance %.0f cm"),FVector::Dist(GetActorLocation(),Centre),FVector::Dist(CameraBoom->GetComponentLocation(),Centre));
+#endif
+		return;
+	}
+	CameraBoom->SetRelativeLocation(FVector(0,0,130.f-ContactToCenterUpCm));
 	if (PulseBlend == 0.f && LookIdleTime > 2.f && CameraMode != EMRCameraMode::GaragePreview)
 	{
 		LookOffset = FMath::RInterpTo(LookOffset, FRotator::ZeroRotator, DeltaSeconds, 2.5f); // recentre behind the rider
