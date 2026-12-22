@@ -30,6 +30,15 @@ namespace MRSim
 		*this = FTrickTracker();
 	}
 
+	void FTrickTracker::CancelRun()
+	{
+		FTrickTracker Clean;
+		Clean.Total = Total;
+		Clean.BestWheelieDist = BestWheelieDist;
+		Clean.BestWheelieT = BestWheelieT;
+		*this = Clean;
+	}
+
 	void FTrickTracker::Update(const FVehicleParams& P, const FRideState& S, const FRiderInput& In, const FStepResult& R, float Dt)
 	{
 		// ---------------- Bail ----------------
@@ -42,6 +51,10 @@ namespace MRSim
 					FTrickEvent E; E.Trick = ETrick::Bail; E.Label = "Bail! Combo lost"; E.Points = -ComboPts;
 					Pending.push_back(E);
 				}
+				ActiveGesture = ETrick::Wheelie;
+				GestureTime = WheeliePoweredTime = WheelieAngleScore = 0.f;
+				bHopStarted = bWasHopPrimed = false;
+				SinceHopRelease = 10.f;
 				ComboPts = 0; ComboN = 0;
 				bInWheelie = bInStoppie = bInSlide = false;
 				StandingTime = SeatedTime = 0.f;

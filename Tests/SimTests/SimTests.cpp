@@ -596,6 +596,16 @@ int main(int Argc, char** Argv)
 		int Recorded=0;
 		for(const auto& Event:H.Tricks.ConsumeEvents()) if(Event.Trick==ETrick::OneHand) ++Recorded;
 		CHECK(Recorded==1,"direct gesture switch recorded %d times",Recorded);
+		for(int i=0;i<40;++i) H.Tricks.Update(H.P,H.S,Input,{},.01f);
+		H.S.bCrashed=true;
+		H.Tricks.Update(H.P,H.S,Input,{},.01f);
+		H.S.bCrashed=false; Input.bNoHand=false;
+		H.Tricks.Update(H.P,H.S,Input,{},.01f);
+		int Stale=0;
+		for(const auto& Event:H.Tricks.ConsumeEvents()) if(Event.Trick==ETrick::NoHand) ++Stale;
+		CHECK(Stale==0,"gesture scored after crash %d times",Stale);
+		H.Tricks.CancelRun();
+		CHECK(!H.Tricks.IsWheelieActive() && H.Tricks.ComboCount()==0,"respawn retained a combo");
 	}
 	TestRest();
 	TestEBikeAssist();

@@ -1,4 +1,7 @@
 #include "Core/MRGameInstance.h"
+#if WITH_EDITOR
+#include "ShaderCompiler.h"
+#endif
 
 #include "ManchesterRide.h"
 #include "Core/MRSaveGame.h"
@@ -69,6 +72,14 @@ void UMRGameInstance::Shutdown()
 		GEngine->OnTravelFailure().Remove(TravelFailureHandle);
 	}
 	SaveProfile();
+#if WITH_EDITOR
+	// Standalone editor games can exit while shaders are still compiling.
+	// Drain before the engine destroys its worker pools. Never stall PIE or packaged games.
+	if (IsRunningGame() && IsEngineExitRequested() && GShaderCompilingManager)
+	{
+		GShaderCompilingManager->FinishAllCompilation();
+	}
+#endif
 	Super::Shutdown();
 }
 
@@ -405,7 +416,7 @@ void UMRGameInstance::ApplyGraphicsPreset(int32 Preset)
 	// Engine scalability levels 0..3 = Low/Medium/High/Epic. With UE5 defaults, Lumen GI and
 	// reflections are only active at High and above, which is what keeps Low/Medium fast.
 	S->SetOverallScalabilityLevel(FMath::Max(0, Preset));
-	S->SetResolutionScaleValueEx(Preset < 0 ? 50.f : 100.f);
+	S->SetResolutionScaleValueEx(Preset < 0 ? 50.f : Preset == 0 ? 75.f : 100.f);
 	S->SetFrameRateLimit(Preset == 3 ? 0.f : 60.f);
 	S->SetVSyncEnabled(false);
 	S->ApplySettings(false);
@@ -415,9 +426,10 @@ void UMRGameInstance::ApplyGraphicsPreset(int32 Preset)
 		if (IConsoleVariable* V = IConsoleManager::Get().FindConsoleVariable(Name)) V->Set(Value, ECVF_SetByGameSetting);
 	};
 	SetCVar(TEXT("r.VolumetricFog"), Preset >= 2 ? 1 : 0);
-	SetCVar(TEXT("r.Shadow.Virtual.Enable"), Preset >= 2 ? 1 : 0);
-	SetCVar(TEXT("r.ScreenPercentage"), Preset == 0 ? 75 : 100);
-	SetCVar(TEXT("foliage.DensityScale"), Preset == 0 ? 0 : 1);
+	// DefaultEngine.ini sets this at project priority. Respect higher priority overrides.
+	if (IConsoleVariable* Shadows = IConsoleManager::Get().FindConsoleVariable(TEXT("r.Shadow.Virtual.Enable")))
+		Shadows->Set(Preset >= 2 ? 1 : 0, ECVF_SetByProjectSetting);
+	SetCVar(TEXT("foliage.DensityScale"), Preset <= 0 ? 0 : 1);
 }
 
 #undef LOCTEXT_NAMESPACE

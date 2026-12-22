@@ -136,7 +136,8 @@ protected:
 	UFUNCTION(Server, Reliable) void ServerSetEnvironment(int32 Weather, float Hours);
 
 friend class AMRHUD;
-	bool bWheelVisible=false;
+	bool bWheelVisible=false, bWheelClick=false, bWheelCommitted=false;
+	bool bStyleAwarded=false;
 	int PreviousStyle=0;
 	int WheelPage=0, Sector=-1, QuickHeld=0, LastStyle=0, Combo=0, StyleScore=0, StyleCount=0;
 	float StyleTime=0, ComboLeft=0, FeedbackLeft=0;

@@ -233,6 +233,8 @@ void UMRServerClient::ResetSession()
 	Riders.Reset();
 	if (bDrive && LocalVehicle() && Profile() && Profile()->bFirstPerson) LocalVehicle()->SetCameraMode(EMRCameraMode::FirstPerson);
 	bDrive = bSupportsDrive = false;
+	LastLook.Reset();
+	LastStateSent=LastPing=0;
 	Damage=0; bOut=false;
 	SentStyle=0; Freestyle=0; NextStyle=0;
 	Tags = 0;
@@ -737,6 +739,7 @@ void UMRServerClient::UpdateRiders()
 			V->ReceiveExternalState(Rd.LastState);
 			Rd.Actor = V;
 			Rd.AppliedConfig = Config;
+			if (auto* Old = VoiceComps.Find(Rd.Id); Old && IsValid(Old->Get())) (*Old)->Stop();
 			VoiceComps.Remove(Rd.Id); // re-attach voice to the new rider
 			UE_LOG(LogManchesterRide, Log, TEXT("Server: rider %s appeared on a %s at %s"), *Rd.Name, *Rd.VehicleId.ToString(), *V->GetActorLocation().ToCompactString());
 		}
@@ -751,7 +754,7 @@ void UMRServerClient::UpdateRiders()
 		V->SetDisplayName(Rd.Name);
 	}
 	// Your own look changed in the garage / character editor: tell everyone.
-	static FString LastLook;
+	// Cache belongs to this connection.
 	if (const UMRSaveGame* P = Profile())
 	{
 		const FString Mine = FString::Printf(TEXT("%s|%08x|%08x|%08x|%s"), *P->VehicleId.ToString(), PackColor(P->PaintColor), PackColor(P->JacketColor), PackColor(P->HelmetColor), *P->RiderLook.Encode());

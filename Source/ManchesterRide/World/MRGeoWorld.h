@@ -126,7 +126,7 @@ private:
 	float NightTimer = 0.f;
 	FVector GetViewLocation() const;
 
-	struct FLoadedCell { TArray<TObjectPtr<UProceduralMeshComponent>> Components; TArray<FMapLine> MapLines; TArray<FVector> LampLights; bool bGroundReady = false; };
+	struct FLoadedCell { TArray<TPair<FString, FVector>> Places; TArray<TObjectPtr<UProceduralMeshComponent>> Components; TArray<FMapLine> MapLines; TArray<FVector> LampLights; bool bGroundReady = false; };
 	// Real lights for the nearest street lamps at night (a fixed pool moved to the closest lamp heads).
 	UPROPERTY(Transient) TArray<TObjectPtr<class UPointLightComponent>> LampPool;
 	float CurrentNight = 0.f;
@@ -142,7 +142,6 @@ private:
 	TSet<FIntPoint> Pending;
 	using FReadyQueue = TQueue<TSharedPtr<FCellBuild>, EQueueMode::Mpsc>;
 	TSharedPtr<FReadyQueue> Ready;
-	TArray<TPair<FString, FVector>> Places;
 
 	float CellSizeCm = 25600.f;
 	// Keep a broad ring of real road/building cells around the rider.  The old

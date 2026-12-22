@@ -529,7 +529,7 @@ void AMRPlayerController::PlayerTick(float DeltaTime)
 	{
 		if (SC->InDriveBy())
 		{
-			const bool bActive = !IsMenuOpen() && !bMapOpen && !bChatOpen && !bPlayerListHeld;
+			const bool bActive = !IsMenuOpen() && !bMapOpen && !bChatOpen && !bPlayerListHeld && !bWheelVisible && !bWheelCommitted;
 			SC->TickPulse(this, bActive && IsInputKeyDown(EKeys::RightMouseButton), IsInputKeyDown(EKeys::LeftMouseButton) || WasInputKeyJustPressed(EKeys::LeftMouseButton));
 		}
 		if (SC->ConsumeJustJoined() && (Screen == EMRMenuScreen::Server || Screen == EMRMenuScreen::ServerLogin || Screen == EMRMenuScreen::ServerRegister))
@@ -622,7 +622,7 @@ void AMRPlayerController::UpdateRidingInput(float DeltaTime)
 	if (!V || !EIn || !P) return;
 
 	MRSim::FRiderInput In;
-	if (!IsMenuOpen() && !bChatOpen)
+	if (!IsMenuOpen() && !bChatOpen && !bMapOpen)
 	{
 		const UMRInputConfig* C = UMRInputConfig::Get();
 		auto Axis = [&](const UInputAction* A) { return EIn->GetActionValue(A).Get<float>(); };
@@ -694,7 +694,9 @@ void AMRPlayerController::UpdateRidingInput(float DeltaTime)
 			if (Held > 0)
 				SelectStyle(P->TrickSlots.IsValidIndex(Held-1) ? FMath::Clamp(P->TrickSlots[Held-1],1,30) : Held);
 		}
-		if(Button(C->StuntWheel))
+		const bool WheelHeld=Button(C->StuntWheel);
+		if(!WheelHeld) bWheelCommitted=false;
+		if(WheelHeld && !bWheelClick && !bWheelCommitted)
 		{
 			if(!bWheelVisible) WheelCursor=FVector2D::ZeroVector;
 			bWheelVisible=true;
@@ -705,6 +707,8 @@ void AMRPlayerController::UpdateRidingInput(float DeltaTime)
 		}
 		else if(bWheelVisible)
 		{
+			bWheelCommitted=WheelHeld;
+			bWheelClick=false;
 			bWheelVisible=false;
 			if(Sector==10) WheelPage=(WheelPage+1)%3;
 			else if(Sector==11) { if(WheelPage==1) OnReplay(FInputActionValue()); else OnCamera(FInputActionValue()); }
@@ -714,16 +718,18 @@ void AMRPlayerController::UpdateRidingInput(float DeltaTime)
 		FeedbackLeft-=DeltaTime;
 		ComboLeft-=DeltaTime;
 		if(ComboLeft<=0 || V->GetSimState().bCrashed) Combo=0;
-		if(V->StuntId!=LastStyle || FMath::Abs(V->GetSpeedMps())<2.f || !P->bFreestyle)
+		if(V->StuntId!=LastStyle) bStyleAwarded=false;
+		if(V->StuntId!=LastStyle || FMath::Abs(V->GetSpeedMps())<2.f || !P->bFreestyle || V->GetSimState().bCrashed)
 		{
 			StyleTime=0;
 			LastStyle=V->StuntId;
 		}
-		else if(LastStyle && StyleTime<.6f)
+		else if(LastStyle && !bStyleAwarded && StyleTime<.6f)
 		{
 			StyleTime+=DeltaTime;
 			if(StyleTime>=.6f)
 			{
+				bStyleAwarded=true;
 				const bool Variety=LastStyle!=PreviousStyle && Combo>0;
 				Combo=Variety ? FMath::Min(5,Combo+1) : 1;
 				ComboLeft=4.f;
@@ -737,7 +743,10 @@ void AMRPlayerController::UpdateRidingInput(float DeltaTime)
 	}
 	else
 	{
-		bWheelVisible=false; QuickHeld=0; V->StuntId=0;
+		bWheelVisible=bWheelClick=bWheelCommitted=bShortcut=false;
+		QuickHeld=LastStyle=0;
+		StyleTime=0;
+		V->StuntId=0;
 		bPlayerListHeld = false;
 		SmoothedSteer = 0.f;
 	}
@@ -811,36 +820,10 @@ bool AMRPlayerController::InputKey(const FInputKeyParams& Params)
 		SC->CycleDriveWeapon(K == EKeys::MouseScrollUp ? 1 : -1);
 		return true;
 	}
-	// A wheel selection can be made with a normal left click. Use the actual
-	// mouse position relative to the screen centre, so the visible labels and
-	// hit regions are identical at every resolution.
-	if (bWheelVisible && !IsMenuOpen() && K == EKeys::LeftMouseButton && Params.Event == IE_Pressed)
+	// The captured mouse controls a virtual pointer. Commit the displayed sector once.
+	if (bWheelVisible && !IsMenuOpen() && !bChatOpen && !bMapOpen && K==EKeys::LeftMouseButton && Params.Event==IE_Pressed)
 	{
-		float MX = 0.f, MY = 0.f;
-		int32 VW = 1920, VH = 1080;
-		GetViewportSize(VW, VH);
-		if (GetMousePosition(MX, MY))
-		{
-			const FVector2D FromCentre(MX - VW * .5f, MY - VH * .5f);
-			if (FromCentre.Size() < FMath::Min(VW, VH) * .12f)
-			{
-				if (AMRRideVehicle* V = GetVehicle()) V->StuntId = 0;
-			}
-			else
-			{
-				const float Angle = FMath::Atan2(FromCentre.X, -FromCentre.Y);
-				Sector = (FMath::RoundToInt(Angle * 6.f / PI) + 12) % 12;
-				if (Sector == 10) WheelPage = (WheelPage + 1) % 3;
-				else if (Sector == 11) { if (WheelPage == 1) OnReplay(FInputActionValue()); else OnCamera(FInputActionValue()); }
-				else
-				{
-					const int32 Id = 1 + WheelPage * 10 + Sector;
-					if (Id < 31 && MRStunts::Available(Id, GetVehicle()->GetParams().Category, GetVehicle()->GetSimState().bAirborne))
-						GetVehicle()->StuntId = Id;
-				}
-			}
-		}
-		bWheelVisible = false;
+		bWheelClick=true;
 		return true;
 	}
 
@@ -970,6 +953,13 @@ void AMRPlayerController::OnMenuBack(const FInputActionValue&)
 {
 	if (!IsMenuOpen()) return;
 	if (bAwaitingKey) return; // handled in InputKey
+	if(Screen==EMRMenuScreen::Garage && !GarageQuery.IsEmpty())
+	{
+		GarageQuery.Reset();
+		Selected=0;
+		RebuildMenu();
+		return;
+	}
 	if (ScreenStack.Num() > 0)
 	{
 		const EMRMenuScreen Prev = ScreenStack.Pop();

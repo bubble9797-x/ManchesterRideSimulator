@@ -27,3 +27,14 @@ Production binary and full data backup taken under local app data in MR-Backup-B
 ## Remaining and known issues
 
 Visual QA of all rider and camera combinations, physical controller testing, load/memory soak, public tunnel test and interactive installer wizard remain. No live menu animation previews. Session HUD shows leading score, not a ranked roster. Relay validates reported movement but cannot establish independently simulated physics. Scores are configured in source. Abrupt packet loss or transitions near landing may affect timing. Existing cooked map geometry can clip. No Discord publisher connected.
+
+
+## Local audit after Build 12
+
+- World/MRGeoWorld and MRRouter now filter invalid geometry, retain vertex colours, initialise normals, release place labels with cells, discard obsolete work and validate route ranges and costs.
+- Core/MRPlayerController, Core/MRGameInstance and Net/MRServerClient cover wheel selection, input isolation, scoring, garage search, resolution and shadows, plus reconnect state and stale voice playback.
+- Vehicles/MRRideVehicle uses a 30 Hz ring buffer and keeps relay position separate from replay playback. Sim/TrickTracker clears unfinished gestures on crashes and respawns. Tests/SimTests adds two regression checks.
+- Win64 Shipping linked locally. All 5,282 simulation checks passed. Go tests and vet passed. Windows loopback clients passed state, voice, pose cancellation, persistence and update transfer with matching test SHA-256. Unreal Stunts.Catalogue passed for 543 models and 129,177 samples.
+- Earlier hardware ride after the mesh fix logged both scrape and spark at 6 s and no bad triangles through 552 simulated seconds. It then stopped with DXGI_ERROR_DEVICE_RESET. Windows later reported RX 570 code 22. This run predates the final replay and preset edits.
+- Remaining checks include hardware graphics stability, visual comparisons, manual wheel selection and two real clients during replay. No packaging, publishing or production changes in this pass.
+- Final Editor build passed. Verified 75% Low and 50% Lowest in headless mode. Two D3D11 software runs asserted in QueuedThreadPoolWrapper at exit. After adding an editor-only standalone shader drain, a 16-second software run exited 0, with scrape and spark at 6 s, 15 Chaos bodies, 14 joints and no bad triangle warnings. This does not resolve the separate D3D12 reset. Cold shader caches may delay editor exit. Shipping linked before this editor-only change.

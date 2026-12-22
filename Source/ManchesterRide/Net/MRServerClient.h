@@ -196,6 +196,7 @@ private:
 	double NextPulse = 0, NextFocus = 0, FeedbackEnd = 0, NextToggle = 0;
 	FString Feedback;
 	int32 PingMs = 0;
+	FString LastLook;
 	double LastStateSent = 0.0, LastPing = 0.0;
 	TMap<uint16, FMRServerRider> Riders;
 	TArray<FMRChatLine> Chat;

@@ -198,6 +198,11 @@ void AMRRideVehicle::ApplyVehicleConfig()
 		Params = *Found;
 		MRSim::FRideSimulator::InitState(Params, Sim);
 		Tricks.Reset();
+		if (bReplayPlaying) ToggleReplay();
+		ReplayFrames.Reset();
+		ReplayHead = 0;
+		ReplayRemainder = 0;
+		bReplayHasPrevious = false;
 
 		const float LengthCm = (Params.Wheelbase + Params.WheelRadiusFront + Params.WheelRadiusRear) * 100.f;
 		const float HalfHeight = IsMotorised(Params.Category) ? 45.f : 40.f;
@@ -1053,9 +1058,10 @@ void AMRRideVehicle::Tick(float DeltaSeconds)
 		const int32 Frame = FMath::Clamp(FMath::FloorToInt(ReplayClock * 30.f), 0, ReplayFrames.Num() - 1);
 		if (ReplayFrames.IsValidIndex(Frame))
 		{
-			SetActorTransform(ReplayFrames[Frame].Transform, false, nullptr, ETeleportType::TeleportPhysics);
-			DisplayPitch = ReplayFrames[Frame].Pitch;
-			DisplayLean = ReplayFrames[Frame].Lean;
+			const auto& Sample = ReplayFrames[(ReplayHead + Frame) % ReplayFrames.Num()];
+			SetActorTransform(Sample.Transform, false, nullptr, ETeleportType::TeleportPhysics);
+			DisplayPitch = Sample.Pitch;
+			DisplayLean = Sample.Lean;
 		}
 		if (Frame >= ReplayFrames.Num() - 1)
 		{
@@ -1111,11 +1117,31 @@ void AMRRideVehicle::Tick(float DeltaSeconds)
 #endif
 		SimulateLocal(DeltaSeconds);
 		KeepAboveGround();
-		FReplayFrame& NewFrame = ReplayFrames.AddDefaulted_GetRef();
-		NewFrame.Transform = GetActorTransform();
-		NewFrame.Pitch = DisplayPitch;
-		NewFrame.Lean = DisplayLean;
-		if (ReplayFrames.Num() > 900) ReplayFrames.RemoveAt(0, ReplayFrames.Num() - 900, EAllowShrinking::No);
+		// Capture at a fixed rate independent of render FPS. Never shift the entire history.
+		const FReplayFrame Current{GetActorTransform(), DisplayPitch, DisplayLean};
+		if (!bReplayHasPrevious)
+		{
+			ReplayPrevious = Current;
+			bReplayHasPrevious = true;
+		}
+		constexpr double Interval = 1.0 / 30.0;
+		ReplayRemainder += FMath::Clamp(DeltaSeconds, 0.f, 1.f);
+		while (ReplayRemainder >= Interval)
+		{
+			ReplayRemainder -= Interval;
+			const float Alpha = FMath::Clamp(1.f - float(ReplayRemainder) / FMath::Max(DeltaSeconds, UE_SMALL_NUMBER), 0.f, 1.f);
+			FReplayFrame Sample;
+			Sample.Transform.Blend(ReplayPrevious.Transform, Current.Transform, Alpha);
+			Sample.Pitch = FMath::Lerp(ReplayPrevious.Pitch, Current.Pitch, Alpha);
+			Sample.Lean = FMath::Lerp(ReplayPrevious.Lean, Current.Lean, Alpha);
+			if (ReplayFrames.Num() < ReplayCapacity) ReplayFrames.Add(Sample);
+			else
+			{
+				ReplayFrames[ReplayHead] = Sample;
+				ReplayHead = (ReplayHead + 1) % ReplayCapacity;
+			}
+		}
+		ReplayPrevious = Current;
 
 		SendTimer += DeltaSeconds;
 		const float SendInterval = 1.f / FMath::Max(5.f, GetDefault<UMRNetworkSettings>()->ClientSendRate);
@@ -1511,6 +1537,11 @@ void AMRRideVehicle::RequestRespawn()
 
 void AMRRideVehicle::DoRespawn(const FVector& Location, float YawDeg)
 {
+	bReplayPlaying = false;
+	bReplayHasPrevious = false;
+	StuntId = DisplayStunt = 0;
+	StuntBlend = StuntClock = 0.f;
+	Tricks.CancelRun();
 	SetActorLocationAndRotation(Location, FRotator(0.f, YawDeg, 0.f), false, nullptr, ETeleportType::TeleportPhysics);
 	MRSim::FRideState Fresh;
 	MRSim::FRideSimulator::InitState(Params, Fresh);
@@ -1577,14 +1608,15 @@ void AMRRideVehicle::ServerReportTrick_Implementation(uint8 TrickType, int32 Poi
 FMRNetRideState AMRRideVehicle::PackState() const
 {
 	FMRNetRideState S;
-	S.Location = GetActorLocation();
-	S.SetYawDegrees(GetActorRotation().Yaw);
+	// Playback is local. Keep the live rider at the point where replay started.
+	S.Location = bReplayPlaying ? ReplayReturnTransform.GetLocation() : GetActorLocation();
+	S.SetYawDegrees(bReplayPlaying ? ReplayReturnTransform.Rotator().Yaw : GetActorRotation().Yaw);
 	S.GroundPitch = FMRNetRideState::PackAngle(Sim.GroundPitch, 5000.f);
 	S.Pitch = FMRNetRideState::PackAngle(Sim.Pitch, 5000.f);
 	S.Lean = FMRNetRideState::PackAngle(Sim.Lean, 5000.f);
 	S.AirYaw = FMRNetRideState::PackAngle(FMath::UnwindRadians(Sim.AirYaw), 2000.f);
-	S.Speed = static_cast<int16>(FMath::Clamp(FMath::RoundToInt(Sim.Speed * 100.f), -32767, 32767));
-	S.VerticalSpeed = static_cast<int16>(FMath::Clamp(FMath::RoundToInt(Sim.VerticalSpeed * 100.f), -32767, 32767));
+	S.Speed = bReplayPlaying ? 0 : static_cast<int16>(FMath::Clamp(FMath::RoundToInt(Sim.Speed * 100.f), -32767, 32767));
+	S.VerticalSpeed = bReplayPlaying ? 0 : static_cast<int16>(FMath::Clamp(FMath::RoundToInt(Sim.VerticalSpeed * 100.f), -32767, 32767));
 	S.Steer = static_cast<int8>(FMath::Clamp(FMath::RoundToInt(Sim.Steer * 100.f), -127, 127));
 	auto PackComp = [](float C, float Travel) { return static_cast<uint8>(FMath::Clamp(FMath::RoundToInt(C / (Travel * 1.5f) * 255.f), 0, 255)); };
 	S.CompFront = PackComp(Sim.CompressionFront, Params.Front.Travel);

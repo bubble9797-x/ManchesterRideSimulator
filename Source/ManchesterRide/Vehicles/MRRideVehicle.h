@@ -302,6 +302,11 @@ private:
 	float MarkDelay = 0.f;
 	struct FReplayFrame { FTransform Transform; float Pitch = 0.f; float Lean = 0.f; };
 	TArray<FReplayFrame> ReplayFrames;
+	static constexpr int32 ReplayCapacity = 901;
+	int32 ReplayHead = 0;
+	double ReplayRemainder = 0;
+	FReplayFrame ReplayPrevious;
+	bool bReplayHasPrevious = false;
 	bool bReplayPlaying = false;
 	float ReplayClock = 0.f;
 	FTransform ReplayReturnTransform;

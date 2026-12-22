@@ -1632,12 +1632,29 @@ namespace GeoBuild
 		const FVector2D CellMid((Cell.X + 0.5) * CellSizeCm, (Cell.Y + 0.5) * CellSizeCm);
 		for (int32 G = 0; G < Count; ++G)
 		{
-			if (Secs[G].T.Num() == 0) continue;
+			// Filter in the worker, before splitting sections. Chaos cooks single-precision vertices.
+			auto& Indices = Secs[G].T;
+			const auto& Points = Secs[G].V;
+			int32 WriteIndex = 0;
+			for (int32 ReadIndex = 0; ReadIndex + 2 < Indices.Num(); ReadIndex += 3)
+			{
+				const int32 A = Indices[ReadIndex], B = Indices[ReadIndex+1], C = Indices[ReadIndex+2];
+				if (!Points.IsValidIndex(A) || !Points.IsValidIndex(B) || !Points.IsValidIndex(C)) continue;
+				const FVector3f P0(Points[A]), P1(Points[B]), P2(Points[C]);
+				const float AreaSquared = FVector3f::CrossProduct(P1-P0, P2-P0).SizeSquared();
+				if (!FMath::IsFinite(AreaSquared) || AreaSquared <= UE_SMALL_NUMBER) continue;
+				Indices[WriteIndex++] = A;
+				Indices[WriteIndex++] = B;
+				Indices[WriteIndex++] = C;
+			}
+			Indices.SetNum(WriteIndex, EAllowShrinking::No);
+			if (!WriteIndex) continue;
 			if (!CastsShadow(G))
 			{
 				AMRGeoWorld::FSection S;
 				S.Verts = MoveTemp(Secs[G].V);
 				S.Tris = MoveTemp(Secs[G].T);
+				S.Colors = MoveTemp(Secs[G].C);
 				S.Group = G;
 				Out->Sections.Add(MoveTemp(S));
 				continue;
@@ -2016,7 +2033,7 @@ bool AMRGeoWorld::BeginFinish(const TSharedPtr<FCellBuild>& Build)
 	Pending.Remove(Build->Cell);
 	if (Loaded.Contains(Build->Cell)) return false; // already built synchronously
 	FLoadedCell& L = Loaded.FindOrAdd(Build->Cell);
-	Places.Append(Build->Places);
+	L.Places = MoveTemp(Build->Places);
 	L.MapLines = MoveTemp(Build->MapLines);
 	L.LampLights = MoveTemp(Build->LampLights);
 	return true;
@@ -2036,14 +2053,14 @@ void AMRGeoWorld::FinishSection(FLoadedCell& L, const FSection& S)
 	// (in quarter-cell pieces, see BuildCell); everything receives.
 	PMC->SetCastShadow(GeoBuild::CastsShadow(S.Group));
 	TArray<FVector> Normals;
-	Normals.SetNumUninitialized(S.Verts.Num());
+	Normals.Init(FVector::UpVector, S.Verts.Num());
 	// Recompute per-vertex normals from the (already oriented) triangles
 	for (int32 i = 0; i + 2 < S.Tris.Num(); i += 3)
 	{
 		const FVector& A = S.Verts[S.Tris[i]]; const FVector& B = S.Verts[S.Tris[i + 1]]; const FVector& C = S.Verts[S.Tris[i + 2]];
 		FVector N = FVector::CrossProduct(B - C, A - C).GetSafeNormal();
 		if (GeoBuild::GFlipWinding) N = -N;
-		Normals[S.Tris[i]] = Normals[S.Tris[i + 1]] = Normals[S.Tris[i + 2]] = N;
+		if (!N.IsNearlyZero()) Normals[S.Tris[i]] = Normals[S.Tris[i + 1]] = Normals[S.Tris[i + 2]] = N;
 	}
 	if (S.Colors.Num() == S.Verts.Num())
 		PMC->CreateMeshSection(0, S.Verts, S.Tris, Normals, TArray<FVector2D>(), S.Colors, TArray<FProcMeshTangent>(), G.bCollide);
@@ -2103,6 +2120,13 @@ void AMRGeoWorld::FinishPending(double Deadline)
 		{
 			TSharedPtr<FCellBuild> B;
 			if (!Ready->Dequeue(B)) return;
+			// Ignore stale worker results after a teleport.
+			const FVector2D Mid((B->Cell.X + .5) * CellSizeCm, (B->Cell.Y + .5) * CellSizeCm);
+			if (FVector2D::Distance(Mid, FVector2D(GetViewLocation())) > UnloadRadiusCm)
+			{
+				Pending.Remove(B->Cell);
+				continue;
+			}
 			if (!BeginFinish(B)) continue;
 			Finishing = B;
 			FinishingNext = 0;
@@ -2210,7 +2234,8 @@ FString AMRGeoWorld::GetNearestPlaceName(const FVector& Location) const
 {
 	FString Best;
 	float BestD = TNumericLimits<float>::Max();
-	for (const TPair<FString, FVector>& P : Places)
+	for (const auto& Cell : Loaded)
+	for (const TPair<FString, FVector>& P : Cell.Value.Places)
 	{
 		const float D = FVector::DistSquared2D(P.Value, Location);
 		if (D < BestD) { BestD = D; Best = P.Key; }

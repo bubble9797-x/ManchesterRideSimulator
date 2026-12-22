@@ -33,6 +33,7 @@ namespace MRSim
 	{
 	public:
 		void Reset();
+		void CancelRun();
 		void Update(const FVehicleParams& P, const FRideState& S, const FRiderInput& In, const FStepResult& R, float Dt);
 
 		// Events finished since the last call (for HUD popups / replication to the server).

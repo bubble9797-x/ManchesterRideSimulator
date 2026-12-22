@@ -76,7 +76,8 @@ bool FMRRouteGraph::Load(const FString& Path)
 	{
 		FEdge& E = Edges[i];
 		E.A = I32(); E.B = I32(); E.First = I32(); E.Num = I32(); E.Len = F32(); E.Cost = F32(); E.Flags = U32();
-		if (E.A < 0 || E.B < 0 || E.A >= int32(NN) || E.B >= int32(NN) || E.First < 0 || E.Num < 2 || E.First + E.Num > int32(NP)) return false;
+		if (E.A < 0 || E.B < 0 || E.A >= int32(NN) || E.B >= int32(NN) || E.First < 0 || E.Num < 2 || int64(E.First) + E.Num > NP ||
+			!FMath::IsFinite(E.Len) || !FMath::IsFinite(E.Cost) || E.Len < 0 || E.Cost < 0) return false;
 	}
 
 	// Adjacency (CSR)
