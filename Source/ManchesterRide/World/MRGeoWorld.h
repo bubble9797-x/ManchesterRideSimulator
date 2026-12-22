@@ -125,6 +125,8 @@ private:
 	void UpdateNightLighting();
 	float NightTimer = 0.f;
 	FVector GetViewLocation() const;
+	TSharedPtr<struct FMRCityPool> City;
+	void TickCity(float DeltaSeconds);
 
 	struct FLoadedCell { TArray<TPair<FString, FVector>> Places; TArray<TObjectPtr<UProceduralMeshComponent>> Components; TArray<FMapLine> MapLines; TArray<FVector> LampLights; bool bGroundReady = false; };
 	// Real lights for the nearest street lamps at night (a fixed pool moved to the closest lamp heads).

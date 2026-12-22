@@ -1943,6 +1943,7 @@ FVector AMRGeoWorld::GetViewLocation() const
 void AMRGeoWorld::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
+	TickCity(DeltaSeconds);
 	StatTimer += DeltaSeconds; ++StatFrames;
 	if (StatTimer > 5.f)
 	{
