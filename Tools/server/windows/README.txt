@@ -36,8 +36,9 @@ and reload to remove the configured limit. A positive number restores a cap.
 The protocol has 65,535 rider IDs. Bandwidth and host resources limit capacity.
 
 Game updates
-Use an approved installer with a higher build number. For build 3 and later
-the game checks the publisher record on the official ride/windows-update branch.
+Use an approved installer with a higher build number. Build 3 checks main.
+Builds 4 and later check ride/windows-update. Wait for the legacy-checksum
+workflow and verify both public records with test_update_compatibility.ps1.
 See docs/DEDICATED_SERVER.md for the release procedure. Copy the installer
 to the updates folder inside the server data directory. Type update push
 in the console, or /update push as an operator in game. Type update status

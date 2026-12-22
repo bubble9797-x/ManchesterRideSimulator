@@ -10,6 +10,7 @@
 #include <cstdio>
 #include <thread>
 #include <set>
+#include <charconv>
 
 using namespace MRNet;
 
@@ -17,10 +18,19 @@ static double Now() { return std::chrono::duration<double>(std::chrono::steady_c
 
 int main(int argc, char** argv)
 {
-	if (argc < 7) { printf("usage: linktest host port name password register|login|token seconds [chat]\n"); return 2; }
+	if (argc < 7) { printf("usage: linktest host port name password register|login|token|offer|download seconds [chat or old build number]\n"); return 2; }
 	const std::string Host = argv[1], Name = argv[3], Pw = argv[4], Mode = argv[5];
 	const double Secs = atof(argv[6]);
 	const std::string Chat = argc > 7 ? argv[7] : "";
+	// Protocol compatibility probe. An outdated build gets its offer before account lookup.
+	const bool Probe = Mode == "offer" || Mode == "download";
+	uint32_t ClientBuild = 0;
+	if (Probe)
+	{
+		const auto End = Chat.data() + Chat.size();
+		const auto Parsed = std::from_chars(Chat.data(), End, ClientBuild);
+		if (Parsed.ec != std::errc{} || Parsed.ptr != End || !ClientBuild) return 2;
+	}
 	FServerLink L;
 	L.Start(Host, uint16_t(atoi(argv[2])), Now());
 	bool bSentLogin = false, bIn = false;
@@ -47,6 +57,14 @@ int main(int argc, char** argv)
 		memcpy(Sha, Digest, 32);
 		NumChunks = uint32_t((Size + Chunk - 1) / Chunk);
 		printf("  update %s build %u size %llu chunks %u\n", Ver.c_str(), Build, (unsigned long long)Size, NumChunks);
+		if (Probe)
+		{
+			if (Build <= ClientBuild || R.Left()) return false;
+			printf("manifest %u %llu ", Build, (unsigned long long)Size);
+			for (auto Byte : Sha) printf("%02X", unsigned(Byte));
+			printf("\n");
+			if (Mode == "offer") return true;
+		}
 		File.assign(Size, 0); Got.assign(NumChunks, 0); bDownloading = true; T0 = Now();
 		return true;
 	};
@@ -60,7 +78,7 @@ int main(int argc, char** argv)
 		if (L.GetState() == FServerLink::EState::Connected && !bSentLogin)
 		{
 			printf("connected, server key %s, rtt %.0f\n", L.GetServerFingerprint().c_str(), L.GetRttMs());
-			FWriter W; W.U8(CLogin); W.U8(Mode == "register" ? 1 : Mode == "token" ? 2 : 0); W.Str(Name); W.Str(Pw); W.U32(Style ? 9 : Drive ? 7 : 1); W.Str("linktest");
+			FWriter W; W.U8(CLogin); W.U8(Mode == "register" ? 1 : Mode == "token" ? 2 : 0); W.Str(Name); W.Str(Pw); W.U32(Probe ? ClientBuild : Style ? 9 : Drive ? 7 : 1); W.Str(Probe ? "0." + std::to_string(ClientBuild) + ".0" : "linktest");
 			L.SendReliable(W.B);
 			bSentLogin = true;
 		}
@@ -73,6 +91,7 @@ int main(int argc, char** argv)
 			{
 				const uint8_t Code = R.U8(); const std::string Msg = R.Str();
 				printf("login result %d: %s\n", Code, Msg.c_str());
+				if (Probe && Code != LoginNeedUpdate) return 5;
 				if (Code == LoginOK)
 				{
 					const uint16_t Id = R.U16(); const std::string N = R.Str(); Token = R.Str(); const uint8_t Op = R.U8();
@@ -90,6 +109,7 @@ int main(int argc, char** argv)
 				else if (Code == LoginNeedUpdate)
 				{
 					if (!BeginTransfer(R)) return 5;
+					if (Mode == "offer") { L.Close(true); return 0; }
 				}
 				break;
 			}
