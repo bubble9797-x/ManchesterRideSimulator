@@ -103,6 +103,7 @@ void AMRHUD::DrawHUD()
 		if (SC->InDriveBy() && V && !PC->IsMenuOpen() && !PC->IsChatOpen() && !PC->IsPlayerListHeld())
 		{
 			const float CX = Canvas->ClipX * .5f, CY = Canvas->ClipY * .5f;
+			Text(FString::Printf(TEXT("WEAPON  %s   [mouse wheel]"), *SC->DriveWeaponName()), CX, 70*S, UI::White, .85f, false, true);
 			const FLinearColor Cyan(.05f,.91f,1.f);
 			const FLinearColor Tint = SC->HasPulseLock() ? UI::Good : Cyan;
 			Panel(CX-230*S, 86*S, 460*S, 68*S, UI::PanelBg);
@@ -290,7 +291,9 @@ void AMRHUD::DrawMenu(AMRPlayerController* PC)
 	const TArray<FMRMenuItem>& Items = PC->GetMenuItems();
 	const float RowH = 40.f * S;
 	const float W = (bGarage ? 760.f : 1000.f) * S;
-	const float H = (110.f + Items.Num() * 40.f + 60.f) * S;
+	const int32 VisibleRows = FMath::Min(16, Items.Num());
+	const int32 StartRow = FMath::Clamp(PC->GetMenuSelection() - VisibleRows + 1, 0, FMath::Max(0, Items.Num() - VisibleRows));
+	const float H = (110.f + VisibleRows * 40.f + 60.f) * S;
 	const float X = bGarage ? 60.f * S : (Canvas->ClipX - W) * 0.5f; // garage panel on the left so the bike is visible
 	const float Y = FMath::Max(40.f * S, (Canvas->ClipY - H) * 0.5f);
 
@@ -300,7 +303,7 @@ void AMRHUD::DrawMenu(AMRPlayerController* PC)
 	Text(PC->GetMenuTitle().ToString(), X + 30.f * S, Y + 28.f * S, UI::Accent, 1.4f, false, false, GEngine->GetLargeFont());
 
 	float RY = Y + 100.f * S;
-	for (int32 i = 0; i < Items.Num(); ++i)
+	for (int32 i = StartRow; i < FMath::Min(Items.Num(), StartRow + VisibleRows); ++i)
 	{
 		const FMRMenuItem& I = Items[i];
 		const bool bSel = i == PC->GetMenuSelection() && I.bEnabled;
@@ -329,6 +332,8 @@ void AMRHUD::DrawMenu(AMRPlayerController* PC)
 		}
 		RY += RowH;
 	}
+	if (Items.Num() > VisibleRows)
+		Text(FString::Printf(TEXT("Scroll  %d–%d / %d"), StartRow + 1, FMath::Min(Items.Num(), StartRow + VisibleRows), Items.Num()), X + W - 30.f*S, Y + H - 28.f*S, UI::Dim, .8f, true);
 	Text(PC->GetMenuFooter().ToString(), X + 30.f * S, Y + H - 40.f * S, UI::Dim, 0.85f);
 }
 

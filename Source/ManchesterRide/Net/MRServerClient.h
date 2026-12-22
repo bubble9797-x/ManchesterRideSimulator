@@ -114,12 +114,15 @@ public:
 	bool InDriveBy() const { return bDrive; }
 	void ToggleDriveBy();
 	void TickPulse(APlayerController* PC, bool bFocus, bool bLaunch);
+	void CycleDriveWeapon(int32 Direction);
+	FString DriveWeaponName() const;
 	FString DriveStatus() const;
 	bool HasPulseLock() const { return PulseTarget != 0; }
 	float PulseCharge() const { return FMath::Clamp(float(1.0 - (NextPulse - FPlatformTime::Seconds()) / 0.42), 0.f, 1.f); }
 	FString PulseFeedback() const { return FPlatformTime::Seconds() < FeedbackEnd ? Feedback : FString(); }
 	int32 GetPingMs() const { return PingMs; }
 	bool IsTransmitting() const { return bTransmitting; }
+	int32 DriveWeapon() const { return DriveWeaponSlot; }
 	bool IsRiderTalking(const FMRServerRider& R) const { return FPlatformTime::Seconds() - R.LastVoiceTime < 0.35; }
 	FString GetFingerprint() const;
 	/** True once, right after a successful login (the menu closes itself). */
@@ -182,6 +185,7 @@ private:
 	uint8 SentStyle=0;
 	double NextStyle=0;
 	bool bSupportsDrive = false, bDrive = false;
+	int32 DriveWeaponSlot = 0; // 0 pulse, 1 carbine, 2 sniper
 	uint8 Tags = 0;
 	uint16 PulseTarget = 0;
 	double NextPulse = 0, NextFocus = 0, FeedbackEnd = 0, NextToggle = 0;

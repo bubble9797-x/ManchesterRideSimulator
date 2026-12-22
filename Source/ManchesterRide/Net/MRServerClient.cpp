@@ -401,8 +401,9 @@ void UMRServerClient::TickPulse(APlayerController* PC, bool bFocus, bool bLaunch
 		const FVector Point = Candidate->GetActorLocation() + FVector(0,0,55);
 		const FVector Offset = Point - Eye;
 		const double Depth = Offset.Dot(View.Vector());
-		if (Depth <= 0 || FVector::DistSquared(Point, Origin) > 6000.*6000.) continue;
-		const float Error = (Offset - View.Vector()*Depth).Size() / (95.f + Depth * 0.022);
+		const float Range = DriveWeaponSlot == 2 ? 18000.f : DriveWeaponSlot == 1 ? 9000.f : 6000.f;
+		if (Depth <= 0 || FVector::DistSquared(Point, Origin) > Range*Range) continue;
+		const float Error = (Offset - View.Vector()*Depth).Size() / ((DriveWeaponSlot == 2 ? 48.f : 95.f) + Depth * (DriveWeaponSlot == 2 ? 0.010f : 0.022f));
 		if (Error > 1.f || (PulseTarget && Error >= Best)) continue;
 		FCollisionQueryParams Query(SCENE_QUERY_STAT(MRPulse), false, V);
 		Query.AddIgnoredActor(Candidate);
@@ -422,6 +423,24 @@ void UMRServerClient::TickPulse(APlayerController* PC, bool bFocus, bool bLaunch
 	if (bLaunch) { NextPulse = Now + .42; W.U16(PulseTarget); }
 	W.F32(float(View.Yaw)); W.F32(float(View.Pitch));
 	Link->SendUnreliable(W.B);
+}
+
+void UMRServerClient::CycleDriveWeapon(int32 Direction)
+{
+	if (!bDrive) return;
+	DriveWeaponSlot = (DriveWeaponSlot + Direction + 3) % 3;
+	Feedback = FString::Printf(TEXT("Drive By: %s"), *DriveWeaponName());
+	FeedbackEnd = FPlatformTime::Seconds() + 1.8;
+}
+
+FString UMRServerClient::DriveWeaponName() const
+{
+	switch (DriveWeaponSlot)
+	{
+	case 2: return TEXT("Sniper");
+	case 1: return TEXT("Carbine");
+	default: return TEXT("Pulse");
+	}
 }
 
 void UMRServerClient::SendLook()

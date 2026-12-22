@@ -794,6 +794,12 @@ bool AMRPlayerController::InputKey(const FInputKeyParams& Params)
 	const bool bCtrl = IsInputKeyDown(EKeys::LeftControl) || IsInputKeyDown(EKeys::RightControl);
 	auto PasteLine = []() { FString S; FPlatformApplicationMisc::ClipboardPaste(S); int32 Nl; if (S.FindChar(TEXT('\n'), Nl)) S.LeftInline(Nl); S.ReplaceInline(TEXT("\r"), TEXT("")); return S; };
 	UMRServerClient* SC = GetServer();
+	if (SC && SC->InDriveBy() && Params.Event == IE_Pressed &&
+		(K == EKeys::MouseScrollUp || K == EKeys::MouseScrollDown))
+	{
+		SC->CycleDriveWeapon(K == EKeys::MouseScrollUp ? 1 : -1);
+		return true;
+	}
 	// A wheel selection can be made with a normal left click. Use the actual
 	// mouse position relative to the screen centre, so the visible labels and
 	// hit regions are identical at every resolution.
@@ -882,8 +888,10 @@ bool AMRPlayerController::InputKey(const FInputKeyParams& Params)
 				const float H = (110.f + Items.Num() * 40.f + 60.f) * Scale;
 				const float X = bGarage ? 60.f * Scale : (VW - W) * 0.5f;
 				const float Y = FMath::Max(40.f * Scale, (VH - H) * 0.5f);
-				const int32 Hit = FMath::FloorToInt((MY - (Y + 96.f * Scale)) / (40.f * Scale));
-				if (MX >= X && MX <= X + W && Hit >= 0 && Hit < Items.Num())
+				const int32 VisibleRows = FMath::Min(16, Items.Num());
+				const int32 StartRow = FMath::Clamp(Selected - VisibleRows + 1, 0, FMath::Max(0, Items.Num() - VisibleRows));
+				const int32 Hit = StartRow + FMath::FloorToInt((MY - (Y + 96.f * Scale)) / (40.f * Scale));
+				if (MX >= X && MX <= X + W && Hit >= StartRow && Hit < FMath::Min(Items.Num(), StartRow + VisibleRows))
 				{
 					Selected = Hit;
 					if (Items[Selected].bEnabled) OnMenuConfirm(FInputActionValue());
