@@ -52,6 +52,7 @@ void AMRPlayerController::TickLocalSystems(float Dt)
 		return;
 	}
 	auto& T=V->LocalRide;
+	T.SuppressRecords=bTrainerDirty || bSoloDrive;
 	const auto& Ride=V->GetSimState();
 	const auto Id=V->GetVehicleId();
 #if SINGLE_PLAYER_OFFLINE
@@ -147,6 +148,18 @@ bool AMRPlayerController::LocalKey(const FKey& Key)
 		}
 	}
 #endif
+	#if SINGLE_PLAYER_OFFLINE
+	// Prefer multi-letter cheat prefixes over media hotkeys.
+	if (CanPlaySolo() && (Is("MediaPause") || Is("MediaNext")))
+	{
+		for (const TCHAR* Code:{TEXT("HEALME"),TEXT("MANNYRAIN"),TEXT("SLOWTIME"),TEXT("SUNSHINE"),TEXT("MIDNIGHT")})
+		{
+			const FString TextCode(Code);
+			for (int Len=2;Len<TextCode.Len();++Len)
+				if (Typed.EndsWith(TextCode.Left(Len))) return true;
+		}
+	}
+#endif
 	if (Is("Phone"))
 	{
 		if (FMath::Abs(GetVehicle()->GetSpeedMps())>.5f || bSoloDrive) LocalNotice(TEXT("Park in free roam to open phone"));
@@ -196,10 +209,11 @@ void AMRPlayerController::BuildLocalMenu()
 		Row(TEXT("Radio"),Station==0?TEXT("Off"):Station==1?TEXT("Canal FM"):TEXT("Mill FM"),[this](){Station=(Station+1)%3;bRadioPause=false;});
 		Row(TEXT("Play / pause"),Station?TEXT("Radio"):TEXT("System media"),[this](){Media(false);});
 		Slider(TEXT("Radio level"),P->RadioVolume,0,1,.05f);
-		Row(TEXT("Vehicle"),Id.ToString());
+		Switch(TEXT("Light theme"),P->bPhoneLight);
+		Row(TEXT("Vehicle"),Id.ToString().Left(24));
 		if (CanPlaySolo()) Row(TEXT("Condition"),TEXT("Bike and rider"),[this](){OpenMenu(EMRMenuScreen::Condition);});
 		Row(TEXT("Bluetooth"),TEXT("System settings"),[](){MRPhone::OpenSettings();});
-		Footer=FText::FromString(TEXT("System browser handles sign-in and playback   /   Esc to close"));
+		Footer=FText::FromString(TEXT("External playback    /    Esc to close"));
 		return;
 	}
 	if (!CanPlaySolo()) return;
@@ -210,6 +224,13 @@ void AMRPlayerController::BuildLocalMenu()
 	if (!Trainer)
 	{
 		Row(TEXT("Repair vehicle"),FString::Printf(TEXT("%.0f%% wear"),100*P->BikeWear.FindRef(Id)),Repair);
+		const FVector2D Here(V->GetActorLocation());
+		const FVector2D Centres[]={{127000,186000},{48500,229000},{-55500,262000}};
+		int Nearest=0;
+		for(int I=1;I<3;++I) if(FVector2D::Distance(Here,Centres[I])<FVector2D::Distance(Here,Centres[Nearest])) Nearest=I;
+		const FVector2D Facility=Centres[Nearest];
+		if(FVector2D::Distance(Here,Facility)<16000) Row(TEXT("Clinic"),TEXT("Receive care"),Heal);
+		else Row(TEXT("Nearest clinic"),TEXT("Set route"),[this,Facility](){SetWaypoint(Facility);CloseMenu();});
 		Row(TEXT("Rider recovery"),FString::Printf(TEXT("%.1f game hours left"),P->RecoveryHours));
 		const TCHAR* Region[]={TEXT("Front"),TEXT("Left"),TEXT("Right"),TEXT("Vertical")};
 		Row(TEXT("Last impact estimate"),FString::Printf(TEXT("%s   %.1f m/s"),Region[FMath::Clamp(P->LastRegion,0,3)],std::hypot(P->LastImpactSpeed,P->LastImpactVertical)));
@@ -249,3 +270,42 @@ void AMRPlayerController::BuildLocalMenu()
 	Footer=FText::FromString(TEXT("Offline   /   HEALME  FIXBIKE  MANNYRAIN  SLOWTIME  NOTRAFFIC  SUNSHINE  MIDNIGHT"));
 #endif
 }
+
+#if WITH_EDITOR && SINGLE_PLAYER_OFFLINE
+// Run only against an isolated -UserDir. No browser, account or networking actions.
+void AMRPlayerController::CheckOfflineSystems()
+{
+	auto* P=GetProfile();
+	auto* V=GetVehicle();
+	if(!P || !V || CheckPhase>=9) return;
+	auto Check=[](bool Passed,const TCHAR* Test)
+	{
+		if(Passed) { UE_LOG(LogTemp,Display,TEXT("OfflineCheck PASS %s"),Test); }
+		else { UE_LOG(LogTemp,Error,TEXT("OfflineCheck FAIL %s"),Test); }
+	};
+	switch(CheckPhase++)
+	{
+	case 0: Check(CanPlaySolo(),TEXT("standalone")); LocalKey(EKeys::F5);break;
+	case 1: Check(Screen==EMRMenuScreen::Trainer && Items.Num()>10,TEXT("trainer menu"));CloseMenu();LocalKey(EKeys::P);break;
+	case 2: Check(Screen==EMRMenuScreen::Phone && V->GetCameraMode()==EMRCameraMode::FirstPerson,TEXT("phone camera"));
+		Check(!LocalKey(EKeys::N),TEXT("menu media suppression"));CloseMenu();break;
+	case 3: Check(V->GetCameraMode()==EMRCameraMode::ThirdPerson,TEXT("camera return"));SetSoloDrive(true);break;
+	case 4: Check(IsSoloDrive(),TEXT("ring challenge")); SetSoloDrive(false); P->BikeWear.Add(V->GetVehicleId(),.7f); P->RecoveryHours=8; SaveProfile(); break;
+	case 5:
+	{
+		auto* Loaded=Cast<UMRSaveGame>(UGameplayStatics::LoadGameFromSlot(UMRSaveGame::SlotName,0));
+		Check(Loaded && Loaded->RecoveryHours==8 && Loaded->BikeWear.FindRef(V->GetVehicleId())==.7f,TEXT("save round trip"));
+		for(auto K:{EKeys::F,EKeys::I,EKeys::X,EKeys::B,EKeys::I,EKeys::K,EKeys::E}) LocalKey(K);
+		Check(!P->BikeWear.Contains(V->GetVehicleId()),TEXT("repair code"));break;
+	}
+	case 6:
+		for(auto K:{EKeys::H,EKeys::E,EKeys::A,EKeys::L,EKeys::M,EKeys::E})
+		{
+			LocalKey(K);
+		}
+		Check(P->RecoveryHours==0,TEXT("recovery code"));ChangeClock(.5f);bActivityActive=true;ActivityDestination=FVector2D(9000000,9000000);break;
+	case 7: Check(!CanPlaySolo() && !bTrainerDirty && TuneTime==1,TEXT("timed mode reset"));bActivityActive=false;break;
+	case 8: Check(CanPlaySolo() && !IsSoloDrive(),TEXT("return to free roam"));break;
+	}
+}
+#endif

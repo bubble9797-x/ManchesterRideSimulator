@@ -176,6 +176,14 @@ private:
 	int32 RouteRequestId = 0;
 	double LastRouteRequest = -100.0;
 	float ArrivedTime = -100.f;
+	double PhoneOpened=0;
+	float PhoneSlide() const
+	{
+		const float T=FMath::Clamp(float(FPlatformTime::Seconds()-PhoneOpened)*3.5f,0.f,1.f);
+		return Screen==EMRMenuScreen::Phone?850.f*(1-T*T*(3-2*T)):0.f;
+	}
+	void CheckOfflineSystems();
+	int32 CheckPhase=0;
 	void TickLocalSystems(float Dt);
 	void BuildLocalMenu();
 	bool LocalKey(const FKey& Key);

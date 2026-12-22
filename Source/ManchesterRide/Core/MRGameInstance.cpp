@@ -403,20 +403,28 @@ FText UMRGameInstance::GraphicsPresetName(int32 Preset)
 	case 0: return LOCTEXT("Low", "Low");
 	case 1: return LOCTEXT("Medium", "Medium");
 	case 2: return LOCTEXT("High", "High");
+	case 4: return LOCTEXT("Custom","Custom");
 	default: return LOCTEXT("Ultra", "Ultra");
 	}
 }
 
 void UMRGameInstance::ApplyGraphicsPreset(int32 Preset)
 {
-	Preset = FMath::Clamp(Preset, -1, 3);
+	Preset = FMath::Clamp(Preset, -1, 4);
 	if (Profile) Profile->GraphicsPreset = Preset;
 	UGameUserSettings* S = GEngine ? GEngine->GetGameUserSettings() : nullptr;
 	if (!S) return;
 	// Engine scalability levels 0..3 = Low/Medium/High/Epic. With UE5 defaults, Lumen GI and
 	// reflections are only active at High and above, which is what keeps Low/Medium fast.
-	S->SetOverallScalabilityLevel(FMath::Max(0, Preset));
-	S->SetResolutionScaleValueEx(Preset < 0 ? 50.f : Preset == 0 ? 75.f : 100.f);
+	const bool Custom=Preset==4 && Profile;
+	S->SetOverallScalabilityLevel(Custom?2:FMath::Max(0, Preset));
+	if (Custom)
+	{
+		S->SetShadowQuality(Profile->CustomShadows);
+		S->SetReflectionQuality(Profile->CustomReflections);
+		S->SetVisualEffectQuality(Profile->CustomEffects);
+	}
+	S->SetResolutionScaleValueEx(Custom ? Profile->CustomScale : Preset < 0 ? 50.f : Preset == 0 ? 75.f : 100.f);
 	S->SetFrameRateLimit(Preset == 3 ? 0.f : 60.f);
 	S->SetVSyncEnabled(false);
 	S->ApplySettings(false);
@@ -425,10 +433,10 @@ void UMRGameInstance::ApplyGraphicsPreset(int32 Preset)
 	{
 		if (IConsoleVariable* V = IConsoleManager::Get().FindConsoleVariable(Name)) V->Set(Value, ECVF_SetByGameSetting);
 	};
-	SetCVar(TEXT("r.VolumetricFog"), Preset >= 2 ? 1 : 0);
+	SetCVar(TEXT("r.VolumetricFog"), (Custom?Profile->CustomEffects:Preset) >= 2 ? 1 : 0);
 	// DefaultEngine.ini sets this at project priority. Respect higher priority overrides.
 	if (IConsoleVariable* Shadows = IConsoleManager::Get().FindConsoleVariable(TEXT("r.Shadow.Virtual.Enable")))
-		Shadows->Set(Preset >= 2 ? 1 : 0, ECVF_SetByProjectSetting);
+		Shadows->Set((Custom?Profile->CustomShadows:Preset) >= 2 ? 1 : 0, ECVF_SetByProjectSetting);
 	SetCVar(TEXT("foliage.DensityScale"), Preset <= 0 ? 0 : 1);
 }
 

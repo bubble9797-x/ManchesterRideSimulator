@@ -1527,7 +1527,7 @@ void AMRRideVehicle::ProcessTrickEvents()
 		Pop.Label = UTF8_TO_TCHAR(E.Label.c_str());
 		Pop.Points = E.Points;
 		TrickPopups.Add(Pop);
-		if (E.Trick == MRSim::ETrick::Bail) continue;
+		if (E.Trick == MRSim::ETrick::Bail || LocalRide.SuppressRecords) continue;
 		if (HasAuthority())
 		{
 			if (AMRGameMode* GM = GetWorld()->GetAuthGameMode<AMRGameMode>())

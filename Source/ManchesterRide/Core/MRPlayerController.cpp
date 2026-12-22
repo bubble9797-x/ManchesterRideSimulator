@@ -528,6 +528,11 @@ void AMRPlayerController::PlayerTick(float DeltaTime)
 	TickLocalSystems(DeltaTime);
 	UpdateRidingInput(DeltaTime);
 	TickSoloDrive(DeltaTime);
+#if WITH_EDITOR && SINGLE_PLAYER_OFFLINE
+	if (FParse::Param(FCommandLine::Get(),TEXT("MROfflineCheck")) && FParse::Param(FCommandLine::Get(),TEXT("NoMenu")) &&
+		FString(FCommandLine::Get()).Contains(TEXT("-UserDir=")) && V && GetWorld()->GetTimeSeconds()>3.f)
+		CheckOfflineSystems();
+#endif
 
 	if (UMRServerClient* SC = GetServer())
 	{
@@ -718,7 +723,7 @@ void AMRPlayerController::UpdateRidingInput(float DeltaTime)
 		ComboLeft-=DeltaTime;
 		if(ComboLeft<=0 || V->GetSimState().bCrashed) Combo=0;
 		if(V->StuntId!=LastStyle) bStyleAwarded=false;
-		if(V->StuntId!=LastStyle || FMath::Abs(V->GetSpeedMps())<2.f || !P->bFreestyle || V->GetSimState().bCrashed)
+		if(V->StuntId!=LastStyle || FMath::Abs(V->GetSpeedMps())<2.f || bTrainerDirty || bSoloDrive || !P->bFreestyle || V->GetSimState().bCrashed)
 		{
 			StyleTime=0;
 			LastStyle=V->StuntId;
@@ -738,7 +743,7 @@ void AMRPlayerController::UpdateRidingInput(float DeltaTime)
 				GetProfile()->BestStyle=FMath::Max(StyleScore,P->BestStyle);
 			}
 		}
-		if(!bWheelVisible) V->AddLookInput(FVector2D(Mouse.X * 0.25f, Mouse.Y * 0.25f) + FVector2D(Pad.X, Pad.Y) * 140.f * DeltaTime);
+		if(!bWheelVisible && !bSelector) V->AddLookInput(FVector2D(Mouse.X * 0.25f, Mouse.Y * 0.25f) + FVector2D(Pad.X, Pad.Y) * 140.f * DeltaTime);
 	}
 	else
 	{
@@ -877,10 +882,10 @@ bool AMRPlayerController::InputKey(const FInputKeyParams& Params)
 				GetViewportSize(VW, VH);
 				const float Scale = FMath::Min(VH / 1080.f,VW / 1100.f);
 				const bool bGarage = Screen == EMRMenuScreen::Garage || Screen == EMRMenuScreen::Rider;
-				const float W = (bGarage ? 760.f : 1000.f) * Scale;
+				const float W = (Screen==EMRMenuScreen::Phone ? 530.f : bGarage ? 760.f : 1000.f) * Scale;
 				const float H = (170.f + FMath::Min(16,Items.Num()) * 40.f) * Scale;
 				const float X = bGarage ? 60.f * Scale : (VW - W) * 0.5f;
-				const float Y = FMath::Max(40.f * Scale, (VH - H) * 0.5f);
+				const float Y = FMath::Max(40.f * Scale, (VH - H) * 0.5f)+PhoneSlide()*Scale;
 				const int32 VisibleRows = FMath::Min(16, Items.Num());
 				const int32 StartRow = FMath::Clamp(Selected - VisibleRows + 1, 0, FMath::Max(0, Items.Num() - VisibleRows));
 				const int32 Hit = StartRow + FMath::FloorToInt((MY - (Y + 96.f * Scale)) / (40.f * Scale));
@@ -924,6 +929,7 @@ void AMRPlayerController::OpenMenu(EMRMenuScreen NewScreen)
 	if (Screen != EMRMenuScreen::None && Screen != NewScreen) ScreenStack.Push(Screen);
 	if (NewScreen == EMRMenuScreen::Garage && GetProfile()) { GarageVehicle = GetProfile()->VehicleId; GarageQuery.Reset(); }
 	Screen = NewScreen;
+	if (Screen==EMRMenuScreen::Phone) PhoneOpened=FPlatformTime::Seconds();
 	if (Screen==EMRMenuScreen::Phone && GetVehicle()) GetVehicle()->SetCameraMode(EMRCameraMode::FirstPerson);
 	Selected = 0;
 	RebuildMenu();
@@ -1560,7 +1566,19 @@ void AMRPlayerController::RebuildMenu()
 		Add(LOCTEXT("StickDeadZone", "Stick dead zone"), Num(P->StickDeadZone, 2), nullptr,
 			[P](int32 D) { P->StickDeadZone = FMath::Clamp(P->StickDeadZone+D*0.02f,0.f,0.4f); });
 		Add(LOCTEXT("Gfx", "Graphics preset"), UMRGameInstance::GraphicsPresetName(P->GraphicsPreset), nullptr,
-			[GI, P](int32 D) { GI->ApplyGraphicsPreset(FMath::Clamp(P->GraphicsPreset + D, -1, 3)); });
+			[GI, P](int32 D) { GI->ApplyGraphicsPreset(FMath::Clamp(P->GraphicsPreset + D, -1, 4)); });
+		if (P->GraphicsPreset==4)
+		{
+			auto Quality=[&](FString Label,int32* Var,int Min,int Max,int Step){
+				Add(FText::FromString(Label),Num(*Var),nullptr,[GI,Var,Min,Max,Step](int D){
+					*Var=FMath::Clamp(*Var+D*Step,Min,Max); GI->ApplyGraphicsPreset(4);
+				});
+			};
+			Quality(TEXT("Shadow quality"),&P->CustomShadows,0,3,1);
+			Quality(TEXT("Reflection quality"),&P->CustomReflections,0,3,1);
+			Quality(TEXT("Weather and effects quality"),&P->CustomEffects,0,3,1);
+			Quality(TEXT("Resolution percent"),&P->CustomScale,50,100,5);
+		}
 		Add(LOCTEXT("Wheelie", "Wheelie / stunt assist"), AssistName(P->WheelieAssist), nullptr,
 			[this, P](int32 D) { P->WheelieAssist = static_cast<uint8>(FMath::Clamp<int32>(P->WheelieAssist + D, 0, 2)); ApplyProfileToVehicle(); });
 		Add(LOCTEXT("AutoClutch", "Auto clutch (motorbikes)"), OnOff(P->bAutoClutch), nullptr, [this, P](int32) { P->bAutoClutch = !P->bAutoClutch; ApplyProfileToVehicle(); });

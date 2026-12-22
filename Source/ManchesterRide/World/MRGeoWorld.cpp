@@ -1379,7 +1379,11 @@ namespace GeoBuild
 					AddMapLine(MapLines, Ring, AMRGeoWorld::EMapLine::Building);
 					continue;
 				}
-				const int32 BG = BuildingGroup(Style, Material);
+				const FVector2D Midpoint=RingCentroid(Ring);
+				const bool TowerCluster=Midpoint.X>-58000 && Midpoint.X<-30000 && Midpoint.Y>68000 && Midpoint.Y<96000 && H>90;
+				const bool MillQuarter=Midpoint.X>35000 && Midpoint.X<155000 && Midpoint.Y<-21000 && Midpoint.Y>-110000 &&
+					(Style==TEXT("industrial") || Style==TEXT("warehouse")) && H<38;
+				const int32 BG = TowerCluster ? Glass : MillQuarter ? Brick : BuildingGroup(Style, Material);
 				FString Roof;
 				B->TryGetStringField(TEXT("roof"), Roof);
 				double AreaM2 = 0.0;
@@ -1409,6 +1413,43 @@ namespace GeoBuild
 					&& BG != Glass && Style != TEXT("industrial") && Style != TEXT("retail") && Style != TEXT("garage") && (AreaM2 <= 0.0 || AreaM2 < 4000.0);
 				if (bPitched) PitchedRoof(Secs[BG], Ring, Top, Roof.StartsWith(TEXT("hipped")) || Roof == TEXT("pyramidal"));
 				PaintNewVerts(Secs[BG], BuildingColour(BG, Style, R), bPitched && Hash01(Cen.X, Cen.Y, 23) < (Style == TEXT("semi") || Style == TEXT("detached") || Style == TEXT("bungalow") ? 0.55f : 0.2f));
+				// Follow the oriented footprint, keeping added details above street level.
+				const bool Central=LandmarkName==TEXT("Manchester Central Convention Complex");
+				const bool Station=LandmarkName==TEXT("Manchester Piccadilly");
+				const bool Hall=LandmarkName==TEXT("Bridgewater Hall");
+				if (!bOpenUnder && (Central || Station || Hall || TowerCluster || (MillQuarter && AreaM2>600)))
+				{
+					const FRect Foot=MinRect(Ring);
+					const FQuat Facing=FRotationMatrix::MakeFromX(FVector(Foot.U,0)).ToQuat();
+					auto Detail=[&](int Group,double X,double Y,double Z,double A,double B,double C,double Angle=0.){
+						MRMeshKit::Box(Secs[Group],FVector(Foot.C,Top)+Facing.RotateVector(FVector(X,Y,Z)),
+							Facing*FQuat(FVector::ForwardVector,Angle),FVector(A,B,C));
+					};
+					if(Central || Station)
+					{
+						// Barrel vault or twin station sheds with glazed alternating roof sections.
+						const int Bays=Central?1:2;
+						const double Radius=Foot.HB*.77/Bays;
+						for (int Bay=0;Bay<Bays;Bay++) for(int Arc=-6;Arc<=6;Arc++)
+						{
+							const double Angle=Arc*.16;
+							Detail(Arc%3==0?PropGlass:PropMetal,0,(2*Bay+1-Bays)*Radius+Radius*FMath::Sin(Angle),
+								Radius*(FMath::Cos(Angle)-.50),Foot.HA*.82,Radius*.084,22,-Angle);
+						}
+					}
+					else if(Hall)
+					{
+						Detail(Stone,0,0,430,Foot.HA*.65,Foot.HB*.62,430);
+						Detail(PropGlass,0,0,940,Foot.HA*.60,Foot.HB*.58,80);
+						Detail(PropMetal,0,0,1080,Foot.HA*.68,Foot.HB*.66,62);
+					}
+					else if(TowerCluster) Detail(PropGlass,0,0,170,Foot.HA*.81,Foot.HB*.81,175);
+					else if(R>.63f)
+					{
+						Detail(PropBrick,Foot.HA*.45,0,420,94,94,420);
+						Detail(PropMetal,Foot.HA*.45,0,844,103,103,20);
+					}
+				}
 				const FVector2D First = Ring[0];
 				Ring.Add(First); // closed outline (copy first: adding an element of the same array asserts)
 				AddMapLine(MapLines, Ring, AMRGeoWorld::EMapLine::Building);

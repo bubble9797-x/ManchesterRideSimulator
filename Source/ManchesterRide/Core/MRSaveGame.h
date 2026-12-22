@@ -89,6 +89,10 @@ public:
 
 	// Graphics (0 Low, 1 Medium, 2 High, 3 Ultra)
 	UPROPERTY() int32 GraphicsPreset = 2;
+	UPROPERTY() int32 CustomShadows=2;
+	UPROPERTY() int32 CustomReflections=1;
+	UPROPERTY() int32 CustomEffects=2;
+	UPROPERTY() int32 CustomScale=85;
 
 	// Multiplayer
 	UPROPERTY() FString SessionName = TEXT("Manchester Freeride");

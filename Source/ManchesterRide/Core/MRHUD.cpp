@@ -296,16 +296,28 @@ void AMRHUD::DrawMenu(AMRPlayerController* PC)
 	const bool bGarage = PC->GetMenuScreen() == EMRMenuScreen::Garage || PC->GetMenuScreen() == EMRMenuScreen::Rider; // side panel so the rider preview stays visible
 	const TArray<FMRMenuItem>& Items = PC->GetMenuItems();
 	const float RowH = 40.f * S;
-	const float W = (bGarage ? 760.f : 1000.f) * S;
+	const bool Phone=PC->GetMenuScreen()==EMRMenuScreen::Phone;
+	const bool Light=Phone && PC->GetProfile() && PC->GetProfile()->bPhoneLight;
+	const float W = (Phone?530.f:bGarage ? 760.f : 1000.f) * S;
 	const int32 VisibleRows = FMath::Min(16, Items.Num());
 	const int32 StartRow = FMath::Clamp(PC->GetMenuSelection() - VisibleRows + 1, 0, FMath::Max(0, Items.Num() - VisibleRows));
 	const float H = (110.f + VisibleRows * 40.f + 60.f) * S;
 	const float X = bGarage ? 60.f * S : (Canvas->ClipX - W) * 0.5f; // garage panel on the left so the bike is visible
-	const float Y = FMath::Max(40.f * S, (Canvas->ClipY - H) * 0.5f);
+	const float Y = FMath::Max(40.f * S, (Canvas->ClipY - H) * 0.5f)+PC->PhoneSlide()*S;
 
-	if (!bGarage) Panel(0, 0, Canvas->ClipX, Canvas->ClipY, FLinearColor(0, 0, 0, 0.35f));
-	Panel(X, Y, W, H, UI::PanelBg);
-	Panel(X, Y, W, 4.f * S, UI::Accent);
+	if (!bGarage && !Phone) Panel(0, 0, Canvas->ClipX, Canvas->ClipY, FLinearColor(0, 0, 0, 0.35f));
+	if (Phone)
+	{
+		Panel(X-9*S,Y-12*S,W+18*S,H+24*S,FLinearColor(.008f,.01f,.014f));
+		Panel(X,Y,W,H,Light?FLinearColor(.78f,.83f,.88f):UI::PanelBg);
+		Panel(X+W*.4f,Y+6*S,W*.2f,7*S,FLinearColor::Black);
+		Panel(X+W*.36f,Y+H-12*S,W*.28f,4*S,UI::Accent);
+	}
+	else
+	{
+		Panel(X, Y, W, H, UI::PanelBg);
+		Panel(X, Y, W, 4.f * S, UI::Accent);
+	}
 	Text(PC->GetMenuTitle().ToString(), X + 30.f * S, Y + 28.f * S, UI::Accent, 1.4f, false, false, GEngine->GetLargeFont());
 
 	float RY = Y + 100.f * S;
@@ -314,7 +326,7 @@ void AMRHUD::DrawMenu(AMRPlayerController* PC)
 		const FMRMenuItem& I = Items[i];
 		const bool bSel = i == PC->GetMenuSelection() && I.bEnabled;
 		Panel(X + 16.f*S, RY - 4.f*S, W - 32.f*S, RowH - 3.f*S,
-			bSel ? UI::Row : FLinearColor(0.035f,0.05f,0.085f,0.64f));
+			bSel ? UI::Row : Light ? FLinearColor(.12f,.18f,.25f) : FLinearColor(0.035f,0.05f,0.085f,0.64f));
 		if (bSel) Panel(X+16.f*S, RY-4.f*S, 4.f*S, RowH-3.f*S, UI::Accent);
 		const FLinearColor LabelCol = !I.bEnabled ? UI::Dim : (bSel ? UI::Accent : UI::White);
 		Text(I.Label.ToString(), X + 30.f * S, RY + 4.f * S, LabelCol, 1.05f);
@@ -340,7 +352,7 @@ void AMRHUD::DrawMenu(AMRPlayerController* PC)
 	}
 	if (Items.Num() > VisibleRows)
 		Text(FString::Printf(TEXT("Scroll  %d–%d / %d"), StartRow + 1, FMath::Min(Items.Num(), StartRow + VisibleRows), Items.Num()), X + W - 30.f*S, Y + 34.f*S, UI::Dim, .8f, true);
-	Text(PC->GetMenuFooter().ToString(), X + 30.f * S, Y + H - 40.f * S, UI::Dim, 0.85f);
+	Text(PC->GetMenuFooter().ToString(), X + 30.f * S, Y + H - 40.f * S, Light?FLinearColor::Black:UI::Dim, 0.85f);
 }
 
 void AMRHUD::DrawRidingHUD(AMRPlayerController* PC, AMRRideVehicle* V)
