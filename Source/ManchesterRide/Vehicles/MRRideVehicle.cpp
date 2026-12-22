@@ -266,6 +266,7 @@ UStaticMeshComponent* AMRRideVehicle::AddPart(USceneComponent* Parent, UStaticMe
 
 void AMRRideVehicle::ClearVisuals()
 {
+	ImpactDots.Reset();
 	PulseCore = PulseShell = PulseTrail = nullptr;
 	ClearCrashRig();
 	CrashMarks.Reset();
@@ -601,6 +602,23 @@ void AMRRideVehicle::BuildVisuals()
 	UpdateRiderPose(0.f);
 }
 
+void AMRRideVehicle::ApplyDriveDamage(uint8 Hits,bool Down)
+{
+	bKnockedOut=Down;
+	if(DriveHits==Hits && ImpactDots.Num()>=Hits*2) return;
+	DriveHits=Hits;
+	if(!BodyPivot || !SphereMesh) return;
+	while(ImpactDots.Num()<Hits*2)
+	{
+		int I=ImpactDots.Num();
+		const FVector At=FMath::Lerp(RigSeat,RigFoot,.16+.12*(I/2))+FVector(0,I%2?7:-7,0);
+		auto* Dot=AddPart(BodyPivot,SphereMesh,At,FRotator::ZeroRotator,FVector(5,2,5),FLinearColor(.006,.006,.007),-1);
+		if(!Dot) break;
+		ImpactDots.Add(Dot);
+	}
+	for(int I=0;I<ImpactDots.Num();++I) ImpactDots[I]->SetVisibility(I<Hits*2);
+}
+
 void AMRRideVehicle::FocusPulse(FRotator View, bool bLaunch)
 {
 	if (PulseBlend < 0.01f) PulseFollow = View;
@@ -615,7 +633,7 @@ void AMRRideVehicle::UpdateRiderPose(float DeltaSeconds)
 	const float Dt = DeltaSeconds;
 	const bool bLocal = IsLocallyControlled();
 	const uint8 NetFlags = LatestRemote.Flags;
-	const bool bCrashedNow = bLocal ? Sim.bCrashed : (NetFlags & EMRNetFlags::Crashed) != 0;
+	const bool bCrashedNow = bKnockedOut || (bLocal ? Sim.bCrashed : (NetFlags & EMRNetFlags::Crashed) != 0);
 	if (bCrashedNow || bOnFoot || bReplayPlaying || bRagdoll)
 	{
 		StuntId = DisplayStunt = 0;
@@ -1339,6 +1357,11 @@ void AMRRideVehicle::SimStep(float Dt)
 	else if (Rear.bHit) Env.SlopePitch = Sim.GroundPitch + NormalSlope(NR);
 	else if (Front.bHit) Env.SlopePitch = Sim.GroundPitch + NormalSlope(NF);
 
+	if(bKnockedOut){Sim.Speed=Sim.LateralSpeed=0; StuntId=0; return;}
+	In.Throttle*=1.f-.14f*DriveHits;
+	if(DriveHits>=3) In.bHop=false;
+	if(DriveHits>=4) In.bWheelie=false;
+	if(DriveHits>=5) StuntId=0;
 	// --- Step the simulation ---
 	const MRSim::FStepResult R = MRSim::FRideSimulator::Step(Params, Assist, In, Front, Rear, Env, Sim, Dt);
 	Tricks.Update(Params, Sim, In, R, Dt);

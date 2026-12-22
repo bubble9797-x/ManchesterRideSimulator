@@ -74,7 +74,7 @@ void AMRHUD::DrawHUD()
 {
 	Super::DrawHUD();
 	if (!Canvas) return;
-	S = Canvas->ClipY / 1080.f;
+	S = FMath::Min(Canvas->ClipY / 1080.f,Canvas->ClipX / 1100.f);
 	AMRPlayerController* PC = Cast<AMRPlayerController>(PlayerOwner);
 	if (!PC) return;
 
@@ -108,7 +108,7 @@ void AMRHUD::DrawHUD()
 			const FLinearColor Tint = SC->HasPulseLock() ? UI::Good : Cyan;
 			Panel(CX-230*S, 86*S, 460*S, 68*S, UI::PanelBg);
 			Text(SC->DriveStatus(), CX, 92*S, Cyan, .9f, false, true);
-			Text(TEXT("Hold RMB to equip    /    LMB to pulse"), CX, 121*S, UI::White, .76f, false, true);
+			Text(SC->bOut ? FString(TEXT("KNOCKED OUT   /   Respawn to return")) : FString::Printf(TEXT("Bike %d%%   /   RMB focus   LMB tag"),100-20*SC->Damage), CX, 121*S, UI::White, .76f, false, true);
 			Bar(CX-230*S, 151*S, 460*S, 3*S, SC->PulseCharge(), Tint);
 			if (V->IsFocusingPulse())
 			{
@@ -333,7 +333,7 @@ void AMRHUD::DrawMenu(AMRPlayerController* PC)
 		RY += RowH;
 	}
 	if (Items.Num() > VisibleRows)
-		Text(FString::Printf(TEXT("Scroll  %d–%d / %d"), StartRow + 1, FMath::Min(Items.Num(), StartRow + VisibleRows), Items.Num()), X + W - 30.f*S, Y + H - 28.f*S, UI::Dim, .8f, true);
+		Text(FString::Printf(TEXT("Scroll  %d–%d / %d"), StartRow + 1, FMath::Min(Items.Num(), StartRow + VisibleRows), Items.Num()), X + W - 30.f*S, Y + 34.f*S, UI::Dim, .8f, true);
 	Text(PC->GetMenuFooter().ToString(), X + 30.f * S, Y + H - 40.f * S, UI::Dim, 0.85f);
 }
 

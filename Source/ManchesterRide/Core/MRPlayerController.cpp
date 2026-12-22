@@ -590,6 +590,7 @@ bool AMRPlayerController::HandleTextChar(TCHAR C)
 	}
 	FMRMenuItem& I = Items[Selected];
 	if (I.EditText->Len() < I.MaxLen) I.EditText->AppendChar(C);
+	if(I.EditText==&GarageQuery) RebuildMenu();
 	LocalFormError = FText::GetEmpty();
 	return true;
 }
@@ -678,7 +679,14 @@ void AMRPlayerController::UpdateRidingInput(float DeltaTime)
 		};
 		int Held=0;
 		for(int I=0;I<6;++I) if(Button(C->Quick[I])) Held=I+1;
-		if(Held!=QuickHeld)
+		const FKey Digits[]={EKeys::One,EKeys::Two,EKeys::Three,EKeys::Four,EKeys::Five,EKeys::Six,EKeys::Seven,EKeys::Eight,EKeys::Nine,EKeys::Zero};
+		const bool Alt=IsInputKeyDown(EKeys::LeftAlt);
+		for(int I=0;I<10;++I) if(WasInputKeyJustPressed(Digits[I]) && (Alt || I>=6)){
+			SelectStyle(1+I+(Alt?(IsInputKeyDown(EKeys::LeftControl)?20:10):0));
+			bShortcut=true;
+		}
+		if(!Held) bShortcut=false;
+		if(Held!=QuickHeld && !bShortcut)
 		{
 			QuickHeld=Held;
 			// Number keys select a trick. The selection stays active after the key is
@@ -734,6 +742,9 @@ void AMRPlayerController::UpdateRidingInput(float DeltaTime)
 		SmoothedSteer = 0.f;
 	}
 	In.AssistLevel = P->AssistLevel;
+	const auto* Relay=GetServer();
+	const bool Playing=Relay && Relay->InDriveBy();
+	V->ApplyDriveDamage(Playing?Relay->Damage:0,Playing && Relay->bOut);
 	V->SetRiderInput(In);
 }
 
@@ -741,7 +752,7 @@ void AMRPlayerController::OnGearUp(const FInputActionValue&) { if (AMRRideVehicl
 void AMRPlayerController::OnGearDown(const FInputActionValue&) { if (AMRRideVehicle* V = GetVehicle()) V->RequestGearChange(-1); }
 void AMRPlayerController::OnAssistUp(const FInputActionValue&) { if (UMRSaveGame* P = GetProfile()) P->AssistLevel = FMath::Min(3, P->AssistLevel + 1); }
 void AMRPlayerController::OnAssistDown(const FInputActionValue&) { if (UMRSaveGame* P = GetProfile()) P->AssistLevel = FMath::Max(0, P->AssistLevel - 1); }
-void AMRPlayerController::OnRespawn(const FInputActionValue&) { if (AMRRideVehicle* V = GetVehicle()) V->RequestRespawn(); }
+void AMRPlayerController::OnRespawn(const FInputActionValue&) { if(auto* Relay=GetServer()) Relay->ResetDamage(); if (AMRRideVehicle* V = GetVehicle()) V->RequestRespawn(); }
 void AMRPlayerController::OnReplay(const FInputActionValue&) { if (!IsMenuOpen() && !bMapOpen && !(GetServer() && GetServer()->InDriveBy())) if (AMRRideVehicle* V = GetVehicle()) V->ToggleReplay(); }
 void AMRPlayerController::OnOpenMenu(const FInputActionValue&) { if (!IsMenuOpen()) OpenMenu(EMRMenuScreen::Main); }
 void AMRPlayerController::OnDismount(const FInputActionValue&) { if (!(GetServer() && GetServer()->InDriveBy())) if (AMRRideVehicle* V = GetVehicle()) V->ToggleOnFoot(); }
@@ -794,7 +805,7 @@ bool AMRPlayerController::InputKey(const FInputKeyParams& Params)
 	const bool bCtrl = IsInputKeyDown(EKeys::LeftControl) || IsInputKeyDown(EKeys::RightControl);
 	auto PasteLine = []() { FString S; FPlatformApplicationMisc::ClipboardPaste(S); int32 Nl; if (S.FindChar(TEXT('\n'), Nl)) S.LeftInline(Nl); S.ReplaceInline(TEXT("\r"), TEXT("")); return S; };
 	UMRServerClient* SC = GetServer();
-	if (SC && SC->InDriveBy() && Params.Event == IE_Pressed &&
+	if (SC && SC->InDriveBy() && !IsMenuOpen() && !bMapOpen && !bChatOpen && !bWheelVisible && !bPlayerListHeld && Params.Event == IE_Pressed &&
 		(K == EKeys::MouseScrollUp || K == EKeys::MouseScrollDown))
 	{
 		SC->CycleDriveWeapon(K == EKeys::MouseScrollUp ? 1 : -1);
@@ -864,6 +875,7 @@ bool AMRPlayerController::InputKey(const FInputKeyParams& Params)
 				if (K == EKeys::BackSpace) I.EditText->LeftChopInline(1, EAllowShrinking::No);
 				else if (K == EKeys::V && bCtrl) *I.EditText = (*I.EditText + PasteLine().TrimStartAndEnd()).Left(I.MaxLen);
 				else if (K == EKeys::Delete) I.EditText->Reset();
+				if(I.EditText==&GarageQuery) RebuildMenu();
 			}
 			return true;
 		}
@@ -873,6 +885,7 @@ bool AMRPlayerController::InputKey(const FInputKeyParams& Params)
 	// keyboard, pad and mouse all operate on the same menu model.
 	if (IsMenuOpen() && !bAwaitingKey)
 	{
+		if(Screen==EMRMenuScreen::Garage && !GarageQuery.IsEmpty() && K==EKeys::Delete && Params.Event==IE_Pressed){GarageQuery.Reset();Selected=0;RebuildMenu();return true;}
 		if (K == EKeys::MouseScrollUp && Params.Event == IE_Pressed) { MoveSelection(-1); return true; }
 		if (K == EKeys::MouseScrollDown && Params.Event == IE_Pressed) { MoveSelection(+1); return true; }
 		if (K == EKeys::LeftMouseButton && Params.Event == IE_Pressed)
@@ -882,10 +895,10 @@ bool AMRPlayerController::InputKey(const FInputKeyParams& Params)
 			{
 				int32 VW = 1920, VH = 1080;
 				GetViewportSize(VW, VH);
-				const float Scale = FMath::Max(0.5f, VW / 1920.f);
+				const float Scale = FMath::Min(VH / 1080.f,VW / 1100.f);
 				const bool bGarage = Screen == EMRMenuScreen::Garage || Screen == EMRMenuScreen::Rider;
 				const float W = (bGarage ? 760.f : 1000.f) * Scale;
-				const float H = (110.f + Items.Num() * 40.f + 60.f) * Scale;
+				const float H = (170.f + FMath::Min(16,Items.Num()) * 40.f) * Scale;
 				const float X = bGarage ? 60.f * Scale : (VW - W) * 0.5f;
 				const float Y = FMath::Max(40.f * Scale, (VH - H) * 0.5f);
 				const int32 VisibleRows = FMath::Min(16, Items.Num());
@@ -923,7 +936,7 @@ void AMRPlayerController::OpenMenu(EMRMenuScreen NewScreen)
 {
 	if (NewScreen == EMRMenuScreen::None) { CloseMenu(); return; }
 	if (Screen != EMRMenuScreen::None && Screen != NewScreen) ScreenStack.Push(Screen);
-	if (NewScreen == EMRMenuScreen::Garage && GetProfile()) GarageVehicle = GetProfile()->VehicleId;
+	if (NewScreen == EMRMenuScreen::Garage && GetProfile()) { GarageVehicle = GetProfile()->VehicleId; GarageQuery.Reset(); }
 	Screen = NewScreen;
 	Selected = 0;
 	RebuildMenu();
@@ -1399,11 +1412,47 @@ void AMRPlayerController::RebuildMenu()
 	case EMRMenuScreen::Garage:
 	{
 		Title = LOCTEXT("TitleGarage", "GARAGE - ALL VEHICLES FREE");
+		auto& Search=Add(FText::FromString(TEXT("Search")),FText::FromString(TEXT("Brand or model")), [this](){if(!GarageQuery.IsEmpty() && Items.Num()>1) MoveSelection(1);});
+		Search.EditText=&GarageQuery;
+		Search.MaxLen=40;
+		auto Normal=[](FString Str){
+			Str=Str.ToLower();
+			FString Out;
+			for(TCHAR Ch:Str) if(FChar::IsAlnum(Ch)) Out.AppendChar(Ch);
+			return Out;
+		};
+		struct FEntry { FName Id; FString Name,Key,Alias; };
+		static const TArray<FEntry> Index=[Normal](){
+			TArray<FEntry> Rows;
+			for(const auto& Bike:UMRVehicleLibrary::GetAllVehicles()){
+				FString Name=Bike.DisplayName.ToString();
+				Rows.Add(FEntry{Bike.Id,Name,Normal(Name),Normal(Bike.Id.ToString())});
+			}
+			Rows.Sort([](const FEntry& A,const FEntry& B){return A.Key<B.Key;});
+			return Rows;
+		}();
+		const FString Query=Normal(GarageQuery);
+		if(!Query.IsEmpty()){
+			int Count=0;
+			for(int Pass=0;Pass<2;++Pass) for(const auto& Row:Index){
+				if(Row.Key.StartsWith(Query)!=(Pass==0) || (!Row.Key.Contains(Query)&&!Row.Alias.Contains(Query))) continue;
+				++Count;
+				const FName BikeId=Row.Id;
+				Add(FText::FromString(Row.Name),FText::FromString(TEXT("Select")), [this,BikeId](){
+					GarageVehicle=BikeId; GarageQuery.Reset(); Selected=2;
+				});
+			}
+			Title=FText::FromString(FString::Printf(TEXT("GARAGE   /   %d matches"),Count));
+			if(!Count) Info(FText::FromString(TEXT("No matches. Try a shorter name.")));
+			Add(FText::FromString(TEXT("Clear search")),FText::GetEmpty(),[this](){GarageQuery.Reset();Selected=0;});
+			Footer=FText::FromString(TEXT("Scroll or arrows to browse   /   Enter to select   /   Delete to clear"));
+			break;
+		}
 		FMRVehicleInfo VI;
 		UMRVehicleLibrary::GetVehicleInfo(GarageVehicle, VI);
 		int32 InCat = 0, CatCount = 0;
 		UMRVehicleLibrary::CycleWithinCategory(GarageVehicle, 0, InCat, CatCount);
-		const int32 Total = UMRVehicleLibrary::GetAllVehicles().Num();
+		const int32 Total = Index.Num();
 		Add(LOCTEXT("Category", "Category"), FText::Format(LOCTEXT("CatFmt", "< {0} >   ({1} models, {2} in total)"), VI.Category, CatCount, Total), nullptr,
 			[this](int32 D) { GarageVehicle = UMRVehicleLibrary::CycleCategory(GarageVehicle, D); });
 		Add(LOCTEXT("Vehicle", "Vehicle"), FText::Format(LOCTEXT("VehFmt", "< {0} >   ({1}/{2})"), VI.DisplayName, InCat + 1, CatCount), nullptr,
@@ -1600,7 +1649,7 @@ void AMRPlayerController::RebuildMenu()
 		for(int I=1;I<=30;++I)
 		{
 			const auto& D=MRStunts::List[I];
-			Info(FText::FromString(D.Label),FText::FromString(FString::Printf(TEXT("%s  /  %d pts"),MRStunts::FitText(D.Fit),D.Points)));
+			Add(FText::FromString(FString::Printf(TEXT("%s%d   %s"),I<=10?TEXT(""):I<=20?TEXT("Alt + "):TEXT("Ctrl + Alt + "),I%10,D.Label)),FText::FromString(FString::Printf(TEXT("%s  /  %d pts"),MRStunts::FitText(D.Fit),D.Points)),nullptr);
 		}
 		Info(LOCTEXT("Fixed", "Steer: A/D or left stick X.  Lean back/forward: Up/Down or left stick Y.  Look: mouse or right stick."));
 		Add(LOCTEXT("ResetKeys", "Reset all to defaults"), FText::GetEmpty(), [this, P]() { P->KeyBindings.Reset(); UMRInputConfig::Get()->Rebuild(P->KeyBindings, P->bInvertLookY); ApplyInputContexts(); });

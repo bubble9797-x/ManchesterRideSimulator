@@ -114,6 +114,10 @@ public:
 	void TeleportRider(const FVector2D& Where, float YawDeg);
 
 	// ---- Read-only state for HUD / audio ----
+	void ApplyDriveDamage(uint8 Hits,bool Down);
+	uint8 DriveHits=0;
+	bool bKnockedOut=false;
+	UPROPERTY(Transient) TArray<TObjectPtr<UStaticMeshComponent>> ImpactDots;
 	uint8 StuntId = 0;
 	uint8 DisplayStunt = 0;
 	float StuntBlend = 0, StuntClock = 0;

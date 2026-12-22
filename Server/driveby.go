@@ -19,6 +19,8 @@ func (s *Server) population() string {
 // Drive By is an opt-in arcade tag game. Positions are in Unreal centimetres.
 // The relay has no street geometry. The local game checks visibility.
 type driveState struct {
+	damage                                                  byte
+	out                                                     bool
 	drive                                                   bool
 	points                                                  uint8
 	lastPose, nextSwitch, nextPulse, nextFocus, shieldUntil time.Time
@@ -60,6 +62,8 @@ func (s *Server) driveMessage(p *Player, m []byte, now time.Time) {
 		p.nextSwitch = now.Add(500 * time.Millisecond)
 		p.drive = m[1] == 1
 		p.points = 0
+		p.out = false
+		p.damage = 0
 		s.broadcastReliable(s.playerMsg(p), nil)
 		// On rejoin catch up on points earned during free ride.
 		if p.drive {
@@ -71,7 +75,7 @@ func (s *Server) driveMessage(p *Player, m []byte, now time.Time) {
 		}
 		return
 	}
-	if !p.readyForTag(now) {
+	if p.out || !p.readyForTag(now) {
 		return
 	}
 	r := R{b: m, p: 1}
@@ -80,6 +84,13 @@ func (s *Server) driveMessage(p *Player, m []byte, now time.Time) {
 		id = r.U16()
 	}
 	yaw, pitch := r.F32(), r.F32()
+	var zone byte
+	if m[0] == CPulse && len(m) == 12 {
+		zone = r.U8()
+		if zone < 1 || zone > 2 {
+			return
+		}
+	}
 	if r.Bad || r.p != len(m) || !finite(yaw) || !finite(pitch) || yaw < -180 || yaw > 180 || pitch < -90 || pitch > 90 {
 		return
 	}
@@ -97,6 +108,19 @@ func (s *Server) driveMessage(p *Player, m []byte, now time.Time) {
 		}
 		p.nextPulse = now.Add(350 * time.Millisecond)
 		if id != 0 && p.canTag(s.players[id], yaw, pitch, now) {
+			victim := s.players[id]
+			if victim.out {
+				return
+			}
+			if zone == 1 {
+				victim.out = true
+			}
+			if zone == 2 {
+				victim.damage = min(5, victim.damage+1)
+			}
+			if zone != 0 {
+				s.broadcastReliable(s.playerMsg(victim), nil)
+			}
 			p.points++
 			s.players[id].shieldUntil = now.Add(1500 * time.Millisecond)
 		} else {

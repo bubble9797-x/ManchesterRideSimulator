@@ -42,6 +42,8 @@ struct FMRServerRider
 	uint16 Id = 0;
 	uint8 Stunt=0;
 	uint32 Freestyle=0;
+	uint8 Damage=0;
+	bool bOut=false;
 	bool bDriveBy = false;
 	uint8 Tags = 0;
 	double ShieldUntil = 0;
@@ -114,6 +116,9 @@ public:
 	bool InDriveBy() const { return bDrive; }
 	void ToggleDriveBy();
 	void TickPulse(APlayerController* PC, bool bFocus, bool bLaunch);
+	void ResetDamage();
+	uint8 Damage=0;
+	bool bOut=false;
 	void CycleDriveWeapon(int32 Direction);
 	FString DriveWeaponName() const;
 	FString DriveStatus() const;

@@ -60,7 +60,7 @@ func TestStuntSession(t *testing.T) {
 		t.Fatal("crash")
 	}
 	msg := s.playerMsg(p)
-	if binary.LittleEndian.Uint32(msg[len(msg)-4:]) != 305 {
+	if binary.LittleEndian.Uint32(msg[len(msg)-6:]) != 305 {
 		t.Fatal("late join")
 	}
 }

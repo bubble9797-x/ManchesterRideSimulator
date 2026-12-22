@@ -66,6 +66,25 @@ func TestDriveByRound(t *testing.T) {
 	}
 }
 
+func TestRideDamageAndRecovery(t *testing.T) {
+	now := time.Now()
+	a, b := rideForTest(1, 0, now), rideForTest(2, 2000, now)
+	a.drive, b.drive = true, true
+	s := &Server{players: map[uint16]*Player{1: a, 2: b}}
+	for _, zone := range []byte{2, 2, 2, 2, 2, 2, 1} {
+		now = now.Add(2 * time.Second)
+		a.lastPose, b.lastPose = now, now
+		s.driveMessage(a, []byte{CPulse, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, zone}, now)
+	}
+	if !b.out || b.damage != 5 {
+		t.Fatal("damage and knockout", b.damage, b.out)
+	}
+	s.handleMsg(b.sess, []byte{0x0E})
+	if b.out || b.damage != 0 {
+		t.Fatal("reset")
+	}
+}
+
 func TestDriveByInvalid(t *testing.T) {
 	now := time.Now()
 	a, b := rideForTest(1, 0, now), rideForTest(2, 3000, now)

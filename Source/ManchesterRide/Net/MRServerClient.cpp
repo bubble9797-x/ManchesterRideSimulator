@@ -233,6 +233,7 @@ void UMRServerClient::ResetSession()
 	Riders.Reset();
 	if (bDrive && LocalVehicle() && Profile() && Profile()->bFirstPerson) LocalVehicle()->SetCameraMode(EMRCameraMode::FirstPerson);
 	bDrive = bSupportsDrive = false;
+	Damage=0; bOut=false;
 	SentStyle=0; Freestyle=0; NextStyle=0;
 	Tags = 0;
 	PulseTarget = 0;
@@ -385,13 +386,14 @@ FString UMRServerClient::DriveStatus() const
 void UMRServerClient::TickPulse(APlayerController* PC, bool bFocus, bool bLaunch)
 {
 	PulseTarget = 0;
-	if (!IsOnline() || !bDrive || !bFocus) return;
+	if (!IsOnline() || !bDrive || bOut || !bFocus) return;
 	AMRRideVehicle* V = LocalVehicle();
 	if (!V || V->IsOnFoot() || V->IsReplayPlaying() || V->GetSimState().bCrashed) return;
 	if (V->GetCameraMode() != EMRCameraMode::ThirdPerson) V->SetCameraMode(EMRCameraMode::ThirdPerson);
 	FVector Eye; FRotator View;
 	PC->GetPlayerViewPoint(Eye, View);
 	const FVector Origin = V->GetActorLocation() + FVector(0,0,55);
+	uint8 Zone=1;
 	float Best = 0.f;
 	for (const auto& Pair : Riders)
 	{
@@ -409,6 +411,8 @@ void UMRServerClient::TickPulse(APlayerController* PC, bool bFocus, bool bLaunch
 		Query.AddIgnoredActor(Candidate);
 		if (GetWorld()->LineTraceTestByChannel(Eye, Point, ECC_Visibility, Query) ||
 			GetWorld()->LineTraceTestByChannel(Origin, Point, ECC_Visibility, Query)) continue;
+		const FVector Cross=Eye+View.Vector()*Depth;
+		Zone=Cross.Z<Point.Z ? 2 : 1;
 		PulseTarget = Pair.Key;
 		Best = Error;
 	}
@@ -422,7 +426,14 @@ void UMRServerClient::TickPulse(APlayerController* PC, bool bFocus, bool bLaunch
 	FWriter W; W.U8(bLaunch ? CPulse : CFocus);
 	if (bLaunch) { NextPulse = Now + .42; W.U16(PulseTarget); }
 	W.F32(float(View.Yaw)); W.F32(float(View.Pitch));
+	if(bLaunch) W.U8(Zone);
 	Link->SendUnreliable(W.B);
+}
+
+void UMRServerClient::ResetDamage()
+{
+	if(!IsOnline() || !bDrive) return;
+	FWriter W; W.U8(0x0E); Link->SendReliable(W.B);
 }
 
 void UMRServerClient::CycleDriveWeapon(int32 Direction)
@@ -509,6 +520,10 @@ void UMRServerClient::HandleMessage(const std::vector<uint8_t>& M)
 		if (R.bBad) return;
 		const bool bPlaying = R.Left() >= 2 && R.U8() != 0;
 		const uint8 Score = R.Left() ? R.U8() : 0;
+		const uint8 StyleId=R.Left()>=5 ? R.U8() : 0;
+		const uint32 StylePoints=R.Left()>=4 ? R.U32() : 0;
+		const uint8 Hits=R.Left()?FMath::Min<int32>(5,R.U8()):0;
+		const bool Down=R.Left() && R.U8()!=0;
 		if (Id == MyId)
 		{
 			bOp = bIsOp;
@@ -522,10 +537,12 @@ void UMRServerClient::HandleMessage(const std::vector<uint8_t>& M)
 				AddChat(ChatSystem, TEXT(""), bDrive ? TEXT("Drive By  /  First to 10 tags wins. Hold right mouse to equip, left click to pulse.") : TEXT("Back in free ride."));
 			}
 			Tags = Score;
+			Damage=Hits; bOut=Down;
 			return;
 		}
 		FMRServerRider& Rd = Riders.FindOrAdd(Id);
-		if(R.Left()>=5) { Rd.Stunt=R.U8(); Rd.Freestyle=R.U32(); }
+		Rd.Stunt=StyleId; Rd.Freestyle=StylePoints;
+		Rd.Damage=Hits; Rd.bOut=Down;
 		Rd.bDriveBy = bPlaying; Rd.Tags = Score;
 		Rd.Id = Id; Rd.Name = Name; Rd.bOp = bIsOp;
 		if (!Veh.IsEmpty()) { Rd.VehicleId = FName(*Veh); Rd.Paint = UnpackColor(Paint); Rd.Jacket = UnpackColor(Jacket); Rd.Helmet = UnpackColor(Helmet); Rd.LookCode = Look; }
@@ -729,6 +746,7 @@ void UMRServerClient::UpdateRiders()
 			V->SetRiderLook(FMRRiderLook::Decode(Rd.LookCode));
 			Rd.AppliedConfig = Config;
 		}
+		V->ApplyDriveDamage(Rd.Damage,Rd.bOut);
 		V->StuntId=Rd.Stunt<=30 ? Rd.Stunt : 0;
 		V->SetDisplayName(Rd.Name);
 	}

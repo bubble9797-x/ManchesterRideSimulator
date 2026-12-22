@@ -214,6 +214,8 @@ private:
 	bool bPhotoTokenPasteFailed = false;
 	bool bReversing = false;
 	FName GarageVehicle;
+	FString GarageQuery;
+	bool bShortcut=false;
 
 	TWeakObjectPtr<AMRRideVehicle> LastVehicle;
 	float SmoothedSteer = 0.f;

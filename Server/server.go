@@ -307,6 +307,12 @@ func (s *Server) handleMsg(sess *Session, m []byte) {
 		if p != nil && len(m) == 2 {
 			s.setStunt(p, m[1], time.Now())
 		}
+	case 0x0E:
+		if p != nil && p.drive && len(m) == 1 && (p.out || p.damage > 0) {
+			p.out = false
+			p.damage = 0
+			s.broadcastReliable(s.playerMsg(p), nil)
+		}
 	case CDriveBy, CPulse, CFocus:
 		s.driveMessage(p, m, time.Now())
 	case CState:
@@ -682,6 +688,8 @@ func (s *Server) playerMsg(p *Player) []byte {
 	w.U8(p.points)
 	w.U8(p.stunt)
 	w.U32(p.style)
+	w.U8(p.damage)
+	w.U8(b2u(p.out))
 	return w.b
 }
 
