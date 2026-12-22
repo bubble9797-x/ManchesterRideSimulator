@@ -681,7 +681,10 @@ void AMRPlayerController::UpdateRidingInput(float DeltaTime)
 		if(Held!=QuickHeld)
 		{
 			QuickHeld=Held;
-			SelectStyle(Held && P->TrickSlots.IsValidIndex(Held-1) ? FMath::Clamp(P->TrickSlots[Held-1],1,30) : Held);
+			// Number keys select a trick. The selection stays active after the key is
+			// released so a short tap works just like a wheel click.
+			if (Held > 0)
+				SelectStyle(P->TrickSlots.IsValidIndex(Held-1) ? FMath::Clamp(P->TrickSlots[Held-1],1,30) : Held);
 		}
 		if(Button(C->StuntWheel))
 		{
@@ -791,6 +794,38 @@ bool AMRPlayerController::InputKey(const FInputKeyParams& Params)
 	const bool bCtrl = IsInputKeyDown(EKeys::LeftControl) || IsInputKeyDown(EKeys::RightControl);
 	auto PasteLine = []() { FString S; FPlatformApplicationMisc::ClipboardPaste(S); int32 Nl; if (S.FindChar(TEXT('\n'), Nl)) S.LeftInline(Nl); S.ReplaceInline(TEXT("\r"), TEXT("")); return S; };
 	UMRServerClient* SC = GetServer();
+	// A wheel selection can be made with a normal left click. Use the actual
+	// mouse position relative to the screen centre, so the visible labels and
+	// hit regions are identical at every resolution.
+	if (bWheelVisible && !IsMenuOpen() && K == EKeys::LeftMouseButton && Params.Event == IE_Pressed)
+	{
+		float MX = 0.f, MY = 0.f;
+		int32 VW = 1920, VH = 1080;
+		GetViewportSize(VW, VH);
+		if (GetMousePosition(MX, MY))
+		{
+			const FVector2D FromCentre(MX - VW * .5f, MY - VH * .5f);
+			if (FromCentre.Size() < FMath::Min(VW, VH) * .12f)
+			{
+				if (AMRRideVehicle* V = GetVehicle()) V->StuntId = 0;
+			}
+			else
+			{
+				const float Angle = FMath::Atan2(FromCentre.X, -FromCentre.Y);
+				Sector = (FMath::RoundToInt(Angle * 6.f / PI) + 12) % 12;
+				if (Sector == 10) WheelPage = (WheelPage + 1) % 3;
+				else if (Sector == 11) { if (WheelPage == 1) OnReplay(FInputActionValue()); else OnCamera(FInputActionValue()); }
+				else
+				{
+					const int32 Id = 1 + WheelPage * 10 + Sector;
+					if (Id < 31 && MRStunts::Available(Id, GetVehicle()->GetParams().Category, GetVehicle()->GetSimState().bAirborne))
+						GetVehicle()->StuntId = Id;
+				}
+			}
+		}
+		bWheelVisible = false;
+		return true;
+	}
 
 	// Chat box open: every key goes to the text (riding keys are off while you type).
 	if (bChatOpen)
