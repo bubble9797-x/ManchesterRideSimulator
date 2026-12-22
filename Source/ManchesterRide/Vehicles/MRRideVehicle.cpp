@@ -1138,7 +1138,11 @@ void AMRRideVehicle::Tick(float DeltaSeconds)
 
 	if (const AMRWorldEnvironment* Env = AMRWorldEnvironment::Get(this))
 	{
-		if (Headlight && Headlight->IsVisible() != Env->IsNight()) Headlight->SetVisibility(Env->IsNight());
+		if (Headlight)
+		{
+			const bool On=Env->IsNight() && LocalRide.Visual<.9f;
+			if (Headlight->IsVisible()!=On) Headlight->SetVisibility(On);
+		}
 		Wetness = Env->GetRoadWetness();
 	}
 
@@ -1840,7 +1844,7 @@ void AMRRideVehicle::UpdateVisualPose(float DeltaSeconds)
 	BodyPivot->SetRelativeLocation(CR - FVector(ContactToCenterFwdCm, 0.f, 0.f) + RigBars-Whip.RotateVector(RigBars));
 	BodyPivot->SetRelativeRotation(FRotator(FMath::RadiansToDegrees(P), 0.f, FMath::RadiansToDegrees(DisplayLean + FootDownLean + (DisplayStunt==19 ? .88f*StuntBlend : 0.f))).Quaternion()*Whip); // + leaning onto a foot when stopped
 
-	if (SteerPivot) SteerPivot->SetRelativeRotation(FRotator(0.f, FMath::RadiansToDegrees(DisplaySteer) + (DisplayStunt==17 ? Turn : 0.f), 0.f));
+	if (SteerPivot) SteerPivot->SetRelativeRotation(FRotator(0.f, FMath::RadiansToDegrees(DisplaySteer) + (DisplayStunt==17 ? Turn : 0.f), LocalRide.Visual*LocalRide.Alignment*7.f));
 
 	const float Speed = GetSpeedMps();
 	const bool Burning = IsRemoteProxy() ? (LatestRemote.Flags & EMRNetFlags::Burnout) != 0 : Sim.bBurnout;
@@ -1905,14 +1909,14 @@ void AMRRideVehicle::UpdateVisualPose(float DeltaSeconds)
 	if (RearWheel)
 	{
 		RearWheel->SetRelativeLocation(FVector(0.f, 0.f, (Params.WheelRadiusRear + DisplayCompR) * 100.f));
-		RearWheel->SetRelativeRotation(FRotator(WheelSpin + BurnSpin, 0.f, 0.f));
+		RearWheel->SetRelativeRotation(FRotator(WheelSpin + BurnSpin, 0.f, LocalRide.Visual*1.8f*FMath::Sin(FMath::DegreesToRadians(WheelSpin+BurnSpin))));
 	}
 	if (FrontWheel)
 	{
-		FrontWheel->SetRelativeLocation(FVector(0.f, 0.f, (Params.WheelRadiusFront + DisplayCompF) * 100.f));
-		FrontWheel->SetRelativeRotation(FRotator(WheelSpin, 0.f, 0.f));
+		FrontWheel->SetRelativeLocation(FVector(0.f, 0.f, (Params.WheelRadiusFront + DisplayCompF) * 100.f + LocalRide.Visual*2.f));
+		FrontWheel->SetRelativeRotation(FRotator(WheelSpin, 0.f, LocalRide.Visual*3.f*FMath::Sin(FMath::DegreesToRadians(WheelSpin))));
 	}
-	if (FrontLowers) FrontLowers->SetRelativeLocation(FVector(0.f, 0.f, (Params.WheelRadiusFront + DisplayCompF) * 100.f));
+	if (FrontLowers) FrontLowers->SetRelativeLocation(FVector(0.f, 0.f, (Params.WheelRadiusFront + DisplayCompF) * 100.f + LocalRide.Visual*2.f));
 	if (SwingPivotComp && !SwingRest.IsNearlyZero())
 	{
 		// Pitch the swingarm so its end follows the rear axle through the suspension travel.

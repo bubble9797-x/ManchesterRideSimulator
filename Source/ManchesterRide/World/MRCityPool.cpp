@@ -222,3 +222,25 @@ void AMRGeoWorld::TickCity(float Dt)
 	}
 	City->Elapsed=0;
 }
+
+bool AMRGeoWorld::CanArriveAt(FVector2D Point,const AActor* Ignore)
+{
+	float Z=0;
+	if (!GetGroundHeight(Point.X,Point.Y,Z)) return false;
+	const FIntPoint Key(FMath::FloorToInt(Point.X/CellSizeCm),FMath::FloorToInt(Point.Y/CellSizeCm));
+
+	if (!Loaded.Contains(Key)) {Pending.Remove(Key);RequestCell(Key,true);}
+	const FVector Site(Point,Z);
+	if (!IsGroundReadyAt(Site)) return false;
+	if (City)
+	{
+		for (const auto& Agent:City->Cars) if (Agent.Code>=0 && FVector::DistSquared2D(Site,Agent.Pos)<640000) return false;
+		for (const auto& Agent:City->Walkers) if (Agent.Code>=0 && FVector::DistSquared2D(Site,Agent.Pos)<90000) return false;
+	}
+	FCollisionQueryParams Query(SCENE_QUERY_STAT(MRArrival),false,Ignore);
+	FHitResult Ground;
+	if (!GetWorld()->LineTraceSingleByChannel(Ground,Site+FVector(0,0,26000),Site-FVector(0,0,100),ECC_Visibility,Query)
+		|| Ground.ImpactNormal.Z<.9 || FMath::Abs(Ground.ImpactPoint.Z-Z)>50) return false;
+	return !GetWorld()->OverlapBlockingTestByChannel(Ground.ImpactPoint+FVector(0,0,150),FQuat::Identity,
+		ECC_Pawn,FCollisionShape::MakeBox(FVector(135,135,115)),Query);
+}

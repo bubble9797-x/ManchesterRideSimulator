@@ -58,6 +58,7 @@ public:
 	/** Height of the solid ground mesh at X/Y (cm). False when there is no terrain data. */
 	static bool GetGroundHeight(double X, double Y, float& OutZ);
 	/** True once the cell containing Location has its meshes and collision built. */
+	bool CanArriveAt(FVector2D Point, const AActor* Ignore);
 	bool IsGroundReadyAt(const FVector& Location) const;
 	static AMRGeoWorld* Find(const UObject* WorldContext);
 

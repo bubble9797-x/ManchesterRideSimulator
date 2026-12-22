@@ -4,8 +4,24 @@
 #include "Vehicles/MRPhone.h"
 #include "Vehicles/MRRideVehicle.h"
 #include "World/MRWorldEnvironment.h"
+#include "World/MRGeoWorld.h"
+#include "World/MRRouter.h"
 #include "Kismet/GameplayStatics.h"
 #include "InputActionValue.h"
+
+#if SINGLE_PLAYER_OFFLINE
+namespace
+{
+	const TCHAR* const Commands[]={TEXT("HEALME"),TEXT("FIXBIKE"),TEXT("MANNYRAIN"),TEXT("SLOWTIME"),TEXT("NOTRAFFIC"),TEXT("SUNSHINE"),TEXT("MIDNIGHT")};
+	FString Phrase(const UMRSaveGame* P,const TCHAR* Default)
+	{
+		FString Code=P->SoloCodes.FindRef(Default).TrimStartAndEnd().ToUpper();
+		if (Code.Len()<3 || Code.Len()>16) return Default;
+		for (TCHAR Ch : Code) if (Ch<'A' || Ch>'Z') return Default;
+		return Code;
+	}
+}
+#endif
 
 void AMRPlayerController::LocalNotice(FString Message)
 {
@@ -40,12 +56,17 @@ void AMRPlayerController::TickLocalSystems(float Dt)
 {
 	auto* V=GetVehicle();
 	auto* P=GetProfile();
+	if (DeferredMedia>0)
+	{
+		if (IsMenuOpen() || bChatOpen || bMapOpen || !CanPlaySolo()) DeferredMedia=0;
+		else if (FPlatformTime::Seconds()>DeferredMedia) { DeferredMedia=0; Media(true); }
+	}
 	if (V && P) V->SetRadio(Station,bRadioPause?0:P->RadioVolume);
 	if (!V || !P || !CanPlaySolo())
 	{
 		if (bTrainerDirty) ResetTrainer();
 		if (V) V->LocalRide={};
-		if (Screen==EMRMenuScreen::Trainer || Screen==EMRMenuScreen::Condition) CloseMenu();
+		if (Screen==EMRMenuScreen::Trainer || Screen==EMRMenuScreen::Codes || Screen==EMRMenuScreen::Condition) CloseMenu();
 		bPrevCrash=false;
 		PrevSpeed=PrevVertical=0;
 		Typed.Reset();
@@ -78,6 +99,7 @@ void AMRPlayerController::TickLocalSystems(float Dt)
 	PrevSpeed=Ride.Speed; PrevVertical=Ride.VerticalSpeed;
 	T.Wear=P->bWearEnabled?P->BikeWear.FindRef(Id):0;
 	T.Alignment=P->BikeAlignment.FindRef(Id);
+	T.Visual=T.Wear*FMath::Clamp(P->DamageEffects,0.f,1.f);
 	if (P->RecoveryHours>0)
 	{
 		const auto* Env=AMRWorldEnvironment::Get(this);
@@ -115,6 +137,11 @@ bool AMRPlayerController::LocalKey(const FKey& Key)
 	{
 		if (Is("Trainer")) {OpenMenu(EMRMenuScreen::Trainer);return true;}
 		const double Now=FPlatformTime::Seconds();
+		if (DeferredMedia>0)
+		{
+			DeferredMedia=0;
+			if (Key!=EKeys::O) Media(true);
+		}
 		if (Now-LastTyped>1.6) Typed.Reset();
 		const FString Letter=Key.ToString();
 		if (Letter.Len()==1 && FChar::IsAlpha(Letter[0]))
@@ -124,11 +151,10 @@ bool AMRPlayerController::LocalKey(const FKey& Key)
 			auto* Env=AMRWorldEnvironment::Get(this);
 			if (P && Env)
 			{
-				const TCHAR* Commands[]={TEXT("HEALME"),TEXT("FIXBIKE"),TEXT("MANNYRAIN"),TEXT("SLOWTIME"),TEXT("NOTRAFFIC"),TEXT("SUNSHINE"),TEXT("MIDNIGHT")};
+
 				for (int I=0;I<7;I++)
 				{
-					FString Sequence=P->SoloCodes.FindRef(Commands[I]);
-					if (Sequence.IsEmpty()) Sequence=Commands[I];
+					const FString Sequence=Phrase(P,Commands[I]);
 					if (!Typed.EndsWith(Sequence)) continue;
 					switch(I)
 					{
@@ -160,6 +186,11 @@ bool AMRPlayerController::LocalKey(const FKey& Key)
 		}
 	}
 #endif
+	if (Is("MediaNext") && Key==EKeys::N && CanPlaySolo())
+	{
+		DeferredMedia=FPlatformTime::Seconds()+.45;
+		return true;
+	}
 	if (Is("Phone"))
 	{
 		if (FMath::Abs(GetVehicle()->GetSpeedMps())>.5f || bSoloDrive) LocalNotice(TEXT("Park in free roam to open phone"));
@@ -217,6 +248,23 @@ void AMRPlayerController::BuildLocalMenu()
 		return;
 	}
 	if (!CanPlaySolo()) return;
+	#if SINGLE_PLAYER_OFFLINE
+	if (Screen==EMRMenuScreen::Codes)
+	{
+		Title=FText::FromString(TEXT("TRAINER   /   CODE PHRASES"));
+		Row(TEXT("Restore default codes"),TEXT("Reset all"),[P](){P->SoloCodes.Reset();});
+		for (auto* Code:Commands) P->SoloCodes.FindOrAdd(Code);
+		for (auto* Code:Commands)
+		{
+			Row(Code,Code,[](){});
+			auto& Item=Items.Last();
+			Item.EditText=P->SoloCodes.Find(Code);
+			Item.MaxLen=16;
+		}
+		Footer=FText::FromString(TEXT("3-16 letters per code. Leave empty for default. Use unique phrases."));
+		return;
+	}
+#endif
 	const bool Trainer=Screen==EMRMenuScreen::Trainer;
 	Title=FText::FromString(Trainer?TEXT("OFFLINE   /   TRAINER"):TEXT("SERVICE   /   CONDITION"));
 	auto Repair=[this,P,Id](){P->BikeWear.Remove(Id);P->BikeAlignment.Remove(Id);SaveProfile();LocalNotice(TEXT("Vehicle repaired"));};
@@ -235,12 +283,14 @@ void AMRPlayerController::BuildLocalMenu()
 		const TCHAR* Region[]={TEXT("Front"),TEXT("Left"),TEXT("Right"),TEXT("Vertical")};
 		Row(TEXT("Last impact estimate"),FString::Printf(TEXT("%s   %.1f m/s"),Region[FMath::Clamp(P->LastRegion,0,3)],std::hypot(P->LastImpactSpeed,P->LastImpactVertical)));
 		Switch(TEXT("Mechanical wear"),P->bWearEnabled);
+		Slider(TEXT("Visible bike damage"),P->DamageEffects,0,1,.1f);
 		Slider(TEXT("Recovery speed"),P->RecoveryRate,.25f,4.f,.25f);
 		Row(TEXT("Traffic density"),FString::Printf(TEXT("%d%%"),P->TrafficPercent),{},[P](int D){P->TrafficPercent=FMath::Clamp(P->TrafficPercent+5*D,0,100);});
 		Row(TEXT("Pedestrian density"),FString::Printf(TEXT("%d%%"),P->PedestrianPercent),{},[P](int D){P->PedestrianPercent=FMath::Clamp(P->PedestrianPercent+5*D,0,100);});
 		return;
 	}
 #if SINGLE_PLAYER_OFFLINE
+	Row(TEXT("Edit cheat codes"),TEXT("Keyboard"),[this](){OpenMenu(EMRMenuScreen::Codes);});
 	Row(TEXT("Reset trainer modifiers"),TEXT("Default handling"),[this](){ResetTrainer();});
 	Row(TEXT("Player"),TEXT("Reset condition"),Heal);
 	Switch(TEXT("Ignore new injuries"),bInvincible);
@@ -266,6 +316,39 @@ void AMRPlayerController::BuildLocalMenu()
 	}
 	Row(TEXT("Time scale"),FString::Printf(TEXT("%.1fx"),TuneTime),{},[this](int D){ChangeClock(TuneTime+.1f*D);});
 	Slider(TEXT("Chase FOV offset"),TuneFov,-20,20,2);
+	if (AMRGeoWorld::Find(this) && !bSoloDrive)
+	{
+		auto Travel=[&](const TCHAR* Label,FVector2D Point)
+		{
+			Row(Label,TEXT("Fast travel"),[this,Point](){
+				auto* World=AMRGeoWorld::Find(this);
+				auto* Ride=GetVehicle();
+				const auto Roads=FMRRouteGraph::Get();
+				if (!CanPlaySolo() || !Ride || !World || !Roads || Ride->IsReplayPlaying() || Ride->IsOnFoot())
+				{ LocalNotice(TEXT("Mount up and wait for the road map"));return; }
+				for (int I=0;I<12;++I)
+				{
+					const double A=I*2.4;
+					FMRRouteGraph::FSnap Snap;
+					const auto Sample=Point+FVector2D(FMath::Cos(A),FMath::Sin(A))*(I*850.);
+					if(!Roads->Snap(Sample,12000,Snap)) continue;
+					const auto& E=Roads->Edges[Snap.Edge];
+					const FVector2D Site(Snap.P);
+					if (((E.Flags>>8)&255)>3 || !World->CanArriveAt(Site,Ride)) continue;
+					const auto D=Roads->Points[E.First+Snap.Seg+1]-Roads->Points[E.First+Snap.Seg];
+					Ride->TeleportRider(Site,FMath::RadiansToDegrees(FMath::Atan2(D.Y,D.X)));
+					CloseMenu();return;
+				}
+				LocalNotice(TEXT("No clear road found. Try again later."));
+			});
+		};
+		Travel(TEXT("Beetham Tower"),{-38000,41000});
+		Travel(TEXT("Northern Quarter"),{58000,-46000});
+		Travel(TEXT("Piccadilly Gardens"),{52248,-18144});
+		Travel(TEXT("Deansgate"),{-29600,13000});
+		Travel(TEXT("Castlefield"),{-70500,52000});
+		Travel(TEXT("Manchester Town Hall"),{0,0});
+	}
 	Row(TEXT("World & damage"),TEXT("Density / recovery"),[this](){OpenMenu(EMRMenuScreen::Condition);});
 	Footer=FText::FromString(TEXT("Offline   /   HEALME  FIXBIKE  MANNYRAIN  SLOWTIME  NOTRAFFIC  SUNSHINE  MIDNIGHT"));
 #endif
@@ -277,7 +360,7 @@ void AMRPlayerController::CheckOfflineSystems()
 {
 	auto* P=GetProfile();
 	auto* V=GetVehicle();
-	if(!P || !V || CheckPhase>=9) return;
+	if(!P || !V || CheckPhase>=11) return;
 	auto Check=[](bool Passed,const TCHAR* Test)
 	{
 		if(Passed) { UE_LOG(LogTemp,Display,TEXT("OfflineCheck PASS %s"),Test); }
@@ -305,7 +388,13 @@ void AMRPlayerController::CheckOfflineSystems()
 		}
 		Check(P->RecoveryHours==0,TEXT("recovery code"));ChangeClock(.5f);bActivityActive=true;ActivityDestination=FVector2D(9000000,9000000);break;
 	case 7: Check(!CanPlaySolo() && !bTrainerDirty && TuneTime==1,TEXT("timed mode reset"));bActivityActive=false;break;
-	case 8: Check(CanPlaySolo() && !IsSoloDrive(),TEXT("return to free roam"));break;
+	case 8: Check(CanPlaySolo() && !IsSoloDrive(),TEXT("return to free roam"));OpenMenu(EMRMenuScreen::Codes);break;
+	case 9:
+		Check(Items.Num()==8 && Items[1].EditText,TEXT("code bindings"));
+		CloseMenu();LocalKey(EKeys::F5);break;
+	case 10:
+		Check(Items.ContainsByPredicate([](const FMRMenuItem& I){return I.Label.ToString()==TEXT("Castlefield");}),TEXT("landmark list"));
+		CloseMenu();break;
 	}
 }
 #endif

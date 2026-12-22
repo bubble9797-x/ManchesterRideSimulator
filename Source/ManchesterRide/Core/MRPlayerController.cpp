@@ -924,7 +924,7 @@ void AMRPlayerController::OpenMenu(EMRMenuScreen NewScreen)
 		SetSoloDrive(false);
 	if (NewScreen == EMRMenuScreen::Multiplayer || NewScreen == EMRMenuScreen::Server ||
 		NewScreen == EMRMenuScreen::Host || NewScreen == EMRMenuScreen::Join) ResetTrainer();
-	Typed.Reset();
+	Typed.Reset(); DeferredMedia=0;
 	if (NewScreen == EMRMenuScreen::None) { CloseMenu(); return; }
 	if (Screen != EMRMenuScreen::None && Screen != NewScreen) ScreenStack.Push(Screen);
 	if (NewScreen == EMRMenuScreen::Garage && GetProfile()) { GarageVehicle = GetProfile()->VehicleId; GarageQuery.Reset(); }
@@ -1263,6 +1263,7 @@ void AMRPlayerController::RebuildMenu()
 	switch (Screen)
 	{
 	case EMRMenuScreen::Trainer:
+	case EMRMenuScreen::Codes:
 	case EMRMenuScreen::Condition:
 	case EMRMenuScreen::Phone:
 		BuildLocalMenu(); break;

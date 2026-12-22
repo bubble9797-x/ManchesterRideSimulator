@@ -16,7 +16,7 @@ inline float Recover(float hours, float gameMinutes, float factor)
 
 struct FLocalRide
 {
-	float Wear=0, Alignment=0, Grip=1, Spring=1, Mass=1, Jump=1, Walk=1, FovOffset=0;
+	float Visual=0, Wear=0, Alignment=0, Grip=1, Spring=1, Mass=1, Jump=1, Walk=1, FovOffset=0;
 	bool NoFall=false, Instant=false, SuppressRecords=false;
 	void Apply(FVehicleParams& bike, FRiderInput& input) const
 	{

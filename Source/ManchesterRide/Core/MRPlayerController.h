@@ -29,7 +29,7 @@ enum class EMRMenuScreen : uint8
 	Server,         // the Manchester Ride dedicated server: join / account / voice
 	ServerLogin,
 	ServerRegister,
-	Trainer, Phone, Condition,
+	Trainer, Phone, Condition, Codes,
 };
 
 /** One row in the canvas menu (drawn by AMRHUD). Left/Right adjust, Confirm activates. */
@@ -193,7 +193,7 @@ private:
 	void Media(bool Skip);
 	void SetSoloDrive(bool Enable);
 	FString NoticeText, Typed;
-	double NoticeUntil=0, LastTyped=0;
+	double NoticeUntil=0, LastTyped=0, DeferredMedia=0;
 	float PrevSpeed=0, PrevVertical=0, SaveElapsed=0, SavedClockRate=1;
 	float TuneGrip=1, TuneMass=1, TuneSpring=1, TuneJump=1, TuneWalk=1, TuneFov=0, TuneTime=1;
 	bool bPrevCrash=false,bFreezeClock=false,bInvincible=false,bIndestructible=false,bInstant=false,bNoFall=false,bWideRing=false;
