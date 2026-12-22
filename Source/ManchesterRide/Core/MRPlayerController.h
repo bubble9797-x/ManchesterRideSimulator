@@ -61,6 +61,8 @@ public:
 
 	// ---- Menu model for the HUD ----
 	EMRMenuScreen GetMenuScreen() const { return Screen; }
+	bool CanPlaySolo() const;
+	bool IsSoloDrive() const { return bSoloDrive && CanPlaySolo(); }
 	bool IsMenuOpen() const { return Screen != EMRMenuScreen::None; }
 	const TArray<FMRMenuItem>& GetMenuItems() const { return Items; }
 	int32 GetMenuSelection() const { return Selected; }
@@ -173,6 +175,12 @@ private:
 	int32 RouteRequestId = 0;
 	double LastRouteRequest = -100.0;
 	float ArrivedTime = -100.f;
+	void SetSoloDrive(bool Enable);
+	void TickSoloDrive(float Dt);
+	bool bSoloDrive=false, bSelector=false, bRingVisible=false;
+	int32 PulseSlot=0, RingScore=0;
+	float RingTime=0, RingCooldown=0, RingFlash=0;
+	FVector2D RingOffset=FVector2D::ZeroVector;
 	bool bActivityActive = false;
 	FVector2D ActivityDestination = FVector2D::ZeroVector;
 	float ActivityStarted = 0.f;

@@ -109,6 +109,7 @@ public:
 	/** Server identity keys seen before ("host:port" -> hex). Warns if a server's key ever changes. */
 	UPROPERTY() TMap<FString, FString> ServerKeys;
 
+	UPROPERTY() int32 SoloRingBest = 0;
 	// Records
 	UPROPERTY() float BestWheelieDistance = 0.f;
 	UPROPERTY() float BestWheelieTime = 0.f;

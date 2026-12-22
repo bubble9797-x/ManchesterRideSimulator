@@ -664,6 +664,13 @@ void AMRRideVehicle::ApplyDriveDamage(uint8 Hits,bool Down)
 	for(int I=0;I<ImpactDots.Num();++I) ImpactDots[I]->SetVisibility(I<Hits*2);
 }
 
+void AMRRideVehicle::ClearPulse()
+{
+	PulseHold=PulseBlend=PulseFlash=0;
+	for (auto* Part : {PulseCore.Get(), PulseShell.Get(), PulseTrail.Get()})
+		if (Part) Part->SetVisibility(false);
+}
+
 void AMRRideVehicle::FocusPulse(FRotator View, bool bLaunch)
 {
 	if (PulseBlend < 0.01f) PulseFollow = View;

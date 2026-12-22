@@ -231,15 +231,10 @@ void UMRServerClient::ResetSession()
 	bUpdVerifying = false;
 	for (TPair<uint16, FMRServerRider>& P : Riders) DestroyRider(P.Value);
 	Riders.Reset();
-	if (bDrive && LocalVehicle() && Profile() && Profile()->bFirstPerson) LocalVehicle()->SetCameraMode(EMRCameraMode::FirstPerson);
-	bDrive = bSupportsDrive = false;
 	LastLook.Reset();
 	LastStateSent=LastPing=0;
-	Damage=0; bOut=false;
+	
 	SentStyle=0; Freestyle=0; NextStyle=0;
-	Tags = 0;
-	PulseTarget = 0;
-	NextPulse = NextFocus = FeedbackEnd = NextToggle = 0;
 	StopVoice();
 	MyId = 0;
 	bOp = false;
@@ -367,95 +362,6 @@ FString UMRServerClient::RiderCount() const
 		: FString::Printf(TEXT("%d"), Riders.Num()+1);
 }
 
-void UMRServerClient::ToggleDriveBy()
-{
-	const double Now = FPlatformTime::Seconds();
-	if (!IsOnline() || !bSupportsDrive || Now < NextToggle) return;
-	NextToggle = Now + 0.65;
-	FWriter W; W.U8(CDriveBy); W.U8(bDrive ? 0 : 1);
-	Link->SendReliable(W.B);
-}
-
-FString UMRServerClient::DriveStatus() const
-{
-	int32 Players = 1, Best = Tags;
-	for (const auto& Pair : Riders)
-		if (Pair.Value.bDriveBy) { ++Players; Best = FMath::Max(Best, int32(Pair.Value.Tags)); }
-	return FString::Printf(TEXT("DRIVE BY    /    %d of 10    /    %s"), Tags,
-		Players == 1 ? TEXT("Waiting for riders") : *FString::Printf(TEXT("%d playing    Best %d"), Players, Best));
-}
-
-void UMRServerClient::TickPulse(APlayerController* PC, bool bFocus, bool bLaunch)
-{
-	PulseTarget = 0;
-	if (!IsOnline() || !bDrive || bOut || !bFocus) return;
-	AMRRideVehicle* V = LocalVehicle();
-	if (!V || V->IsOnFoot() || V->IsReplayPlaying() || V->GetSimState().bCrashed) return;
-	if (V->GetCameraMode() != EMRCameraMode::ThirdPerson) V->SetCameraMode(EMRCameraMode::ThirdPerson);
-	FVector Eye; FRotator View;
-	PC->GetPlayerViewPoint(Eye, View);
-	const FVector Origin = V->GetActorLocation() + FVector(0,0,55);
-	uint8 Zone=1;
-	float Best = 0.f;
-	for (const auto& Pair : Riders)
-	{
-		const FMRServerRider& Rider = Pair.Value;
-		AMRRideVehicle* Candidate = Rider.Actor.Get();
-		if (!Rider.bDriveBy || !Candidate || Rider.ShieldUntil > FPlatformTime::Seconds() || (Rider.LastState.Flags & EMRNetFlags::Crashed)) continue;
-		const FVector Point = Candidate->GetActorLocation() + FVector(0,0,55);
-		const FVector Offset = Point - Eye;
-		const double Depth = Offset.Dot(View.Vector());
-		const float Range = DriveWeaponSlot == 2 ? 18000.f : DriveWeaponSlot == 1 ? 9000.f : 6000.f;
-		if (Depth <= 0 || FVector::DistSquared(Point, Origin) > Range*Range) continue;
-		const float Error = (Offset - View.Vector()*Depth).Size() / ((DriveWeaponSlot == 2 ? 48.f : 95.f) + Depth * (DriveWeaponSlot == 2 ? 0.010f : 0.022f));
-		if (Error > 1.f || (PulseTarget && Error >= Best)) continue;
-		FCollisionQueryParams Query(SCENE_QUERY_STAT(MRPulse), false, V);
-		Query.AddIgnoredActor(Candidate);
-		if (GetWorld()->LineTraceTestByChannel(Eye, Point, ECC_Visibility, Query) ||
-			GetWorld()->LineTraceTestByChannel(Origin, Point, ECC_Visibility, Query)) continue;
-		const FVector Cross=Eye+View.Vector()*Depth;
-		Zone=Cross.Z<Point.Z ? 2 : 1;
-		PulseTarget = Pair.Key;
-		Best = Error;
-	}
-	if (PulseTarget) View = (Riders.FindChecked(PulseTarget).Actor->GetActorLocation() - V->GetActorLocation()).Rotation();
-	View.Normalize();
-	const double Now = FPlatformTime::Seconds();
-	bLaunch = bLaunch && Now >= NextPulse;
-	V->FocusPulse(View, bLaunch);
-	if (!bLaunch && Now < NextFocus) return;
-	NextFocus = Now + .10;
-	FWriter W; W.U8(bLaunch ? CPulse : CFocus);
-	if (bLaunch) { NextPulse = Now + .42; W.U16(PulseTarget); }
-	W.F32(float(View.Yaw)); W.F32(float(View.Pitch));
-	if(bLaunch) W.U8(Zone);
-	Link->SendUnreliable(W.B);
-}
-
-void UMRServerClient::ResetDamage()
-{
-	if(!IsOnline() || !bDrive) return;
-	FWriter W; W.U8(0x0E); Link->SendReliable(W.B);
-}
-
-void UMRServerClient::CycleDriveWeapon(int32 Direction)
-{
-	if (!bDrive) return;
-	DriveWeaponSlot = (DriveWeaponSlot + Direction + 3) % 3;
-	Feedback = FString::Printf(TEXT("Drive By: %s"), *DriveWeaponName());
-	FeedbackEnd = FPlatformTime::Seconds() + 1.8;
-}
-
-FString UMRServerClient::DriveWeaponName() const
-{
-	switch (DriveWeaponSlot)
-	{
-	case 2: return TEXT("Sniper");
-	case 1: return TEXT("Carbine");
-	default: return TEXT("Pulse");
-	}
-}
-
 void UMRServerClient::SendLook()
 {
 	const UMRSaveGame* P = Profile();
@@ -487,7 +393,7 @@ void UMRServerClient::HandleMessage(const std::vector<uint8_t>& M)
 			Motd = FromUtf8(R.Str());
 			ServerName = FromUtf8(R.Str());
 			MaxPlayers = R.U16();
-			bSupportsDrive = R.Left() && (R.U8() & 1);
+			// Ignore legacy relay capabilities.
 			if (!Token.IsEmpty() && bRemember) SaveLogin(MyName, Token);
 			else if (!bRemember && PendingMode != EMRLoginMode::Saved) { SavedUser.Reset(); SavedToken.Reset(); IFileManager::Get().Delete(*LoginFile(), false, true, true); }
 			State = EMRServerState::Online;
@@ -520,32 +426,12 @@ void UMRServerClient::HandleMessage(const std::vector<uint8_t>& M)
 		const uint32 Paint = R.U32(), Jacket = R.U32(), Helmet = R.U32();
 		const FString Look = FromUtf8(R.Str());
 		if (R.bBad) return;
-		const bool bPlaying = R.Left() >= 2 && R.U8() != 0;
-		const uint8 Score = R.Left() ? R.U8() : 0;
+		if (R.Left() >= 2) { R.U8(); R.U8(); } // reserved legacy fields
 		const uint8 StyleId=R.Left()>=5 ? R.U8() : 0;
 		const uint32 StylePoints=R.Left()>=4 ? R.U32() : 0;
-		const uint8 Hits=R.Left()?FMath::Min<int32>(5,R.U8()):0;
-		const bool Down=R.Left() && R.U8()!=0;
-		if (Id == MyId)
-		{
-			bOp = bIsOp;
-			if (bPlaying != bDrive)
-			{
-				bDrive = bPlaying;
-				PulseTarget = 0;
-				FeedbackEnd = 0;
-				if (AMRRideVehicle* V = LocalVehicle())
-					V->SetCameraMode(!bDrive && Profile() && Profile()->bFirstPerson ? EMRCameraMode::FirstPerson : EMRCameraMode::ThirdPerson);
-				AddChat(ChatSystem, TEXT(""), bDrive ? TEXT("Drive By  /  First to 10 tags wins. Hold right mouse to equip, left click to pulse.") : TEXT("Back in free ride."));
-			}
-			Tags = Score;
-			Damage=Hits; bOut=Down;
-			return;
-		}
+		if (Id == MyId) { bOp = bIsOp; return; }
 		FMRServerRider& Rd = Riders.FindOrAdd(Id);
 		Rd.Stunt=StyleId; Rd.Freestyle=StylePoints;
-		Rd.Damage=Hits; Rd.bOut=Down;
-		Rd.bDriveBy = bPlaying; Rd.Tags = Score;
 		Rd.Id = Id; Rd.Name = Name; Rd.bOp = bIsOp;
 		if (!Veh.IsEmpty()) { Rd.VehicleId = FName(*Veh); Rd.Paint = UnpackColor(Paint); Rd.Jacket = UnpackColor(Jacket); Rd.Helmet = UnpackColor(Helmet); Rd.LookCode = Look; }
 		break;
@@ -558,38 +444,6 @@ void UMRServerClient::HandleMessage(const std::vector<uint8_t>& M)
 		if(R.bBad || Style>30) break;
 		if(Id==MyId) Freestyle=Points;
 		else if(auto* Other=Riders.Find(Id)) { Other->Stunt=Style; Other->Freestyle=Points; }
-		break;
-	}
-	case SPulse:
-	case SFocus:
-	{
-		if (!bDrive) break;
-		const bool bLaunch = M[0] == SPulse;
-		const uint16 From = R.U16();
-		const uint16 To = bLaunch ? R.U16() : 0;
-		const uint8 Score = bLaunch ? R.U8() : 0;
-		const float Yaw = R.F32(), Pitch = R.F32();
-		if (R.bBad || !FMath::IsFinite(Yaw) || !FMath::IsFinite(Pitch)) break;
-		FMRServerRider* Other = Riders.Find(From);
-		if (From != MyId && (!Other || !Other->bDriveBy)) break;
-		if (Other && Other->Actor.IsValid()) Other->Actor->FocusPulse(FRotator(Pitch, Yaw, 0), bLaunch);
-		if (!To) break;
-		if (FMRServerRider* Tagged = Riders.Find(To)) Tagged->ShieldUntil = FPlatformTime::Seconds() + 1.5;
-		if (Other) Other->Tags = Score;
-		else Tags = Score;
-		if (Score >= 10)
-		{
-			Feedback = (Other ? Other->Name : MyName) + TEXT(" wins!   /   New round");
-			FeedbackEnd = FPlatformTime::Seconds() + 3;
-			AddChat(ChatSystem, TEXT(""), Feedback);
-			Tags = 0;
-			for (auto& Pair : Riders) Pair.Value.Tags = 0;
-		}
-		else if (To == MyId || From == MyId)
-		{
-			Feedback = Other ? TEXT("Tagged by ") + Other->Name : TEXT("+1   TAG");
-			FeedbackEnd = FPlatformTime::Seconds() + 0.9;
-		}
 		break;
 	}
 	case SPlayerLeave:
@@ -749,7 +603,7 @@ void UMRServerClient::UpdateRiders()
 			V->SetRiderLook(FMRRiderLook::Decode(Rd.LookCode));
 			Rd.AppliedConfig = Config;
 		}
-		V->ApplyDriveDamage(Rd.Damage,Rd.bOut);
+		
 		V->StuntId=Rd.Stunt<=30 ? Rd.Stunt : 0;
 		V->SetDisplayName(Rd.Name);
 	}

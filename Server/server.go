@@ -18,12 +18,12 @@ type packet struct {
 }
 
 type Player struct {
-	driveState
-	id   uint16
-	sess *Session
-	acc  *Account
-	name string
-	op   bool
+	lastPose time.Time
+	id       uint16
+	sess     *Session
+	acc      *Account
+	name     string
+	op       bool
 	stuntState
 	vehicle string
 	paint   uint32
@@ -307,14 +307,9 @@ func (s *Server) handleMsg(sess *Session, m []byte) {
 		if p != nil && len(m) == 2 {
 			s.setStunt(p, m[1], time.Now())
 		}
-	case 0x0E:
-		if p != nil && p.drive && len(m) == 1 && (p.out || p.damage > 0) {
-			p.out = false
-			p.damage = 0
-			s.broadcastReliable(s.playerMsg(p), nil)
-		}
-	case CDriveBy, CPulse, CFocus:
-		s.driveMessage(p, m, time.Now())
+	case 0x0E, CDriveBy, CPulse, CFocus:
+		// Reserved legacy message IDs. No combat state exists on this relay.
+		return
 	case CState:
 		if p == nil || len(m) != 1+StateSize {
 			return
@@ -651,7 +646,7 @@ func (s *Server) finishLogin(sess *Session, a *Account, issueToken bool) {
 	w.Str(s.cfg.Str("motd"))
 	w.Str(s.cfg.Str("server-name"))
 	w.U16(uint16(s.riderLimit()))
-	w.U8(1) // supports Drive By
+	w.U8(0) // reserved legacy capabilities
 	sess.ch.Reliable(w.b)
 	for _, o := range s.players {
 		if o != p {
@@ -684,12 +679,12 @@ func (s *Server) playerMsg(p *Player) []byte {
 	w.U32(p.jacket)
 	w.U32(p.helmet)
 	w.Str(p.look)
-	w.U8(b2u(p.drive))
-	w.U8(p.points)
+	w.U8(0) // preserve legacy player record layout
+	w.U8(0)
 	w.U8(p.stunt)
 	w.U32(p.style)
-	w.U8(p.damage)
-	w.U8(b2u(p.out))
+	w.U8(0)
+	w.U8(0)
 	return w.b
 }
 

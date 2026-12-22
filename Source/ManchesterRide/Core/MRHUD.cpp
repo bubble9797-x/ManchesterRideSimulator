@@ -93,6 +93,29 @@ void AMRHUD::DrawHUD()
 		DrawFullMap(PC);
 		return;
 	}
+	if (PC->IsSoloDrive() && PC->bRingVisible && !PC->IsMenuOpen())
+	{
+		const float X=Canvas->ClipX*.5f,Y=Canvas->ClipY*.5f;
+		const TCHAR* Labels[]={TEXT("Pulse"),TEXT("Wave"),TEXT("Prism")};
+		Text(FString::Printf(TEXT("SOLO   /   %s   /   %d pts"),Labels[PC->PulseSlot],PC->RingScore),X,85*S,UI::White,1.f,false,true);
+		if (PC->bSelector)
+		{
+			for(int I=0;I<3;++I){
+				float A=I*2.f*PI/3.f, U=X+130*S*FMath::Sin(A), H=Y-130*S*FMath::Cos(A);
+				Panel(U-68*S,H-8*S,136*S,44*S,I==PC->PulseSlot?UI::Good:UI::PanelBg);
+				Text(Labels[I],U,H,UI::White,.9f,false,true);
+			}
+		}
+		else
+		{
+			const float Radius=PC->PulseSlot==0?34:PC->PulseSlot==1?57:20;
+			for(int I=0;I<32;++I){
+				const float A=I*PI/16.f;
+				Panel(X+S*(PC->RingOffset.X+Radius*FMath::Sin(A)),Y+S*(PC->RingOffset.Y+Radius*FMath::Cos(A)),4*S,4*S,PC->RingFlash>0?UI::Good:UI::White);
+			}
+			Panel(X-3*S,Y-3*S,6*S,6*S,PC->RingCooldown>0?UI::PanelBg:UI::Good);
+		}
+	}
 	DrawSessionInfo(PC);
 	DrawCompetition();
 	const UMRServerClient* SC = UMRServerClient::Get(this);
@@ -100,28 +123,6 @@ void AMRHUD::DrawHUD()
 	if (SC && SC->IsOnline())
 	{
 		DrawVoice();
-		if (SC->InDriveBy() && V && !PC->IsMenuOpen() && !PC->IsChatOpen() && !PC->IsPlayerListHeld())
-		{
-			const float CX = Canvas->ClipX * .5f, CY = Canvas->ClipY * .5f;
-			Text(FString::Printf(TEXT("WEAPON  %s   [mouse wheel]"), *SC->DriveWeaponName()), CX, 70*S, UI::White, .85f, false, true);
-			const FLinearColor Cyan(.05f,.91f,1.f);
-			const FLinearColor Tint = SC->HasPulseLock() ? UI::Good : Cyan;
-			Panel(CX-230*S, 86*S, 460*S, 68*S, UI::PanelBg);
-			Text(SC->DriveStatus(), CX, 92*S, Cyan, .9f, false, true);
-			Text(SC->bOut ? FString(TEXT("KNOCKED OUT   /   Respawn to return")) : FString::Printf(TEXT("Bike %d%%   /   RMB focus   LMB tag"),100-20*SC->Damage), CX, 121*S, UI::White, .76f, false, true);
-			Bar(CX-230*S, 151*S, 460*S, 3*S, SC->PulseCharge(), Tint);
-			if (V->IsFocusingPulse())
-			{
-				const float Gap = (6.f+7.f*(1.f-SC->PulseCharge()))*S;
-				for (int32 Sign : {-1,1})
-				{
-					DrawLine(CX+Sign*Gap,CY,CX+Sign*(Gap+10*S),CY,Tint,2*S);
-					DrawLine(CX,CY+Sign*Gap,CX,CY+Sign*(Gap+10*S),Tint,2*S);
-				}
-				DrawRect(Tint, CX-1.5f*S, CY-1.5f*S, 3*S, 3*S);
-			}
-			Text(SC->PulseFeedback(), CX, CY+45*S, UI::White, 1.1f, false, true);
-		}
 		if (!PC->IsMenuOpen()) DrawChat(PC);
 	}
 	if (PC->IsMenuOpen()) DrawMenu(PC);
@@ -451,12 +452,6 @@ void AMRHUD::DrawNameTags(AMRRideVehicle* Self)
 		FString Name = Other->GetRiderDisplayName();
 		if (Name.IsEmpty()) continue;
 		const FMRServerRider* Rider = ByActor.FindRef(Other);
-		const bool bPlaying = Rider && SC->InDriveBy() && Rider->bDriveBy;
-		if (bPlaying)
-		{
-			Name += FString::Printf(TEXT("   /   %d"), Rider->Tags);
-			if (Rider->ShieldUntil > FPlatformTime::Seconds()) Name += TEXT("   SHIELD");
-		}
 		if (Rider && SC->IsRiderTalking(*Rider)) Name = TEXT("(( ") + Name + TEXT(" ))");
 		const FVector Head = Other->GetActorLocation() + FVector(0, 0, 190.f);
 		const float Dist = FVector::Dist(Cam, Head) / 100.f;
@@ -464,7 +459,7 @@ void AMRHUD::DrawNameTags(AMRRideVehicle* Self)
 		const FVector Screen = Project(Head, false);
 		const float Alpha = FMath::Clamp(1.2f - Dist / 400.f, 0.25f, 1.f);
 		const float Scale = FMath::Clamp(1.2f - Dist / 300.f, 0.6f, 1.1f);
-		Text(Name, Screen.X, Screen.Y, bPlaying ? FLinearColor(.1f,.94f,1.f,Alpha) : FLinearColor(1.f, 1.f, 1.f, Alpha), Scale, false, true);
+		Text(Name, Screen.X, Screen.Y, FLinearColor(1.f, 1.f, 1.f, Alpha), Scale, false, true);
 		Text(FString::Printf(TEXT("%d m"), FMath::RoundToInt(Dist)), Screen.X, Screen.Y + 24.f * S * Scale, FLinearColor(0.8f, 0.8f, 0.8f, Alpha * 0.8f), Scale * 0.75f, false, true);
 	}
 }

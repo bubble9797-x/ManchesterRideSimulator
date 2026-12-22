@@ -5,6 +5,7 @@ public class ManchesterRide : ModuleRules
 	public ManchesterRide(ReadOnlyTargetRules Target) : base(Target)
 	{
 		PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
+		PublicDefinitions.Add("SINGLE_PLAYER_OFFLINE=" + (Target.Type == TargetType.Server ? "0" : "1"));
 		CppStandard = CppStandardVersion.Cpp20;
 
 		PublicIncludePaths.AddRange(new string[] { ModuleDirectory, System.IO.Path.Combine(ModuleDirectory, "Sim") });

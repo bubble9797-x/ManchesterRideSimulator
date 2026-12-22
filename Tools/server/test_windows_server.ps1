@@ -51,8 +51,10 @@ try {
  $peer=New-TestProgram $client "127.0.0.1 $Port RiderTwo $pw login 7 --drive-peer"
  Start-Sleep -Milliseconds 900
  $tagger=New-TestProgram $client "127.0.0.1 $Port RiderOne $pw login 4 --drive-tag"
- if((Read-TestClient $tagger) -notmatch 'joined=1 tag=1' -or (Read-TestClient $peer) -notmatch 'joined=1 tag=1 focus=1'){throw 'drive by exchange failed'}
- "PASS Drive By opt-in, pose and confirmed tag"
+ foreach($legacy in $tagger,$peer){
+  if((Read-TestClient $legacy) -notmatch 'joined=0 tag=0 focus=0'){throw 'legacy combat was enabled'}
+ }
+ "PASS relay rejects legacy combat requests"
  $a=New-TestProgram $client "127.0.0.1 $Port StyleOne $pw register 5 --style"
  $b=New-TestProgram $client "127.0.0.1 $Port StyleTwo $pw register 5 --style"
  foreach($peer in $a,$b){$null=Read-TestClient $peer}

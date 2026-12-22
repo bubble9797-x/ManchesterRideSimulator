@@ -105,7 +105,6 @@ public:
 	const FString& GetServerName() const { return ServerName; }
 	const FString& GetMotd() const { return Motd; }
 	FString RiderCount() const;
-	bool HasDriveBy() const { return bSupportsDrive; }
 	uint32 Freestyle=0;
 	uint32 TopStyle() const
 	{
@@ -113,21 +112,9 @@ public:
 		for(const auto& Pair : Riders) Best=FMath::Max(Best,Pair.Value.Freestyle);
 		return Best;
 	}
-	bool InDriveBy() const { return bDrive; }
-	void ToggleDriveBy();
-	void TickPulse(APlayerController* PC, bool bFocus, bool bLaunch);
-	void ResetDamage();
-	uint8 Damage=0;
-	bool bOut=false;
-	void CycleDriveWeapon(int32 Direction);
-	FString DriveWeaponName() const;
-	FString DriveStatus() const;
-	bool HasPulseLock() const { return PulseTarget != 0; }
-	float PulseCharge() const { return FMath::Clamp(float(1.0 - (NextPulse - FPlatformTime::Seconds()) / 0.42), 0.f, 1.f); }
-	FString PulseFeedback() const { return FPlatformTime::Seconds() < FeedbackEnd ? Feedback : FString(); }
 	int32 GetPingMs() const { return PingMs; }
 	bool IsTransmitting() const { return bTransmitting; }
-	int32 DriveWeapon() const { return DriveWeaponSlot; }
+	
 	bool IsRiderTalking(const FMRServerRider& R) const { return FPlatformTime::Seconds() - R.LastVoiceTime < 0.35; }
 	FString GetFingerprint() const;
 	/** True once, right after a successful login (the menu closes itself). */
@@ -189,12 +176,7 @@ private:
 	int32 MaxPlayers = 0;
 	uint8 SentStyle=0;
 	double NextStyle=0;
-	bool bSupportsDrive = false, bDrive = false;
-	int32 DriveWeaponSlot = 0; // 0 pulse, 1 carbine, 2 sniper
-	uint8 Tags = 0;
-	uint16 PulseTarget = 0;
-	double NextPulse = 0, NextFocus = 0, FeedbackEnd = 0, NextToggle = 0;
-	FString Feedback;
+	
 	int32 PingMs = 0;
 	FString LastLook;
 	double LastStateSent = 0.0, LastPing = 0.0;

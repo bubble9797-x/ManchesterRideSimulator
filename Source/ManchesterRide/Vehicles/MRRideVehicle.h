@@ -94,6 +94,7 @@ public:
 	EMRCameraMode GetCameraMode() const { return CameraMode; }
 	void AddLookInput(FVector2D Delta);
 	void ToggleReplay();
+	void ClearPulse();
 	void FocusPulse(FRotator View, bool bLaunch);
 	bool IsFocusingPulse() const { return PulseHold > 0.f; }
 private:

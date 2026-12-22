@@ -524,14 +524,10 @@ void AMRPlayerController::PlayerTick(float DeltaTime)
 		ClientMessage(FString::Printf(TEXT("Activity complete in %.2f seconds. Best %.2f"), Time, GetProfile() ? GetProfile()->BestActivitySeconds : Time));
 	}
 	UpdateRidingInput(DeltaTime);
+	TickSoloDrive(DeltaTime);
 
 	if (UMRServerClient* SC = GetServer())
 	{
-		if (SC->InDriveBy())
-		{
-			const bool bActive = !IsMenuOpen() && !bMapOpen && !bChatOpen && !bPlayerListHeld && !bWheelVisible && !bWheelCommitted;
-			SC->TickPulse(this, bActive && IsInputKeyDown(EKeys::RightMouseButton), IsInputKeyDown(EKeys::LeftMouseButton) || WasInputKeyJustPressed(EKeys::LeftMouseButton));
-		}
 		if (SC->ConsumeJustJoined() && (Screen == EMRMenuScreen::Server || Screen == EMRMenuScreen::ServerLogin || Screen == EMRMenuScreen::ServerRegister))
 		{
 			LoginPassword.Reset(); RegPassword.Reset(); RegPassword2.Reset();
@@ -610,7 +606,7 @@ void AMRPlayerController::ApplyProfileToVehicle()
 	V->SetAssistSettings(A);
 	V->PreviewBikeColours(P->FrameColor, P->RimColor, P->PlasticColor);
 	V->SetCameraSensitivity(P->CameraSensitivity);
-	V->SetCameraMode((Screen == EMRMenuScreen::Garage || Screen == EMRMenuScreen::Rider) ? EMRCameraMode::GaragePreview : (P->bFirstPerson && !(GetServer() && GetServer()->InDriveBy()) ? EMRCameraMode::FirstPerson : EMRCameraMode::ThirdPerson));
+	V->SetCameraMode((Screen == EMRMenuScreen::Garage || Screen == EMRMenuScreen::Rider) ? EMRCameraMode::GaragePreview : (P->bFirstPerson && !IsSoloDrive() ? EMRCameraMode::FirstPerson : EMRCameraMode::ThirdPerson));
 	SetViewTarget(V);
 }
 
@@ -751,9 +747,6 @@ void AMRPlayerController::UpdateRidingInput(float DeltaTime)
 		SmoothedSteer = 0.f;
 	}
 	In.AssistLevel = P->AssistLevel;
-	const auto* Relay=GetServer();
-	const bool Playing=Relay && Relay->InDriveBy();
-	V->ApplyDriveDamage(Playing?Relay->Damage:0,Playing && Relay->bOut);
 	V->SetRiderInput(In);
 }
 
@@ -761,10 +754,10 @@ void AMRPlayerController::OnGearUp(const FInputActionValue&) { if (AMRRideVehicl
 void AMRPlayerController::OnGearDown(const FInputActionValue&) { if (AMRRideVehicle* V = GetVehicle()) V->RequestGearChange(-1); }
 void AMRPlayerController::OnAssistUp(const FInputActionValue&) { if (UMRSaveGame* P = GetProfile()) P->AssistLevel = FMath::Min(3, P->AssistLevel + 1); }
 void AMRPlayerController::OnAssistDown(const FInputActionValue&) { if (UMRSaveGame* P = GetProfile()) P->AssistLevel = FMath::Max(0, P->AssistLevel - 1); }
-void AMRPlayerController::OnRespawn(const FInputActionValue&) { if(auto* Relay=GetServer()) Relay->ResetDamage(); if (AMRRideVehicle* V = GetVehicle()) V->RequestRespawn(); }
-void AMRPlayerController::OnReplay(const FInputActionValue&) { if (!IsMenuOpen() && !bMapOpen && !(GetServer() && GetServer()->InDriveBy())) if (AMRRideVehicle* V = GetVehicle()) V->ToggleReplay(); }
+void AMRPlayerController::OnRespawn(const FInputActionValue&) { if (AMRRideVehicle* V = GetVehicle()) V->RequestRespawn(); }
+void AMRPlayerController::OnReplay(const FInputActionValue&) { if (!IsMenuOpen() && !bMapOpen && !IsSoloDrive()) if (AMRRideVehicle* V = GetVehicle()) V->ToggleReplay(); }
 void AMRPlayerController::OnOpenMenu(const FInputActionValue&) { if (!IsMenuOpen()) OpenMenu(EMRMenuScreen::Main); }
-void AMRPlayerController::OnDismount(const FInputActionValue&) { if (!(GetServer() && GetServer()->InDriveBy())) if (AMRRideVehicle* V = GetVehicle()) V->ToggleOnFoot(); }
+void AMRPlayerController::OnDismount(const FInputActionValue&) { if (!IsSoloDrive()) if (AMRRideVehicle* V = GetVehicle()) V->ToggleOnFoot(); }
 
 void AMRPlayerController::MRMap(const FString& MapName)
 {
@@ -778,7 +771,7 @@ void AMRPlayerController::OnCamera(const FInputActionValue&)
 {
 	if (AMRRideVehicle* V = GetVehicle())
 	{
-		if (GetServer() && GetServer()->InDriveBy()) return;
+		if (IsSoloDrive()) return;
 		V->CycleCameraMode();
 		if (UMRSaveGame* P = GetProfile()) P->bFirstPerson = V->GetCameraMode() == EMRCameraMode::FirstPerson;
 	}
@@ -814,10 +807,10 @@ bool AMRPlayerController::InputKey(const FInputKeyParams& Params)
 	const bool bCtrl = IsInputKeyDown(EKeys::LeftControl) || IsInputKeyDown(EKeys::RightControl);
 	auto PasteLine = []() { FString S; FPlatformApplicationMisc::ClipboardPaste(S); int32 Nl; if (S.FindChar(TEXT('\n'), Nl)) S.LeftInline(Nl); S.ReplaceInline(TEXT("\r"), TEXT("")); return S; };
 	UMRServerClient* SC = GetServer();
-	if (SC && SC->InDriveBy() && !IsMenuOpen() && !bMapOpen && !bChatOpen && !bWheelVisible && !bPlayerListHeld && Params.Event == IE_Pressed &&
+	if (IsSoloDrive() && !IsMenuOpen() && !bMapOpen && !bChatOpen && !bWheelVisible && !bPlayerListHeld && Params.Event == IE_Pressed &&
 		(K == EKeys::MouseScrollUp || K == EKeys::MouseScrollDown))
 	{
-		SC->CycleDriveWeapon(K == EKeys::MouseScrollUp ? 1 : -1);
+		PulseSlot=(PulseSlot+(K == EKeys::MouseScrollUp ? 1 : 2))%3; RingCooldown=.25f;
 		return true;
 	}
 	// The captured mouse controls a virtual pointer. Commit the displayed sector once.
@@ -917,6 +910,9 @@ bool AMRPlayerController::InputKey(const FInputKeyParams& Params)
 
 void AMRPlayerController::OpenMenu(EMRMenuScreen NewScreen)
 {
+	if (NewScreen == EMRMenuScreen::Multiplayer || NewScreen == EMRMenuScreen::Server ||
+		NewScreen == EMRMenuScreen::Host || NewScreen == EMRMenuScreen::Join || NewScreen == EMRMenuScreen::Browser)
+		SetSoloDrive(false);
 	if (NewScreen == EMRMenuScreen::None) { CloseMenu(); return; }
 	if (Screen != EMRMenuScreen::None && Screen != NewScreen) ScreenStack.Push(Screen);
 	if (NewScreen == EMRMenuScreen::Garage && GetProfile()) { GarageVehicle = GetProfile()->VehicleId; GarageQuery.Reset(); }
@@ -1151,14 +1147,6 @@ void AMRPlayerController::BuildServerMenu(FAddFn& Add, FInfoFn& Info, FGoFn& Go)
 		Info(LOCTEXT("SName", "Server"), FText::FromString(SC->GetServerName()));
 		Info(LOCTEXT("SYou", "Logged in as"), FText::Format(LOCTEXT("SYouFmt", "{0}{1}"), FText::FromString(SC->GetMyName()), SC->IsOp() ? LOCTEXT("SOp", "  (operator: /help for commands)") : FText::GetEmpty()));
 		Info(LOCTEXT("SRiders", "Riders online"), FText::Format(LOCTEXT("SRidersFmt", "{0}     ping {1} ms"), FText::FromString(SC->RiderCount()), SC->GetPingMs()));
-		if (SC->HasDriveBy())
-		{
-			if (const AMRRideVehicle* Ride = GetVehicle(); !SC->InDriveBy() && (!Ride || Ride->IsOnFoot() || Ride->IsReplayPlaying()))
-				Info(LOCTEXT("DriveMount", "Drive By"), LOCTEXT("Mount", "Return to your vehicle to play"));
-			else
-				Add(SC->InDriveBy() ? LOCTEXT("DriveLeave", "Leave Drive By") : LOCTEXT("DriveJoin", "Play Drive By"),
-					LOCTEXT("DriveRules", "Pulse tag  /  First to 10"), [this, SC]() { SC->ToggleDriveBy(); CloseMenu(); });
-		}
 		Add(LOCTEXT("SChat", "Chat (or press T while riding)"), FText::GetEmpty(), [this]() { CloseMenu(); OpenChat(FString()); });
 		VoiceSettings();
 		Add(LOCTEXT("SLeave", "Leave the server"), FText::GetEmpty(), [SC]() { SC->Disconnect(); });
@@ -1262,7 +1250,10 @@ void AMRPlayerController::RebuildMenu()
 	{
 	case EMRMenuScreen::Main:
 		Title = LOCTEXT("TitleMain", "MANCHESTER RIDING SIMULATOR");
-		Add(LOCTEXT("Ride", "Ride (free roam)"), FText::GetEmpty(), [this]() { CloseMenu(); });
+		Add(LOCTEXT("Ride", "Ride (free roam)"), FText::GetEmpty(), [this]() { SetSoloDrive(false); CloseMenu(); });
+		if (CanPlaySolo() && GetVehicle() && !GetVehicle()->IsOnFoot() && !GetVehicle()->IsReplayPlaying())
+			Add(FText::FromString(bSoloDrive ? TEXT("Leave Drive By") : TEXT("Drive By / solo ring challenge")),
+				FText::FromString(FString::Printf(TEXT("Best %d"),P->SoloRingBest)),[this](){SetSoloDrive(!bSoloDrive);CloseMenu();});
 		Add(LOCTEXT("WesternCircuit", "Route to western race circuit"), FText::GetEmpty(), [this]()
 		{
 			SetWaypoint(FVector2D(-3059200,-268800)); CloseMenu(); OnOpenMap(FInputActionValue());
@@ -1279,7 +1270,7 @@ void AMRPlayerController::RebuildMenu()
 		if (bHasWaypoint && GetVehicle() && FVector2D::Distance(FVector2D(GetVehicle()->GetActorLocation()), Waypoint) > 10000.f)
 			Add(LOCTEXT("TimedRoute", "Start timed route to waypoint"), FText::GetEmpty(), [this]()
 			{
-				ActivityDestination = Waypoint; ActivityStarted = GetWorld()->GetTimeSeconds(); bActivityActive = true; CloseMenu();
+				ActivityDestination = Waypoint; ActivityStarted = GetWorld()->GetTimeSeconds(); SetSoloDrive(false); bActivityActive = true; CloseMenu();
 			});
 		if (bActivityActive)
 			Add(LOCTEXT("CancelActivity", "Cancel timed route"), FText::GetEmpty(), [this]() { bActivityActive = false; RebuildMenu(); });
@@ -1617,6 +1608,7 @@ void AMRPlayerController::RebuildMenu()
 	case EMRMenuScreen::Controls:
 	{
 		Title = LOCTEXT("TitleControls", "CONTROLS");
+		if (IsSoloDrive()) Info(FText::FromString(TEXT("Drive By / RMB focus, LMB pulse, hold middle mouse for wheel or scroll to switch")));
 		UMRInputConfig* C = UMRInputConfig::Get();
 		for (const UMRInputConfig::FBindable& B : C->GetBindables())
 		{

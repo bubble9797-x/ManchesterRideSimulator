@@ -100,7 +100,7 @@ int main(int argc, char** argv)
 					// Keep test tokens in memory. No player credentials belong in the checkout.
 					bIn = true;
 					Self = Id;
-					if (Drive && (Max || R.U8() != 1)) return 7;
+					if (Drive && (Max || R.U8() != 0)) return 7;
 					FWriter W; W.U8(CLook); W.Str(Style ? "ebike_hardtail" : "bmx_street"); W.U32(0xff0000ff); W.U32(0xff00ff00); W.U32(0xffffffff); W.Str("abc");
 					L.SendReliable(W.B);
 					if (Drive) { FWriter Join; Join.U8(CDriveBy); Join.U8(1); L.SendReliable(Join.B); }
@@ -228,7 +228,7 @@ int main(int argc, char** argv)
 	if (Drive)
 	{
 		printf("drive: joined=%d tag=%d focus=%d\n", JoinedMode, SawTag, SawFocus);
-		return JoinedMode && SawTag && (Tagger || SawFocus) ? 0 : 8;
+		return bIn && !JoinedMode && !SawTag && !SawFocus ? 0 : 8;
 	}
 	return bIn && !bDownloading && !WaitForPush ? 0 : 6;
 }
