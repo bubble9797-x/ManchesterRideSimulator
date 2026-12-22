@@ -27,6 +27,7 @@ public:
 	void SetVoice(EVoice InVoice, int32 InCylinders);
 	void SetDriveState(float Rpm, float Throttle, float MotorPowerW, float SpeedMps);
 	void SetTyreState(float Roughness, float SkidAmount, bool bGrounded);
+	void TriggerShot(float Gain) { PendingShot.store(Gain); }
 	void TriggerThump(float Strength);
 
 protected:
@@ -43,6 +44,8 @@ private:
 	std::atomic<float> TargetRoughness{ 0.f };
 	std::atomic<float> TargetSkid{ 0.f };
 	std::atomic<bool> bTargetGrounded{ true };
+	std::atomic<float> PendingShot{ 0.f };
+	float ShotAge = 1.f, ShotGain = 0.f, ShotNoise = 0.f;
 	std::atomic<float> PendingThump{ 0.f };
 
 	// Audio-thread state

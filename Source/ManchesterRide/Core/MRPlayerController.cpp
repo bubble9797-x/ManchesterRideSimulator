@@ -1447,6 +1447,13 @@ void AMRPlayerController::RebuildMenu()
 			[this](int32 D) { GarageVehicle = UMRVehicleLibrary::CycleCategory(GarageVehicle, D); });
 		Add(LOCTEXT("Vehicle", "Vehicle"), FText::Format(LOCTEXT("VehFmt", "< {0} >   ({1}/{2})"), VI.DisplayName, InCat + 1, CatCount), nullptr,
 			[this](int32 D) { int32 I, N; GarageVehicle = UMRVehicleLibrary::CycleWithinCategory(GarageVehicle, D, I, N); });
+		Add(LOCTEXT("RideThis", "Ride this vehicle"), FText::GetEmpty(), [this, P]()
+		{
+			P->VehicleId = GarageVehicle;
+			if (const FLinearColor* Saved = P->PaintPerVehicle.Find(GarageVehicle)) { P->PaintColor = *Saved; P->FrameColor = *Saved; }
+			ApplyCustomisation(true);
+			CloseMenu();
+		});
 		Info(VI.Category, VI.Powertrain);
 		Info(VI.Description);
 		Info(LOCTEXT("Stats", "Mass (with rider) / governed top speed"), FText::Format(LOCTEXT("StatsFmt", "{0} kg / {1} mph"), Num(VI.MassKg), Num(VI.GovernedTopSpeedMph)));
@@ -1482,13 +1489,6 @@ void AMRPlayerController::RebuildMenu()
 			[P](int32 D) { P->JacketColor = Palette[(NearestPalette(P->JacketColor) + D + PaletteCount) % PaletteCount]; });
 		Add(LOCTEXT("Helmet", "Helmet"), FText::FromString(PaletteNames[NearestPalette(P->HelmetColor)]), nullptr,
 			[P](int32 D) { P->HelmetColor = Palette[(NearestPalette(P->HelmetColor) + D + PaletteCount) % PaletteCount]; });
-		Add(LOCTEXT("RideThis", "Ride this vehicle"), FText::GetEmpty(), [this, P]()
-		{
-			P->VehicleId = GarageVehicle;
-			if (const FLinearColor* Saved = P->PaintPerVehicle.Find(GarageVehicle)) { P->PaintColor = *Saved; P->FrameColor = *Saved; }
-			ApplyCustomisation(true);
-			CloseMenu();
-		});
 		Add(LOCTEXT("EditRider", "Edit rider (character editor)"), FText::GetEmpty(), Go(EMRMenuScreen::Rider));
 		Footer = LOCTEXT("GarageFooter", "No prices, no unlocks: pick anything, change it any time.");
 		break;

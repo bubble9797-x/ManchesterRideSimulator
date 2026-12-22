@@ -48,6 +48,7 @@ int32 UMRRideAudioComponent::OnGenerateAudio(float* OutAudio, int32 NumSamples)
 	const float TRpm = TargetRpm.load(), TThr = TargetThrottle.load(), TPow = TargetMotorPower.load();
 	const float TSpd = TargetSpeed.load(), TRough = TargetRoughness.load(), TSkid = TargetSkid.load();
 	const float TGround = bTargetGrounded.load() ? 1.f : 0.f;
+	if (const float Gain = PendingShot.exchange(0.f)) { ShotAge = ShotNoise = 0.f; ShotGain = Gain; }
 	const float NewThump = PendingThump.exchange(0.f);
 	if (NewThump > 0.f) { Thump = FMath::Max(Thump, NewThump); ThumpPhase = 0.f; }
 
@@ -115,6 +116,17 @@ int32 UMRRideAudioComponent::OnGenerateAudio(float* OutAudio, int32 NumSamples)
 			Thump *= 1.f - 12.f * Dt;
 		}
 
+		// Short transient, pitched body and filtered outdoor tail, independent of frame rate.
+		if (ShotAge < .34f)
+		{
+			const float T = ShotAge;
+			ShotNoise += FMath::Min(1.f, 8500.f * Dt) * (White - ShotNoise);
+			const float Crack = White * FMath::Exp(-105.f*T);
+			const float Body = FMath::Sin(2.f*PI*(91.f*T + 1.7f*(1.f-FMath::Exp(-80.f*T)))) * FMath::Exp(-31.f*T);
+			const float Tail = ShotNoise * FMath::Exp(-14.f*T);
+			S += .62f * ShotGain * (.58f*Crack + .39f*Body + .68f*Tail);
+			ShotAge += Dt;
+		}
 		OutAudio[i] = FMath::Clamp(S, -1.f, 1.f);
 	}
 	return NumSamples;

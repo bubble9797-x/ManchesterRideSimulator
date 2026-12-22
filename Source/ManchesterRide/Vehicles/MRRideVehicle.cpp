@@ -302,6 +302,7 @@ void AMRRideVehicle::ClearVisuals()
 	if (SwingPivotComp) SwingPivotComp->DestroyComponent();
 	if (Headlight) Headlight->DestroyComponent();
 	for (USceneComponent* C : RiderSegs) if (C) C->DestroyComponent();
+	HitStains.Reset();
 	RiderSegs.Reset();
 	bRagdoll = false;
 	if (CrankPivot) CrankPivot->DestroyComponent();
@@ -609,6 +610,45 @@ void AMRRideVehicle::BuildVisuals()
 
 void AMRRideVehicle::ApplyDriveDamage(uint8 Hits,bool Down)
 {
+	// The relay confirms rider knockouts separately from bike damage.
+	if (Down && HitStains.IsEmpty() && SphereMesh && RiderSegs.IsValidIndex(int32(EMRRiderSeg::Torso)))
+	{
+		USceneComponent* Torso = RiderSegs[int32(EMRRiderSeg::Torso)];
+		FRandomStream Pattern(1403);
+		for (int Side : {-1, 1})
+		{
+			for (int I = 0; I < 10; ++I)
+			{
+				const float Radius = I == 0 ? 0.f : Pattern.FRandRange(2.f, 10.f);
+				const double Angle = I * 2.4;
+				const FVector Target(Side*22., 4.+Radius*FMath::Cos(Angle), RiderDims.Torso*.58+Radius*FMath::Sin(Angle));
+				FVector P = Target, N = FVector::UpVector;
+				double Best = 625.;
+				for (USceneComponent* Child : Torso->GetAttachChildren())
+				{
+					auto* Mesh = Cast<UProceduralMeshComponent>(Child);
+					if (!Mesh) continue;
+					for (int K=0; K<Mesh->GetNumSections(); ++K)
+					{
+						const auto* Section = Mesh->GetProcMeshSection(K);
+						if (!Section) continue;
+						for (const auto& V : Section->ProcVertexBuffer)
+						{
+							const double D = FVector::DistSquared(Target, V.Position);
+							if (D >= Best || Side*V.Normal.X < .3) continue;
+							Best = D; P = V.Position; N = V.Normal;
+						}
+					}
+				}
+				if (Best >= 625.) continue;
+				const float Size = I == 0 ? 7.f : I < 4 ? 3.6f : Pattern.FRandRange(.6f, 1.9f);
+				const FLinearColor Tint = I < 4 ? FLinearColor(.21f,.004f,.008f) : FLinearColor(.46f,.012f,.015f);
+				if (auto* Mark = AddPart(Torso,SphereMesh,P+N*.12,FRotationMatrix::MakeFromZ(N).Rotator(),FVector(Size*.8,Size*1.14,.55),Tint,-1))
+					HitStains.Add(Mark);
+			}
+		}
+	}
+	if (Down != bKnockedOut) for (auto& Mark : HitStains) Mark->SetVisibility(Down);
 	bKnockedOut=Down;
 	if(DriveHits==Hits && ImpactDots.Num()>=Hits*2) return;
 	DriveHits=Hits;
@@ -629,7 +669,17 @@ void AMRRideVehicle::FocusPulse(FRotator View, bool bLaunch)
 	if (PulseBlend < 0.01f) PulseFollow = View;
 	PulseView = View;
 	PulseHold = 0.24f;
-	if (bLaunch) PulseFlash = 1.f;
+	if (bLaunch)
+	{
+		PulseFlash = 1.f;
+		if (Audio)
+		{
+			const auto* Listener = GetWorld()->GetFirstPlayerController();
+			const auto* Pawn = Listener ? Listener->GetPawn() : nullptr;
+			const float Distance = Pawn ? FVector::Distance(Pawn->GetActorLocation(), GetActorLocation()) : 0.f;
+			Audio->TriggerShot(1.f / (1.f + FMath::Square(Distance / 2400.f)));
+		}
+	}
 }
 
 void AMRRideVehicle::UpdateRiderPose(float DeltaSeconds)

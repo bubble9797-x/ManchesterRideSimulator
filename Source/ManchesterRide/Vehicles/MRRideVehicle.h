@@ -118,6 +118,7 @@ public:
 	uint8 DriveHits=0;
 	bool bKnockedOut=false;
 	UPROPERTY(Transient) TArray<TObjectPtr<UStaticMeshComponent>> ImpactDots;
+	UPROPERTY(Transient) TArray<TObjectPtr<UStaticMeshComponent>> HitStains;
 	uint8 StuntId = 0;
 	uint8 DisplayStunt = 0;
 	float StuntBlend = 0, StuntClock = 0;
