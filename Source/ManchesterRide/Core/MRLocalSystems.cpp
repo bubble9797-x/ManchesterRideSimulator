@@ -360,12 +360,44 @@ void AMRPlayerController::CheckOfflineSystems()
 {
 	auto* P=GetProfile();
 	auto* V=GetVehicle();
-	if(!P || !V || CheckPhase>=11) return;
+	if(!P || !V || CheckPhase>=431) return;
 	auto Check=[](bool Passed,const TCHAR* Test)
 	{
 		if(Passed) { UE_LOG(LogTemp,Display,TEXT("OfflineCheck PASS %s"),Test); }
 		else { UE_LOG(LogTemp,Error,TEXT("OfflineCheck FAIL %s"),Test); }
 	};
+	if (CheckPhase>=11)
+	{
+		// Give the streaming system time to settle between genuine trainer selections.
+		const int32 Frame=CheckPhase++ - 11;
+		if (Frame%70!=40 && Frame%70!=67) return;
+		struct FTarget { const TCHAR* Name; FVector2D Centre; };
+		static const FTarget Targets[]={
+			{TEXT("Beetham Tower"),{-38000,41000}}, {TEXT("Northern Quarter"),{58000,-46000}},
+			{TEXT("Piccadilly Gardens"),{52248,-18144}}, {TEXT("Deansgate"),{-29600,13000}},
+			{TEXT("Castlefield"),{-70500,52000}}, {TEXT("Manchester Town Hall"),{0,0}}
+		};
+		const auto& Target=Targets[Frame/70];
+		if (Frame%70==40)
+		{
+			if (IsMenuOpen()) CloseMenu();
+			LocalKey(EKeys::F5);
+			Selected=Items.IndexOfByPredicate([&](const FMRMenuItem& I){return I.Label.ToString()==Target.Name;});
+			if (Selected!=INDEX_NONE) OnMenuConfirm(FInputActionValue());
+			else { Selected=0; Check(false,Target.Name); }
+		}
+		else
+		{
+			const FVector Location=V->GetActorLocation();
+			auto* Geo=AMRGeoWorld::Find(this);
+			float Z=0;
+			const bool Ground=Geo && Geo->IsGroundReadyAt(Location) && Geo->GetGroundHeight(Location.X,Location.Y,Z);
+			Check(!IsMenuOpen() && Ground && FMath::Abs(Location.Z-Z)<250 &&
+				FVector2D::Distance(FVector2D(Location),Target.Centre)<22000,Target.Name);
+			if (IsMenuOpen()) CloseMenu();
+		}
+		return;
+	}
 	switch(CheckPhase++)
 	{
 	case 0: Check(CanPlaySolo(),TEXT("standalone")); LocalKey(EKeys::F5);break;
