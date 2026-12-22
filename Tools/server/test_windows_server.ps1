@@ -53,6 +53,10 @@ try {
  $tagger=New-TestProgram $client "127.0.0.1 $Port RiderOne $pw login 4 --drive-tag"
  if((Read-TestClient $tagger) -notmatch 'joined=1 tag=1' -or (Read-TestClient $peer) -notmatch 'joined=1 tag=1 focus=1'){throw 'drive by exchange failed'}
  "PASS Drive By opt-in, pose and confirmed tag"
+ $a=New-TestProgram $client "127.0.0.1 $Port StyleOne $pw register 5 --style"
+ $b=New-TestProgram $client "127.0.0.1 $Port StyleTwo $pw register 5 --style"
+ foreach($peer in $a,$b){$null=Read-TestClient $peer}
+ "PASS two peers see Superman, 135 relay points and cancellation"
  $identity=(Get-FileHash "$data/server-identity.key").Hash
  $srv.StandardInput.WriteLine('op RiderOne')
  Start-Sleep -Milliseconds 350

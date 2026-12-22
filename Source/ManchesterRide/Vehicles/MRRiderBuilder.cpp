@@ -736,6 +736,7 @@ void MRSolveRiderPose(const FMRRiderDims& D, const FMRRiderTargets& T, FMRRiderP
 		Cost += 600.f * FMath::Square(Th - Th0); // stay close to the vehicle's riding position
 		if (Cost < BestCost) { BestCost = Cost; BestTh = Th; }
 	}
+	BestTh = FMath::Lerp(BestTh, T.PoseLean, T.PoseWeight);
 	const FVector Sp = Spine(BestTh);
 	const FVector Fwd = RollQ.RotateVector(FVector(FMath::Cos(BestTh), 0.f, -FMath::Sin(BestTh)));
 	const FVector Sc = Hip + Sp * D.Torso;

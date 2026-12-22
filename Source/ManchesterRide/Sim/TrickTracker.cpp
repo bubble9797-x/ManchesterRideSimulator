@@ -70,7 +70,20 @@ namespace MRSim
 			if (Gesture != ETrick::Wheelie)
 			{
 				if (ActiveGesture == Gesture) GestureTime += Dt;
-				else { ActiveGesture = Gesture; GestureTime = Dt; }
+				else
+				{
+					if (ActiveGesture != ETrick::Wheelie && GestureTime >= 0.25f)
+					{
+						FTrickEvent G;
+						G.Trick = ActiveGesture;
+						G.Duration = GestureTime;
+						G.Points = static_cast<int>(GestureTime * (ActiveGesture == ETrick::NoHand ? 220.f : ActiveGesture == ETrick::KneeKnock ? 180.f : 140.f));
+						G.Label = ActiveGesture == ETrick::OneHand ? "One hander" : ActiveGesture == ETrick::NoHand ? "No hander" : ActiveGesture == ETrick::KneeKnock ? "Knee knocker" : "Seat stand";
+						AddToCombo(G);
+					}
+					ActiveGesture = Gesture;
+					GestureTime = Dt;
+				}
 			}
 			else if (ActiveGesture != ETrick::Wheelie)
 			{

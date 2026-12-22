@@ -112,6 +112,9 @@ public:
 	// Records
 	UPROPERTY() float BestWheelieDistance = 0.f;
 	UPROPERTY() float BestWheelieTime = 0.f;
+	UPROPERTY() TArray<int32> TrickSlots = {1,2,3,4,5,6};
+	UPROPERTY() bool bFreestyle = true;
+	UPROPERTY() int32 BestStyle = 0;
 	UPROPERTY() int32 BestTrickScore = 0;
 	UPROPERTY() float BestActivitySeconds = 0.f;
 	UPROPERTY() double TotalDistanceKm = 0.0;

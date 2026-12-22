@@ -40,6 +40,8 @@ struct FMRChatLine
 struct FMRServerRider
 {
 	uint16 Id = 0;
+	uint8 Stunt=0;
+	uint32 Freestyle=0;
 	bool bDriveBy = false;
 	uint8 Tags = 0;
 	double ShieldUntil = 0;
@@ -102,6 +104,13 @@ public:
 	const FString& GetMotd() const { return Motd; }
 	FString RiderCount() const;
 	bool HasDriveBy() const { return bSupportsDrive; }
+	uint32 Freestyle=0;
+	uint32 TopStyle() const
+	{
+		uint32 Best=Freestyle;
+		for(const auto& Pair : Riders) Best=FMath::Max(Best,Pair.Value.Freestyle);
+		return Best;
+	}
 	bool InDriveBy() const { return bDrive; }
 	void ToggleDriveBy();
 	void TickPulse(APlayerController* PC, bool bFocus, bool bLaunch);
@@ -170,6 +179,8 @@ private:
 	FString MyName, ServerName, Motd;
 	bool bOp = false;
 	int32 MaxPlayers = 0;
+	uint8 SentStyle=0;
+	double NextStyle=0;
 	bool bSupportsDrive = false, bDrive = false;
 	uint8 Tags = 0;
 	uint16 PulseTarget = 0;

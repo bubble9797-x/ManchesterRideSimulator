@@ -1,4 +1,5 @@
 #include "Vehicles/MRRideVehicle.h"
+#include "Vehicles/MRStunts.h"
 #include "Core/MRGameInstance.h"
 #include "Core/MRSaveGame.h"
 
@@ -617,6 +618,11 @@ void AMRRideVehicle::UpdateRiderPose(float DeltaSeconds)
 	const bool bCrashedNow = bLocal ? Sim.bCrashed : (NetFlags & EMRNetFlags::Crashed) != 0;
 	if (bCrashedNow || bOnFoot || bReplayPlaying || bRagdoll)
 	{
+		StuntId = DisplayStunt = 0;
+		StuntBlend = StuntClock = 0;
+	}
+	if (bCrashedNow || bOnFoot || bReplayPlaying || bRagdoll)
+	{
 		PulseHold = PulseFlash = PulseBlend = 0.f;
 	}
 	PulseHold = FMath::Max(0.f, PulseHold - Dt);
@@ -895,9 +901,28 @@ void AMRRideVehicle::UpdateRiderPose(float DeltaSeconds)
 	}
 	T.Hip = Hip;
 	T.HeadHint = Head;
+	if (bLocal && !MRStunts::Available(StuntId, Cat, bAir)) StuntId = 0;
+	if (DisplayStunt != StuntId && StuntBlend <= 0)
+	{
+		DisplayStunt = StuntId;
+		StuntClock = 0;
+	}
+	if (DisplayStunt!=StuntId && (DisplayStunt==17 || DisplayStunt==18 || DisplayStunt==20))
+		StuntClock=FMath::Min(.92f,StuntClock+DeltaSeconds*4.f);
+	else StuntClock += DeltaSeconds;
+	StuntBlend = FMath::FInterpConstantTo(StuntBlend, DisplayStunt && DisplayStunt == StuntId ? 1.f : 0.f, DeltaSeconds, 4.f);
+	MRStunts::Pose(T, DisplayStunt, FMath::SmoothStep(0.f,1.f,StuntBlend), StuntClock, Hgt, RigSeat, RigBars);
 
 	FMRRiderPose Pose;
 	MRSolveRiderPose(RiderDims, T, Pose);
+	if (DisplayStunt==18)
+	{
+		const float Angle = -360.f * FMath::SmoothStep(.16f,.91f,StuntClock);
+		const FQuat Q = FRotator(0,Angle,0).Quaternion();
+		const FTransform Rot(Q,RigBars-Q.RotateVector(RigBars));
+		for (auto& Segment : Pose.Seg) Segment = Segment * Rot;
+		for (auto& Joint : Pose.Joint) Joint = Rot.TransformPosition(Joint);
+	}
 	LastRiderPose = Pose;
 	if (Raise > 0.f)
 	{
@@ -1688,12 +1713,15 @@ void AMRRideVehicle::UpdateVisualPose(float DeltaSeconds)
 	else CR = FVector(L - L * FMath::Cos(P), 0.f, -L * FMath::Sin(P));
 
 	// SpinPivot sits on the ground under the box centre (contact frame x = L/2).
-	SpinPivot->SetRelativeRotation(FRotator(0.f, FMath::RadiansToDegrees(DisplayAirYaw), 0.f));
+	const float Turn = 360.f * FMath::SmoothStep(.16f, .91f, StuntClock);
+	const float Orbit = DisplayStunt==20 ? Turn : 0.f;
+	SpinPivot->SetRelativeRotation(FRotator(0.f, Orbit + FMath::RadiansToDegrees(DisplayAirYaw), 0.f));
 		BodyPivot->SetRelativeScale3D(bWallCrush && Sim.bCrashed && bRagdoll ? FVector(0.72,1.12,0.8) : FVector::OneVector);
-	BodyPivot->SetRelativeLocation(CR - FVector(ContactToCenterFwdCm, 0.f, 0.f));
-	BodyPivot->SetRelativeRotation(FRotator(FMath::RadiansToDegrees(P), 0.f, FMath::RadiansToDegrees(DisplayLean + FootDownLean))); // + leaning onto a foot when stopped
+	const FQuat Whip=FRotator(0,DisplayStunt==18 ? Turn : 0.f,0).Quaternion();
+	BodyPivot->SetRelativeLocation(CR - FVector(ContactToCenterFwdCm, 0.f, 0.f) + RigBars-Whip.RotateVector(RigBars));
+	BodyPivot->SetRelativeRotation(FRotator(FMath::RadiansToDegrees(P), 0.f, FMath::RadiansToDegrees(DisplayLean + FootDownLean + (DisplayStunt==19 ? .88f*StuntBlend : 0.f))).Quaternion()*Whip); // + leaning onto a foot when stopped
 
-	if (SteerPivot) SteerPivot->SetRelativeRotation(FRotator(0.f, FMath::RadiansToDegrees(DisplaySteer), 0.f));
+	if (SteerPivot) SteerPivot->SetRelativeRotation(FRotator(0.f, FMath::RadiansToDegrees(DisplaySteer) + (DisplayStunt==17 ? Turn : 0.f), 0.f));
 
 	const float Speed = GetSpeedMps();
 	const bool Burning = IsRemoteProxy() ? (LatestRemote.Flags & EMRNetFlags::Burnout) != 0 : Sim.bBurnout;

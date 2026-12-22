@@ -1,5 +1,16 @@
 # Manchester Riding Simulator
 
+## Build 9 · Tricks & Stunts
+
+Hold **B** or the controller **View / Back** button. Point with the mouse or right stick and release to select. Pick **Next page** and reopen to browse the next ten poses. Tap the wheel binding with the stick centred to cancel. Hold **1–6** for one hand, no hands, knee knock, seat stand, bar stand or Superman. Release the key to return to riding.
+
+Open **Controls → Tricks & Stunts** to change bindings, switch the freestyle display and scoring on or off, or change each favourite with left/right. Camera and replay remain on C and F9. Their former shared controller shortcut now opens the wheel, which includes camera on pages 1 and 3 and replay on page 2.
+
+The relay scores sustained movement once per selection. Alternate tricks within four seconds for a variety bonus and up to 5×. Local scores are estimates. The relay validates time, distance, vehicle, crash and airborne flags from reported movement, so scores may differ. Server session scores remain active when the local display is hidden.
+
+See [changes](CHANGELOG.md) and [test coverage](PROGRESS.md). The client and Windows relay packages are separate. For a self-hosted relay, preserve your data directory and replace the binary when stopped. Put the approved installer in its updates directory.
+
+
 See [the ride update](docs/RIDE_UPDATE.md) for the Windows build, PlayFlow server, controls and verification status.
 
 An open-world multiplayer riding simulator set in Greater Manchester, built in Unreal
@@ -12,13 +23,13 @@ and friends join through Playit.gg.
 > and riding at Piccadilly Gardens has been checked on screen
 > ([day](docs/screenshot_piccadilly_day.png), [night](docs/screenshot_piccadilly_night.png),
 > [vehicles](docs/screenshot_vehicles.png)). The whole county's roads, buildings, areas and
-> real terrain are imported, with windowed façades, road markings, street furniture and trees.
+> real terrain are imported, with windowed faÃ§ades, road markings, street furniture and trees.
 > Buildings are still flat-roofed extrusions, and there's no traffic, pedestrians or landmark
 > models yet. Vehicle names are real models; their handling is modelled per type.
 
 ## Quick start
 
-1. Install Unreal Engine **5.5** (Epic Games Launcher → Unreal Engine → Library → +)
+1. Install Unreal Engine **5.5** (Epic Games Launcher â†’ Unreal Engine â†’ Library â†’ +)
    and the **Visual Studio 2022** C++ build tools with a Windows SDK (UE 5.5 can't
    use the VS 2026 compiler).
 2. Run `Tools\build_editor.bat`. If `Content\GeoData\routes.bin` is missing, run `node Tools\geo_pipeline\make_routes.mjs` (map waypoints need it).
@@ -72,4 +83,4 @@ node --max-old-space-size=4096 Tools/geo_pipeline/test_ground.mjs --cells 3000
 - [docs/DEPENDENCIES.md](docs/DEPENDENCIES.md)
 - [TODO.md](TODO.md) and [DEVELOPMENT_STATUS.md](DEVELOPMENT_STATUS.md)
 
-Map data © OpenStreetMap contributors, ODbL.
+Map data Â© OpenStreetMap contributors, ODbL.

@@ -73,6 +73,7 @@ struct FMRRiderTargets
 	float KneeOutExtra[2] = { 0.f, 0.f }; // per leg, e.g. the inside knee when hanging off
 	float HeadYaw = 0.f;   // rad, look into the turn
 	// Weight shifts (all relative to the vehicle body):
+	float PoseLean = 0.f, PoseWeight = 0.f;
 	float TorsoBias = 0.f; // rad added to the preferred lean (+ = further forward over the bars)
 	float BodyRoll = 0.f;  // rad, torso roll about the hips (+ = right, same sense as the bike's lean)
 	float HeadPitch = 0.f; // rad added to the head's pitch (+ = chin down)

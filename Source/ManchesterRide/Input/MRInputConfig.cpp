@@ -81,6 +81,9 @@ void UMRInputConfig::CreateActions()
 	MenuBack     = MakeAction(this, TEXT("IA_MenuBack"), EInputActionValueType::Boolean);
 
 	// Rebindable single-key actions (axes like steer/balance/look keep their pairs; see docs/CONTROLS.md)
+	StuntWheel = MakeAction(this,TEXT("IA_StuntWheel"),EInputActionValueType::Boolean);
+	Quick = {OneHand,NoHand,KneeKnock};
+	for(int I=4;I<=6;++I) Quick.Add(MakeAction(this,*FString::Printf(TEXT("IA_Quick%d"),I),EInputActionValueType::Boolean));
 	Bindables = {
 		{ TEXT("Throttle"),   NSLOCTEXT("MR", "BThrottle", "Throttle / pedal"),     Throttle,     EKeys::W,           EKeys::Gamepad_RightTriggerAxis },
 		{ TEXT("FrontBrake"), NSLOCTEXT("MR", "BFront", "Front brake"),             FrontBrake,   EKeys::S,           EKeys::Gamepad_LeftTriggerAxis },
@@ -94,12 +97,15 @@ void UMRInputConfig::CreateActions()
 		{ TEXT("GearDown"),   NSLOCTEXT("MR", "BGearDown", "Gear down"),            GearDown,     EKeys::Q,           EKeys::Gamepad_FaceButton_Left },
 		{ TEXT("AssistUp"),   NSLOCTEXT("MR", "BAssistUp", "E-bike assist up"),     AssistUp,     EKeys::PageUp,      EKeys::Gamepad_DPad_Up },
 		{ TEXT("AssistDown"), NSLOCTEXT("MR", "BAssistDown", "E-bike assist down"), AssistDown,   EKeys::PageDown,    EKeys::Gamepad_DPad_Down },
-		{ TEXT("Camera"),     NSLOCTEXT("MR", "BCamera", "Camera (1st / 3rd)"),     CameraToggle, EKeys::C,           EKeys::Gamepad_Special_Left },
+		{ TEXT("Camera"),     NSLOCTEXT("MR", "BCamera", "Camera (1st / 3rd)"),     CameraToggle, EKeys::C,           FKey() },
 		{ TEXT("Respawn"),    NSLOCTEXT("MR", "BRespawn", "Respawn"),               Respawn,      EKeys::R,           EKeys::Gamepad_DPad_Left },
 		{ TEXT("PlayerList"), NSLOCTEXT("MR", "BPlayers", "Player list"),           PlayerList,   EKeys::Tab,         EKeys::Gamepad_DPad_Right },
 		{ TEXT("Map"),        NSLOCTEXT("MR", "BMap", "Map (full screen)"),           OpenMap,      EKeys::M,           EKeys::Gamepad_RightThumbstick },
-		{ TEXT("Replay"),     NSLOCTEXT("MR", "BReplay", "Replay last 30 seconds"),   Replay,       EKeys::F9,          EKeys::Gamepad_Special_Left },
+		{ TEXT("Replay"),     NSLOCTEXT("MR", "BReplay", "Replay last 30 seconds"),   Replay,       EKeys::F9,          FKey() },
+		{ TEXT("StuntWheel"), FText::FromString(TEXT("Trick wheel")), StuntWheel, EKeys::B, EKeys::Gamepad_Special_Left },
 	};
+	const FKey Keys[]={EKeys::One,EKeys::Two,EKeys::Three,EKeys::Four,EKeys::Five,EKeys::Six};
+	for(int I=0;I<6;++I) Bindables.Add(FBindable{FName(*FString::Printf(TEXT("Favourite%d"),I)),FText::FromString(FString::Printf(TEXT("Hold favourite %d"),I+1)),Quick[I],Keys[I],FKey()});
 }
 
 FKey UMRInputConfig::GetKeyboardKey(FName Action) const
@@ -136,6 +142,7 @@ void UMRInputConfig::Rebuild(const TArray<FMRKeyBinding>& Overrides, bool bInver
 		ActiveKeyboard.Add(B.Name, Kb);
 		ActiveGamepad.Add(B.Name, Pad);
 		R->MapKey(B.Action, Kb);
+		if (!Pad.IsValid()) continue;
 		FEnhancedActionKeyMapping& PadMap = R->MapKey(B.Action, Pad);
 		if (Pad.IsAnalog()) AddDeadZone(R, PadMap, 0.05f);
 	}
@@ -165,10 +172,6 @@ void UMRInputConfig::Rebuild(const TArray<FMRKeyBinding>& Overrides, bool bInver
 		if (bInvertLookY) AddNegate(R, Pad, false, true);
 	}
 	R->MapKey(OpenMenu, EKeys::Escape);
-	R->MapKey(Replay, EKeys::F9);
-	R->MapKey(OneHand, EKeys::One);
-	R->MapKey(NoHand, EKeys::Two);
-	R->MapKey(KneeKnock, EKeys::Three);
 	R->MapKey(OpenMenu, EKeys::Gamepad_Special_Right);
 
 	// Menu context (keyboard arrows/enter/escape, d-pad, left stick, A/B)

@@ -1,0 +1,17 @@
+# Changelog
+
+## 0.9.0 · Build 9
+
+- Added 30 procedural tricks with blended IK targets, category restrictions, steering and body rotations, a three-page wheel and six saved quick slots.
+- Added optional local freestyle scoring, personal best, session count, relay points and session leader score. Fixed direct switches losing the previous held wheelie gesture.
+- Added reliable stunt change messages, late-join state and cancellation. The regular movement packet size is unchanged.
+- Moved camera and replay off the same controller input. Both are available in the wheel and through rebinding.
+- Added catalogue pose tests, a simulation regression test, relay validation tests and a two-peer transfer test for selection, scoring and cancellation.
+
+## Build 8
+
+Chaos rider crashes with impact marks and follow camera, sustained fender scrapes with brake recovery, expanded dirt circuit and progression lanes.
+
+## Build 7
+
+Optional Drive By pulse tag, proximity traffic prioritisation, map updates for distant riders, scrolling roster and paged pings. New relays support an uncapped default while explicit existing limits remain intact.

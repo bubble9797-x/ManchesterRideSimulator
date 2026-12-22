@@ -19,11 +19,12 @@ type packet struct {
 
 type Player struct {
 	driveState
-	id      uint16
-	sess    *Session
-	acc     *Account
-	name    string
-	op      bool
+	id   uint16
+	sess *Session
+	acc  *Account
+	name string
+	op   bool
+	stuntState
 	vehicle string
 	paint   uint32
 	jacket  uint32
@@ -302,6 +303,10 @@ func (s *Server) handleMsg(sess *Session, m []byte) {
 			return
 		}
 		s.handleLogin(sess, mode, user, secret, build, ver)
+	case 0x0D:
+		if p != nil && len(m) == 2 {
+			s.setStunt(p, m[1], time.Now())
+		}
 	case CDriveBy, CPulse, CFocus:
 		s.driveMessage(p, m, time.Now())
 	case CState:
@@ -317,6 +322,7 @@ func (s *Server) handleMsg(sess *Session, m []byte) {
 		copy(p.state[:], m[1:])
 		p.hasPos = true
 		p.lastPose = time.Now()
+		s.checkStunt(p, p.lastPose)
 		p.dirty = true
 	case CLook:
 		if p == nil {
@@ -325,6 +331,9 @@ func (s *Server) handleMsg(sess *Session, m []byte) {
 		veh, paint, jacket, helmet, look := r.Str(), r.U32(), r.U32(), r.U32(), r.Str()
 		if r.Bad || len(veh) > 64 || len(look) > 160 {
 			return
+		}
+		if veh != p.vehicle {
+			s.setStunt(p, 0, time.Now())
 		}
 		p.vehicle, p.paint, p.jacket, p.helmet, p.look = veh, paint, jacket, helmet, look
 		s.broadcastReliable(s.playerMsg(p), nil)
@@ -671,6 +680,8 @@ func (s *Server) playerMsg(p *Player) []byte {
 	w.Str(p.look)
 	w.U8(b2u(p.drive))
 	w.U8(p.points)
+	w.U8(p.stunt)
+	w.U32(p.style)
 	return w.b
 }
 

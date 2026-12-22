@@ -12,6 +12,7 @@
 #include "Net/MRNetworkSettings.h"
 #include "Net/MRServerClient.h"
 #include "Vehicles/MRRideVehicle.h"
+#include "Vehicles/MRStunts.h"
 #include "Vehicles/MRVehicleLibrary.h"
 #include "World/MRGeoWorld.h"
 #include "World/MRPhotoLayer.h"
@@ -659,18 +660,73 @@ void AMRPlayerController::UpdateRidingInput(float DeltaTime)
 		In.bWheelie = Button(C->Wheelie);
 		if (WasInputKeyJustPressed(EKeys::F8)) MRPhone::OpenSettings();
 		In.bStand = Button(C->Stand);
-		In.bOneHand = Button(C->OneHand);
-		In.bNoHand = Button(C->NoHand);
-		In.bKneeKnock = Button(C->KneeKnock);
+
 		In.bHop = Button(C->Hop);
 		bPlayerListHeld = Button(C->PlayerList);
 
 		const FVector2D Mouse = EIn->GetActionValue(C->Look).Get<FVector2D>();
 		const FVector2D Pad = EIn->GetActionValue(C->LookPad).Get<FVector2D>();
-		V->AddLookInput(FVector2D(Mouse.X * 0.25f, Mouse.Y * 0.25f) + FVector2D(Pad.X, Pad.Y) * 140.f * DeltaTime);
+		auto SelectStyle = [&](int Id)
+		{
+			if (!MRStunts::Available(Id,V->GetParams().Category,V->GetSimState().bAirborne))
+			{
+				StyleFeedback = FString(TEXT("Requires ")) + MRStunts::FitText(MRStunts::List[Id].Fit);
+				FeedbackLeft = 2;
+				return;
+			}
+			V->StuntId=Id;
+		};
+		int Held=0;
+		for(int I=0;I<6;++I) if(Button(C->Quick[I])) Held=I+1;
+		if(Held!=QuickHeld)
+		{
+			QuickHeld=Held;
+			SelectStyle(Held && P->TrickSlots.IsValidIndex(Held-1) ? FMath::Clamp(P->TrickSlots[Held-1],1,30) : Held);
+		}
+		if(Button(C->StuntWheel))
+		{
+			if(!bWheelVisible) WheelCursor=FVector2D::ZeroVector;
+			bWheelVisible=true;
+			WheelCursor+=Mouse*.045;
+			if(WheelCursor.Size()>1.) WheelCursor.Normalize();
+			if(Pad.Size()>.35) WheelCursor=Pad;
+			Sector=WheelCursor.Size()<.25 ? -1 : (FMath::RoundToInt(FMath::Atan2(WheelCursor.X,WheelCursor.Y)*6./PI)+12)%12;
+		}
+		else if(bWheelVisible)
+		{
+			bWheelVisible=false;
+			if(Sector==10) WheelPage=(WheelPage+1)%3;
+			else if(Sector==11) { if(WheelPage==1) OnReplay(FInputActionValue()); else OnCamera(FInputActionValue()); }
+			else SelectStyle(Sector<0 ? 0 : 1+WheelPage*10+Sector);
+		}
+		In.bOneHand=V->StuntId==1; In.bNoHand=V->StuntId==2; In.bKneeKnock=V->StuntId==3;
+		FeedbackLeft-=DeltaTime;
+		ComboLeft-=DeltaTime;
+		if(ComboLeft<=0 || V->GetSimState().bCrashed) Combo=0;
+		if(V->StuntId!=LastStyle || FMath::Abs(V->GetSpeedMps())<2.f || !P->bFreestyle)
+		{
+			StyleTime=0;
+			LastStyle=V->StuntId;
+		}
+		else if(LastStyle && StyleTime<.6f)
+		{
+			StyleTime+=DeltaTime;
+			if(StyleTime>=.6f)
+			{
+				const bool Variety=LastStyle!=PreviousStyle && Combo>0;
+				Combo=Variety ? FMath::Min(5,Combo+1) : 1;
+				ComboLeft=4.f;
+				PreviousStyle=LastStyle;
+				StyleScore=FMath::Min(1000000000,StyleScore+(MRStunts::List[LastStyle].Points+(Variety?20:0))*Combo);
+				++StyleCount;
+				GetProfile()->BestStyle=FMath::Max(StyleScore,P->BestStyle);
+			}
+		}
+		if(!bWheelVisible) V->AddLookInput(FVector2D(Mouse.X * 0.25f, Mouse.Y * 0.25f) + FVector2D(Pad.X, Pad.Y) * 140.f * DeltaTime);
 	}
 	else
 	{
+		bWheelVisible=false; QuickHeld=0; V->StuntId=0;
 		bPlayerListHeld = false;
 		SmoothedSteer = 0.f;
 	}
@@ -1482,10 +1538,26 @@ void AMRPlayerController::RebuildMenu()
 		UMRInputConfig* C = UMRInputConfig::Get();
 		for (const UMRInputConfig::FBindable& B : C->GetBindables())
 		{
+			if(B.Action==C->StuntWheel) Info(FText::FromString(TEXT("TRICKS & STUNTS  /  Select a binding to change it")));
 			const FName Name = B.Name;
 			const FText Value = (bAwaitingKey && RebindAction == Name) ? LOCTEXT("PressKey", "press a key or button... (Esc cancels)")
 				: FText::Format(LOCTEXT("KeyFmt", "{0}   /   {1}"), C->GetKeyboardKey(Name).GetDisplayName(), C->GetGamepadKey(Name).GetDisplayName());
 			Add(B.Label, Value, [this, Name]() { bAwaitingKey = true; RebindAction = Name; });
+		}
+		Info(FText::FromString(TEXT("Hold wheel + aim mouse / right stick. Release to pick. Tap to cancel.")));
+		Info(FText::FromString(TEXT("Next changes page. Camera on pages 1/3, Replay on page 2.")));
+		Add(FText::FromString(TEXT("Freestyle scoring")),FText::FromString(P->bFreestyle?TEXT("On"):TEXT("Off")),[P](){P->bFreestyle=!P->bFreestyle;});
+		if(P->TrickSlots.Num()!=6) P->TrickSlots={1,2,3,4,5,6};
+		for(int I=0;I<6;++I)
+		{
+			int Id=FMath::Clamp(P->TrickSlots[I],1,30);
+			Add(FText::FromString(FString::Printf(TEXT("Favourite %d"),I+1)),FText::FromString(MRStunts::List[Id].Label),nullptr,
+				[P,I,Id](int32 Dir){P->TrickSlots[I]=1+(Id-1+Dir+30)%30;});
+		}
+		for(int I=1;I<=30;++I)
+		{
+			const auto& D=MRStunts::List[I];
+			Info(FText::FromString(D.Label),FText::FromString(FString::Printf(TEXT("%s  /  %d pts"),MRStunts::FitText(D.Fit),D.Points)));
 		}
 		Info(LOCTEXT("Fixed", "Steer: A/D or left stick X.  Lean back/forward: Up/Down or left stick Y.  Look: mouse or right stick."));
 		Add(LOCTEXT("ResetKeys", "Reset all to defaults"), FText::GetEmpty(), [this, P]() { P->KeyBindings.Reset(); UMRInputConfig::Get()->Rebuild(P->KeyBindings, P->bInvertLookY); ApplyInputContexts(); });

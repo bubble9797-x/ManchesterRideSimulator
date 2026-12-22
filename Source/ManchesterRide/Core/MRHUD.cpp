@@ -8,6 +8,7 @@
 #include "GeoProjection.h"
 #include "Net/MRServerClient.h"
 #include "Vehicles/MRRideVehicle.h"
+#include "Vehicles/MRStunts.h"
 #include "Vehicles/MRVehicleLibrary.h"
 #include "VehicleCatalog.h"
 #include "World/MRGeoWorld.h"
@@ -337,6 +338,25 @@ void AMRHUD::DrawRidingHUD(AMRPlayerController* PC, AMRRideVehicle* V)
 	const MRSim::FVehicleParams& P = V->GetParams();
 	const float CX = Canvas->ClipX, CY = Canvas->ClipY;
 
+	if(auto* Relay=PC->GetServer(); Relay && PC->GetProfile() && PC->GetProfile()->bFreestyle && Relay->TopStyle())
+		Text(FString::Printf(TEXT("Server  %u   /   Leader  %u"),Relay->Freestyle,Relay->TopStyle()),CX*.5f,CY*.91f,UI::Accent,.85f,false,true);
+	if(PC->bWheelVisible)
+	{
+		for(int I=0;I<12;++I)
+		{
+			const int Id=1+PC->WheelPage*10+I;
+			const float A=PI*I/6.f, X=CX*.5f+345*S*FMath::Sin(A), Y=CY*.5f-232*S*FMath::Cos(A);
+			const bool Ok=I>=10 || MRStunts::Available(Id,P.Category,Sim.bAirborne);
+			Panel(X-78*S,Y-19*S,156*S,38*S,UI::PanelBg);
+			Text(I==10?TEXT("Next page"):I==11?(PC->WheelPage==1?TEXT("Replay"):TEXT("Camera")):MRStunts::List[Id].Label,X,Y-10*S,PC->Sector==I?UI::Accent:Ok?UI::White:UI::Dim,.85f,false,true);
+		}
+		Text(FString::Printf(TEXT("FREESTYLE  %d/3"),PC->WheelPage+1),CX*.5f,CY*.5f-25*S,UI::Accent,1.f,false,true);
+		Text(PC->Sector<0?TEXT("Release to cancel"):TEXT("Release to select"),CX*.5f,CY*.5f,UI::White,.9f,false,true);
+	}
+	if(PC->FeedbackLeft>0 || V->StuntId)
+		Text(PC->FeedbackLeft>0?PC->StyleFeedback:FString(MRStunts::List[V->StuntId].Label),CX*.5f,CY*.82f,UI::Accent,1.2f,false,true);
+	if(PC->GetProfile() && PC->GetProfile()->bFreestyle && PC->StyleCount)
+		Text(FString::Printf(TEXT("%d tricks   %d pts   x%d   Best %d"),PC->StyleCount,PC->StyleScore,FMath::Max(1,PC->Combo),PC->GetProfile()->BestStyle),CX*.5f,CY*.87f,UI::White,.9f,false,true);
 	// ---- Speedometer (bottom right) ----
 	const float Mph = FMath::Abs(Sim.Speed) * 2.23694f;
 	const float PX = CX - 360.f * S, PY = CY - 230.f * S;

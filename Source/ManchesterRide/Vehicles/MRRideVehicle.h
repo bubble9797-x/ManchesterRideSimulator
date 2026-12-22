@@ -114,6 +114,9 @@ public:
 	void TeleportRider(const FVector2D& Where, float YawDeg);
 
 	// ---- Read-only state for HUD / audio ----
+	uint8 StuntId = 0;
+	uint8 DisplayStunt = 0;
+	float StuntBlend = 0, StuntClock = 0;
 	const MRSim::FRideState& GetSimState() const { return Sim; }
 	const MRSim::FVehicleParams& GetParams() const { return Params; }
 	const MRSim::FTrickTracker& GetTricks() const { return Tricks; }

@@ -233,6 +233,7 @@ void UMRServerClient::ResetSession()
 	Riders.Reset();
 	if (bDrive && LocalVehicle() && Profile() && Profile()->bFirstPerson) LocalVehicle()->SetCameraMode(EMRCameraMode::FirstPerson);
 	bDrive = bSupportsDrive = false;
+	SentStyle=0; Freestyle=0; NextStyle=0;
 	Tags = 0;
 	PulseTarget = 0;
 	NextPulse = NextFocus = FeedbackEnd = NextToggle = 0;
@@ -316,6 +317,13 @@ bool UMRServerClient::Tick(float DeltaTime)
 			LastPing = Now;
 			FWriter W; W.U8(CPing); W.U32(uint32(Now * 1000.0));
 			Link->SendUnreliable(W.B);
+		}
+		if (const auto* Bike=LocalVehicle(); Bike && Now>=NextStyle && SentStyle!=Bike->StuntId)
+		{
+			FWriter W; W.U8(0x0D); W.U8(Bike->StuntId);
+			Link->SendReliable(W.B);
+			NextStyle=Now+.15;
+			SentStyle=Bike->StuntId;
 		}
 		UpdateRiders();
 		TickVoice(Now);
@@ -498,9 +506,20 @@ void UMRServerClient::HandleMessage(const std::vector<uint8_t>& M)
 			return;
 		}
 		FMRServerRider& Rd = Riders.FindOrAdd(Id);
+		if(R.Left()>=5) { Rd.Stunt=R.U8(); Rd.Freestyle=R.U32(); }
 		Rd.bDriveBy = bPlaying; Rd.Tags = Score;
 		Rd.Id = Id; Rd.Name = Name; Rd.bOp = bIsOp;
 		if (!Veh.IsEmpty()) { Rd.VehicleId = FName(*Veh); Rd.Paint = UnpackColor(Paint); Rd.Jacket = UnpackColor(Jacket); Rd.Helmet = UnpackColor(Helmet); Rd.LookCode = Look; }
+		break;
+	}
+	case 0x90:
+	{
+		const uint16 Id=R.U16();
+		const uint8 Style=R.U8();
+		const uint32 Points=R.U32();
+		if(R.bBad || Style>30) break;
+		if(Id==MyId) Freestyle=Points;
+		else if(auto* Other=Riders.Find(Id)) { Other->Stunt=Style; Other->Freestyle=Points; }
 		break;
 	}
 	case SPulse:
@@ -691,6 +710,7 @@ void UMRServerClient::UpdateRiders()
 			V->SetRiderLook(FMRRiderLook::Decode(Rd.LookCode));
 			Rd.AppliedConfig = Config;
 		}
+		V->StuntId=Rd.Stunt<=30 ? Rd.Stunt : 0;
 		V->SetDisplayName(Rd.Name);
 	}
 	// Your own look changed in the garage / character editor: tell everyone.
