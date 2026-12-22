@@ -664,6 +664,11 @@ void AMRRideVehicle::ApplyDriveDamage(uint8 Hits,bool Down)
 	for(int I=0;I<ImpactDots.Num();++I) ImpactDots[I]->SetVisibility(I<Hits*2);
 }
 
+void AMRRideVehicle::SetRadio(int32 Channel,float Volume)
+{
+	if (Audio) Audio->SetRadio(FMath::Clamp(Channel,0,2),Channel?FMath::Clamp(Volume,0.f,1.f):0.f);
+}
+
 void AMRRideVehicle::ClearPulse()
 {
 	PulseHold=PulseBlend=PulseFlash=0;
@@ -789,7 +794,7 @@ void AMRRideVehicle::UpdateRiderPose(float DeltaSeconds)
 	// ---- Crash: the rider is thrown off and tumbles (world-space ragdoll) ----
 	static bool bCrashTestDone = false;
 	const bool bForceCrash = bCrashTest && !bCrashTestDone && GetWorld()->GetTimeSeconds() > CrashTestAt;
-	if ((bCrashedNow || bForceCrash) && !bRagdoll && BodyPivot)
+	if (!LocalRide.NoFall && (bCrashedNow || bForceCrash) && !bRagdoll && BodyPivot)
 	{
 		const FTransform BodyXf = BodyPivot->GetComponentTransform();
 		FMRRiderPose W;
@@ -1265,7 +1270,7 @@ void AMRRideVehicle::SimulateLocal(float DeltaSeconds)
 		const FVector Fwd = FVector(GetActorForwardVector().X, GetActorForwardVector().Y, 0.f).GetSafeNormal();
 		const FVector Right = FVector::CrossProduct(FVector::UpVector, Fwd);
 		FHitResult Hit;
-		AddActorWorldOffset((Fwd * Forward + Right * Input.Steer) * 240.f * DeltaSeconds, true, &Hit);
+		AddActorWorldOffset((Fwd * Forward + Right * Input.Steer) * 240.f * LocalRide.Walk * DeltaSeconds, true, &Hit);
 		Sim.Speed = 0.f;
 		Sim.Pitch = Sim.Lean = Sim.Steer = 0.f;
 		Sim.bAirborne = Sim.bCrashed = Sim.bFrontGrounded = false;
@@ -1296,7 +1301,7 @@ void AMRRideVehicle::SimulateLocal(float DeltaSeconds)
 	if (Sim.bCrashed)
 	{
 		CrashRespawnTimer += DeltaSeconds;
-		if (CrashRespawnTimer > CrashRespawnDelay)
+		if (LocalRide.Instant || CrashRespawnTimer > CrashRespawnDelay)
 		{
 			RequestRespawn();
 		}
@@ -1446,7 +1451,9 @@ void AMRRideVehicle::SimStep(float Dt)
 	if(DriveHits>=4) In.bWheelie=false;
 	if(DriveHits>=5) StuntId=0;
 	// --- Step the simulation ---
-	const MRSim::FStepResult R = MRSim::FRideSimulator::Step(Params, Assist, In, Front, Rear, Env, Sim, Dt);
+	MRSim::FVehicleParams Effective = Params;
+	LocalRide.Apply(Effective,In);
+	const MRSim::FStepResult R = MRSim::FRideSimulator::Step(Effective, Assist, In, Front, Rear, Env, Sim, Dt);
 	Tricks.Update(Params, Sim, In, R, Dt);
 	if (R.bLanded)
 	{
@@ -2000,7 +2007,7 @@ void AMRRideVehicle::UpdateCamera(float DeltaSeconds)
 	const float BasePitch = FMath::Lerp(-14.f, -8.f, FMath::Clamp(Speed / 25.f, 0.f, 1.f));
 	CameraBoom->SetRelativeRotation(FRotator(FMath::Lerp(BasePitch, -3.f, PulseBlend) + LookOffset.Pitch, LookOffset.Yaw, 0.f));
 	ThirdPersonCamera->SetRelativeRotation(FRotator(0.f, 0.f, FMath::RadiansToDegrees(DisplayLean) * 0.15f));
-	ThirdPersonCamera->SetFieldOfView(FMath::FInterpTo(ThirdPersonCamera->FieldOfView, FMath::Lerp(82.f + FMath::Clamp(Speed * 0.6f, 0.f, 18.f), 68.f, PulseBlend), DeltaSeconds, 3.f));
+	ThirdPersonCamera->SetFieldOfView(FMath::FInterpTo(ThirdPersonCamera->FieldOfView, FMath::Lerp(82.f + LocalRide.FovOffset + FMath::Clamp(Speed * 0.6f, 0.f, 18.f), 68.f, PulseBlend), DeltaSeconds, 3.f));
 	// First person: keep some lean but reduce it so the horizon is comfortable.
 	FirstPersonCamera->SetRelativeRotation(FRotator(LookOffset.Pitch, LookOffset.Yaw, -FMath::RadiansToDegrees(DisplayLean) * 0.4f));
 }

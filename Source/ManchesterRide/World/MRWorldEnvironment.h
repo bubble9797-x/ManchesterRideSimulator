@@ -51,6 +51,7 @@ public:
 	/** Server only. */
 	void SetTimeOfDay(float Hours);
 	void SetWeather(EMRWeather NewWeather, bool bLockWeather);
+	float ClockRate() const { return TimeScale; }
 	void SetTimeScale(float GameMinutesPerRealSecond) { TimeScale = GameMinutesPerRealSecond; }
 
 	/** Street lights etc. register here so they switch on at dusk. */

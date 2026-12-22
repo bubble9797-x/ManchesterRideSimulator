@@ -27,6 +27,7 @@ public:
 	void SetVoice(EVoice InVoice, int32 InCylinders);
 	void SetDriveState(float Rpm, float Throttle, float MotorPowerW, float SpeedMps);
 	void SetTyreState(float Roughness, float SkidAmount, bool bGrounded);
+	void SetRadio(int32 Channel,float Volume) { RadioChannel.store(Channel); RadioGain.store(Volume); }
 	void TriggerShot(float Gain) { PendingShot.store(Gain); }
 	void TriggerThump(float Strength);
 
@@ -45,6 +46,10 @@ private:
 	std::atomic<float> TargetSkid{ 0.f };
 	std::atomic<bool> bTargetGrounded{ true };
 	std::atomic<float> PendingShot{ 0.f };
+	std::atomic<int32> RadioChannel{0};
+	std::atomic<float> RadioGain{0};
+	int32 AudibleChannel=0;
+	float RadioLevel=0, BeatClock=0, TonePhase=0;
 	float ShotAge = 1.f, ShotGain = 0.f, ShotNoise = 0.f;
 	std::atomic<float> PendingThump{ 0.f };
 

@@ -81,6 +81,10 @@ void UMRInputConfig::CreateActions()
 	MenuBack     = MakeAction(this, TEXT("IA_MenuBack"), EInputActionValueType::Boolean);
 
 	// Rebindable single-key actions (axes like steer/balance/look keep their pairs; see docs/CONTROLS.md)
+	Handset = MakeAction(this,TEXT("IA_Handset"),EInputActionValueType::Boolean);
+	Trainer = MakeAction(this,TEXT("IA_Trainer"),EInputActionValueType::Boolean);
+	MediaNext = MakeAction(this,TEXT("IA_Next"),EInputActionValueType::Boolean);
+	MediaPause = MakeAction(this,TEXT("IA_Pause"),EInputActionValueType::Boolean);
 	StuntWheel = MakeAction(this,TEXT("IA_StuntWheel"),EInputActionValueType::Boolean);
 	Quick = {OneHand,NoHand,KneeKnock};
 	for(int I=4;I<=6;++I) Quick.Add(MakeAction(this,*FString::Printf(TEXT("IA_Quick%d"),I),EInputActionValueType::Boolean));
@@ -102,6 +106,12 @@ void UMRInputConfig::CreateActions()
 		{ TEXT("PlayerList"), NSLOCTEXT("MR", "BPlayers", "Player list"),           PlayerList,   EKeys::Tab,         EKeys::Gamepad_DPad_Right },
 		{ TEXT("Map"),        NSLOCTEXT("MR", "BMap", "Map (full screen)"),           OpenMap,      EKeys::M,           EKeys::Gamepad_RightThumbstick },
 		{ TEXT("Replay"),     NSLOCTEXT("MR", "BReplay", "Replay last 30 seconds"),   Replay,       EKeys::F9,          FKey() },
+		{ TEXT("Phone"), FText::FromString(TEXT("Phone")), Handset, EKeys::P, FKey() },
+		{ TEXT("MediaNext"), FText::FromString(TEXT("Next track")), MediaNext, EKeys::N, FKey() },
+		{ TEXT("MediaPause"), FText::FromString(TEXT("Play / pause")), MediaPause, EKeys::L, FKey() },
+#if SINGLE_PLAYER_OFFLINE
+		{ TEXT("Trainer"), FText::FromString(TEXT("Offline trainer")), Trainer, EKeys::F5, FKey() },
+#endif
 		{ TEXT("StuntWheel"), FText::FromString(TEXT("Trick wheel")), StuntWheel, EKeys::B, EKeys::Gamepad_Special_Left },
 	};
 	const FKey Keys[]={EKeys::One,EKeys::Two,EKeys::Three,EKeys::Four,EKeys::Five,EKeys::Six};

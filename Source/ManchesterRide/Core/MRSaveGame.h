@@ -110,6 +110,21 @@ public:
 	UPROPERTY() TMap<FString, FString> ServerKeys;
 
 	UPROPERTY() int32 SoloRingBest = 0;
+	// Offline only. Additive fields preserve pre-overhaul profiles.
+	UPROPERTY() TMap<FName,float> BikeWear;
+	UPROPERTY() TMap<FName,float> BikeAlignment;
+	UPROPERTY() float RecoveryHours=0;
+	UPROPERTY() float RecoveryRate=1;
+	UPROPERTY() float LastImpactSpeed=0;
+	UPROPERTY() float LastImpactVertical=0;
+	UPROPERTY() int32 LastRegion=0;
+	UPROPERTY() float DamageEffects=1;
+	UPROPERTY() bool bWearEnabled=true;
+	UPROPERTY() int32 TrafficPercent=45;
+	UPROPERTY() int32 PedestrianPercent=40;
+	UPROPERTY() float RadioVolume=.4f;
+	UPROPERTY() bool bPhoneLight=false;
+	UPROPERTY() TMap<FString,FString> SoloCodes;
 	// Records
 	UPROPERTY() float BestWheelieDistance = 0.f;
 	UPROPERTY() float BestWheelieTime = 0.f;

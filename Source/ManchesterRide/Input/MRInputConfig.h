@@ -57,6 +57,10 @@ public:
 	UPROPERTY() TObjectPtr<UInputAction> OpenMenu;
 	UPROPERTY() TObjectPtr<UInputAction> PlayerList;
 	UPROPERTY() TObjectPtr<UInputAction> Replay;
+	UPROPERTY() TObjectPtr<UInputAction> Handset;
+	UPROPERTY() TObjectPtr<UInputAction> Trainer;
+	UPROPERTY() TObjectPtr<UInputAction> MediaNext;
+	UPROPERTY() TObjectPtr<UInputAction> MediaPause;
 	UPROPERTY() TObjectPtr<UInputAction> StuntWheel;
 	UPROPERTY() TArray<TObjectPtr<UInputAction>> Quick;
 	UPROPERTY() TObjectPtr<UInputAction> OneHand;

@@ -114,7 +114,7 @@ public:
 	}
 	int32 GetPingMs() const { return PingMs; }
 	bool IsTransmitting() const { return bTransmitting; }
-	
+
 	bool IsRiderTalking(const FMRServerRider& R) const { return FPlatformTime::Seconds() - R.LastVoiceTime < 0.35; }
 	FString GetFingerprint() const;
 	/** True once, right after a successful login (the menu closes itself). */
@@ -176,7 +176,7 @@ private:
 	int32 MaxPlayers = 0;
 	uint8 SentStyle=0;
 	double NextStyle=0;
-	
+
 	int32 PingMs = 0;
 	FString LastLook;
 	double LastStateSent = 0.0, LastPing = 0.0;

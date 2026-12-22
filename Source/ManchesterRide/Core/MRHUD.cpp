@@ -108,7 +108,7 @@ void AMRHUD::DrawHUD()
 		}
 		else
 		{
-			const float Radius=PC->PulseSlot==0?34:PC->PulseSlot==1?57:20;
+			const float Radius=(PC->PulseSlot==0?34:PC->PulseSlot==1?57:20)*(PC->bWideRing?1.5f:1.f);
 			for(int I=0;I<32;++I){
 				const float A=I*PI/16.f;
 				Panel(X+S*(PC->RingOffset.X+Radius*FMath::Sin(A)),Y+S*(PC->RingOffset.Y+Radius*FMath::Cos(A)),4*S,4*S,PC->RingFlash>0?UI::Good:UI::White);
@@ -128,6 +128,11 @@ void AMRHUD::DrawHUD()
 	if (PC->IsMenuOpen()) DrawMenu(PC);
 	if (SC && SC->GetState() == EMRServerState::Updating && !PC->IsMenuOpen()) DrawUpdate();
 	DrawIntro();
+	if (PC->NoticeUntil>FPlatformTime::Seconds() && !PC->IsChatOpen())
+	{
+		Panel(Canvas->ClipX*.5f-190*S,Canvas->ClipY*.80f,380*S,42*S,UI::PanelBg);
+		Text(PC->NoticeText,Canvas->ClipX*.5f,Canvas->ClipY*.80f+6*S,UI::White,.85f,false,true);
+	}
 }
 
 void AMRHUD::DrawChat(AMRPlayerController* PC)

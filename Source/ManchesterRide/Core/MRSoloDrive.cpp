@@ -14,7 +14,7 @@ void AMRPlayerController::SetSoloDrive(bool Enable)
 {
 	const bool Next=Enable && CanPlaySolo();
 	if (Next==bSoloDrive) return;
-	bSoloDrive=Next;
+	bSoloDrive=Next; bWideRing=false;
 	bSelector=bRingVisible=false;
 	PulseSlot=RingScore=0;
 	RingCooldown=RingFlash=RingTime=0;
@@ -49,8 +49,8 @@ void AMRPlayerController::TickSoloDrive(float Dt)
 	constexpr float Width[]={34,57,20};
 	constexpr int Points[]={2,1,5};
 	RingCooldown=Wait[PulseSlot];
-	if (RingOffset.Size()>Width[PulseSlot]) return;
+	if (RingOffset.Size()>Width[PulseSlot]*(bWideRing?1.5f:1.f)) return;
 	RingFlash=.25f;
 	RingScore+=Points[PulseSlot];
-	if (auto* P=GetProfile()) P->SoloRingBest=FMath::Max(P->SoloRingBest,RingScore);
+	if (!bTrainerDirty) if (auto* P=GetProfile()) P->SoloRingBest=FMath::Max(P->SoloRingBest,RingScore);
 }

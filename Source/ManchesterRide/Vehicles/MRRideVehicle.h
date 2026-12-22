@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Sim/RideCondition.h"
 #include "GameFramework/Pawn.h"
 #include "Core/MRRiderLook.h"
 #include "Vehicles/MRRiderBuilder.h"
@@ -94,6 +95,8 @@ public:
 	EMRCameraMode GetCameraMode() const { return CameraMode; }
 	void AddLookInput(FVector2D Delta);
 	void ToggleReplay();
+	MRSim::FLocalRide LocalRide;
+	void SetRadio(int32 Channel,float Volume);
 	void ClearPulse();
 	void FocusPulse(FRotator View, bool bLaunch);
 	bool IsFocusingPulse() const { return PulseHold > 0.f; }

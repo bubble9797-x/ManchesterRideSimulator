@@ -54,6 +54,8 @@ int32 UMRRideAudioComponent::OnGenerateAudio(float* OutAudio, int32 NumSamples)
 
 	const float Smooth = 1.f - FMath::Exp(-1.f / (0.03f * Rate)); // ~30 ms parameter smoothing
 	const float Dt = 1.f / Rate;
+	const int32 Channel=RadioChannel.load();
+	const float Volume=RadioGain.load();
 
 	for (int32 i = 0; i < NumSamples; ++i)
 	{
@@ -126,6 +128,28 @@ int32 UMRRideAudioComponent::OnGenerateAudio(float* OutAudio, int32 NumSamples)
 			const float Tail = ShotNoise * FMath::Exp(-14.f*T);
 			S += .62f * ShotGain * (.58f*Crack + .39f*Body + .68f*Tail);
 			ShotAge += Dt;
+		}
+		// Two original sequenced instrumentals. Fade to silence before changing patterns.
+		if (Channel || RadioLevel>.0001f)
+		{
+			RadioLevel+=((Channel==AudibleChannel?Volume:0.f)-RadioLevel)*Smooth;
+			if (Channel!=AudibleChannel && RadioLevel<.0001f) {AudibleChannel=Channel; BeatClock=TonePhase=0;}
+			if (AudibleChannel && RadioLevel>.0001f)
+			{
+				static constexpr float Notes[2][16]={
+					{110,165,220,165,131,196,165,147,98,147,196,247,131,165,196,147},
+					{147,220,294,220,349,330,262,220,196,294,392,294,262,330,220,165}};
+				const float Tempo=AudibleChannel==1?4.2f:2.8f;
+				const int Step=int(BeatClock);
+				const float Beat=BeatClock-Step;
+				TonePhase+=Notes[AudibleChannel-1][Step]*Dt;
+				TonePhase-=FMath::FloorToFloat(TonePhase);
+				const float Tone=FMath::Sin(2*PI*TonePhase)*FMath::Sin(PI*Beat);
+				const float Kick=Step%4==0?FMath::Sin(Beat*88.f)*FMath::Exp(-9.f*Beat):0.f;
+				S+=RadioLevel*(.18f*Tone+.16f*Kick);
+				BeatClock+=Dt*Tempo;
+				if (BeatClock>=16) BeatClock-=16;
+			}
 		}
 		OutAudio[i] = FMath::Clamp(S, -1.f, 1.f);
 	}

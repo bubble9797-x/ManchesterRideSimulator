@@ -233,7 +233,7 @@ void UMRServerClient::ResetSession()
 	Riders.Reset();
 	LastLook.Reset();
 	LastStateSent=LastPing=0;
-	
+
 	SentStyle=0; Freestyle=0; NextStyle=0;
 	StopVoice();
 	MyId = 0;
@@ -603,7 +603,7 @@ void UMRServerClient::UpdateRiders()
 			V->SetRiderLook(FMRRiderLook::Decode(Rd.LookCode));
 			Rd.AppliedConfig = Config;
 		}
-		
+
 		V->StuntId=Rd.Stunt<=30 ? Rd.Stunt : 0;
 		V->SetDisplayName(Rd.Name);
 	}

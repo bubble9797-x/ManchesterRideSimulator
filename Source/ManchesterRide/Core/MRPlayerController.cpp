@@ -503,6 +503,8 @@ void AMRPlayerController::PlayerTick(float DeltaTime)
 	AMRRideVehicle* V = GetVehicle();
 	if (V != LastVehicle.Get())
 	{
+		if (auto* Old=LastVehicle.Get()) { Old->SetRadio(0,0); Old->LocalRide={}; Old->ClearPulse(); }
+		PrevSpeed=PrevVertical=0; bPrevCrash=false;
 		LastVehicle = V;
 		ApplyProfileToVehicle();
 	}
@@ -523,6 +525,7 @@ void AMRPlayerController::PlayerTick(float DeltaTime)
 		}
 		ClientMessage(FString::Printf(TEXT("Activity complete in %.2f seconds. Best %.2f"), Time, GetProfile() ? GetProfile()->BestActivitySeconds : Time));
 	}
+	TickLocalSystems(DeltaTime);
 	UpdateRidingInput(DeltaTime);
 	TickSoloDrive(DeltaTime);
 
@@ -803,6 +806,7 @@ bool AMRPlayerController::InputKey(const FInputKeyParams& Params)
 	}
 
 	const FKey& K = Params.Key;
+	if (Params.Event==IE_Pressed && LocalKey(K)) return true;
 	const bool bDown = Params.Event == IE_Pressed || Params.Event == IE_Repeat;
 	const bool bCtrl = IsInputKeyDown(EKeys::LeftControl) || IsInputKeyDown(EKeys::RightControl);
 	auto PasteLine = []() { FString S; FPlatformApplicationMisc::ClipboardPaste(S); int32 Nl; if (S.FindChar(TEXT('\n'), Nl)) S.LeftInline(Nl); S.ReplaceInline(TEXT("\r"), TEXT("")); return S; };
@@ -913,10 +917,14 @@ void AMRPlayerController::OpenMenu(EMRMenuScreen NewScreen)
 	if (NewScreen == EMRMenuScreen::Multiplayer || NewScreen == EMRMenuScreen::Server ||
 		NewScreen == EMRMenuScreen::Host || NewScreen == EMRMenuScreen::Join || NewScreen == EMRMenuScreen::Browser)
 		SetSoloDrive(false);
+	if (NewScreen == EMRMenuScreen::Multiplayer || NewScreen == EMRMenuScreen::Server ||
+		NewScreen == EMRMenuScreen::Host || NewScreen == EMRMenuScreen::Join) ResetTrainer();
+	Typed.Reset();
 	if (NewScreen == EMRMenuScreen::None) { CloseMenu(); return; }
 	if (Screen != EMRMenuScreen::None && Screen != NewScreen) ScreenStack.Push(Screen);
 	if (NewScreen == EMRMenuScreen::Garage && GetProfile()) { GarageVehicle = GetProfile()->VehicleId; GarageQuery.Reset(); }
 	Screen = NewScreen;
+	if (Screen==EMRMenuScreen::Phone && GetVehicle()) GetVehicle()->SetCameraMode(EMRCameraMode::FirstPerson);
 	Selected = 0;
 	RebuildMenu();
 	ApplyInputContexts();
@@ -997,7 +1005,7 @@ void AMRPlayerController::OnMenuConfirm(const FInputActionValue&)
 {
 	if (!IsMenuOpen() || bAwaitingKey || !Items.IsValidIndex(Selected)) return;
 	const EMRMenuScreen Before = Screen;
-	if (Items[Selected].OnConfirm) Items[Selected].OnConfirm();
+	auto Action=Items[Selected].OnConfirm; if (Action) Action();
 	else if (Items[Selected].OnAdjust) Items[Selected].OnAdjust(+1);
 	if (IsMenuOpen() && Screen == Before) RebuildMenu();
 }
@@ -1248,6 +1256,10 @@ void AMRPlayerController::RebuildMenu()
 
 	switch (Screen)
 	{
+	case EMRMenuScreen::Trainer:
+	case EMRMenuScreen::Condition:
+	case EMRMenuScreen::Phone:
+		BuildLocalMenu(); break;
 	case EMRMenuScreen::Main:
 		Title = LOCTEXT("TitleMain", "MANCHESTER RIDING SIMULATOR");
 		Add(LOCTEXT("Ride", "Ride (free roam)"), FText::GetEmpty(), [this]() { SetSoloDrive(false); CloseMenu(); });
@@ -1270,7 +1282,7 @@ void AMRPlayerController::RebuildMenu()
 		if (bHasWaypoint && GetVehicle() && FVector2D::Distance(FVector2D(GetVehicle()->GetActorLocation()), Waypoint) > 10000.f)
 			Add(LOCTEXT("TimedRoute", "Start timed route to waypoint"), FText::GetEmpty(), [this]()
 			{
-				ActivityDestination = Waypoint; ActivityStarted = GetWorld()->GetTimeSeconds(); SetSoloDrive(false); bActivityActive = true; CloseMenu();
+				ResetTrainer(); ActivityDestination = Waypoint; ActivityStarted = GetWorld()->GetTimeSeconds(); SetSoloDrive(false); bActivityActive = true; CloseMenu();
 			});
 		if (bActivityActive)
 			Add(LOCTEXT("CancelActivity", "Cancel timed route"), FText::GetEmpty(), [this]() { bActivityActive = false; RebuildMenu(); });
@@ -1285,6 +1297,13 @@ void AMRPlayerController::RebuildMenu()
 		{
 			Add(LOCTEXT("World", "World"), GI->IsTestDistrictSelected() ? LOCTEXT("WorldTest", "Test district (switch to Manchester)") : LOCTEXT("WorldGeo", "Manchester - imported OSM area (switch to test district)"),
 				[GI]() { GI->OpenWorld(!GI->IsTestDistrictSelected()); });
+		}
+		if (CanPlaySolo())
+		{
+			Add(FText::FromString(TEXT("Rider condition & repairs")),FText::GetEmpty(),Go(EMRMenuScreen::Condition));
+#if SINGLE_PLAYER_OFFLINE
+			Add(FText::FromString(TEXT("Offline trainer")),FText::GetEmpty(),Go(EMRMenuScreen::Trainer));
+#endif
 		}
 		Add(LOCTEXT("Garage", "Garage - every vehicle is free"), FText::GetEmpty(), Go(EMRMenuScreen::Garage));
 		Add(LOCTEXT("Rider", "Rider - character editor"), FText::GetEmpty(), Go(EMRMenuScreen::Rider));
@@ -1612,6 +1631,7 @@ void AMRPlayerController::RebuildMenu()
 		UMRInputConfig* C = UMRInputConfig::Get();
 		for (const UMRInputConfig::FBindable& B : C->GetBindables())
 		{
+			if(B.Action==C->Trainer && !CanPlaySolo()) continue;
 			if(B.Action==C->StuntWheel) Info(FText::FromString(TEXT("TRICKS & STUNTS  /  Select a binding to change it")));
 			const FName Name = B.Name;
 			const FText Value = (bAwaitingKey && RebindAction == Name) ? LOCTEXT("PressKey", "press a key or button... (Esc cancels)")

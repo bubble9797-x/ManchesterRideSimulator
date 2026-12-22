@@ -162,6 +162,7 @@ static bool Finite(const FRideState& S)
 	return std::isfinite(S.Speed) && std::isfinite(S.Pitch) && std::isfinite(S.Lean) && std::isfinite(S.VerticalSpeed);
 }
 
+#include "RideCondition.h"
 static void TestRest()
 {
 	std::printf("[rest] e-bike settles on its suspension\n");
@@ -606,6 +607,17 @@ int main(int Argc, char** Argv)
 		CHECK(Stale==0,"gesture scored after crash %d times",Stale);
 		H.Tricks.CancelRun();
 		CHECK(!H.Tricks.IsWheelieActive() && H.Tricks.ComboCount()==0,"respawn retained a combo");
+	}
+	{
+		auto Base=FVehicleCatalog::All().front().Params;
+		auto Bike=Base;
+		FRiderInput Input{}; Input.Throttle=1;
+		FLocalRide Local; Local.Wear=.8f; Local.Alignment=-1; Local.Apply(Bike,Input);
+		CHECK(Input.Steer<0 && Input.Throttle<1 && Bike.TyreGrip<Base.TyreGrip,"wear handling");
+		CHECK(Bike.Front.Stiffness<Base.Front.Stiffness && Bike.MaxBrakeForceFront<Base.MaxBrakeForceFront,"wear suspension");
+		Local={}; Bike=Base; Input={}; Local.Apply(Bike,Input);
+		CHECK(Input.Steer==0 && Bike.TyreGrip==Base.TyreGrip && Bike.Mass==Base.Mass,"repair");
+		CHECK(ImpactWear(24,0)>ImpactWear(4,0) && Recover(4,60,2)==2 && Recover(1,120,1)==0,"recovery");
 	}
 	TestRest();
 	TestEBikeAssist();

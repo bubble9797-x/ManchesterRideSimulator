@@ -1,0 +1,251 @@
+#include "Core/MRPlayerController.h"
+#include "Core/MRSaveGame.h"
+#include "Input/MRInputConfig.h"
+#include "Vehicles/MRPhone.h"
+#include "Vehicles/MRRideVehicle.h"
+#include "World/MRWorldEnvironment.h"
+#include "Kismet/GameplayStatics.h"
+#include "InputActionValue.h"
+
+void AMRPlayerController::LocalNotice(FString Message)
+{
+	NoticeText=MoveTemp(Message);
+	NoticeUntil=FPlatformTime::Seconds()+2.5;
+}
+
+void AMRPlayerController::ChangeClock(float Scale)
+{
+#if SINGLE_PLAYER_OFFLINE
+	if (!CanPlaySolo()) return;
+	TuneTime=FMath::Clamp(Scale,.1f,2.f);
+	UGameplayStatics::SetGlobalTimeDilation(this,TuneTime);
+	bTrainerDirty=true;
+#endif
+}
+
+void AMRPlayerController::ResetTrainer()
+{
+#if SINGLE_PLAYER_OFFLINE
+	if (TuneTime!=1) UGameplayStatics::SetGlobalTimeDilation(this,1);
+	if (bFreezeClock) if (auto* Env=AMRWorldEnvironment::Get(this)) Env->SetTimeScale(SavedClockRate);
+	TuneGrip=TuneSpring=TuneMass=TuneTime=TuneJump=TuneWalk=1;
+	TuneFov=0;
+	bFreezeClock=bInvincible=bIndestructible=bInstant=bNoFall=bWideRing=bTrainerDirty=false;
+	if (auto* V=GetVehicle()) V->LocalRide={};
+	Typed.Reset();
+#endif
+}
+
+void AMRPlayerController::TickLocalSystems(float Dt)
+{
+	auto* V=GetVehicle();
+	auto* P=GetProfile();
+	if (V && P) V->SetRadio(Station,bRadioPause?0:P->RadioVolume);
+	if (!V || !P || !CanPlaySolo())
+	{
+		if (bTrainerDirty) ResetTrainer();
+		if (V) V->LocalRide={};
+		if (Screen==EMRMenuScreen::Trainer || Screen==EMRMenuScreen::Condition) CloseMenu();
+		bPrevCrash=false;
+		PrevSpeed=PrevVertical=0;
+		Typed.Reset();
+		return;
+	}
+	auto& T=V->LocalRide;
+	const auto& Ride=V->GetSimState();
+	const auto Id=V->GetVehicleId();
+#if SINGLE_PLAYER_OFFLINE
+	T.Grip=TuneGrip; T.Mass=TuneMass; T.Spring=TuneSpring; T.Jump=TuneJump; T.Walk=TuneWalk;
+	T.FovOffset=TuneFov; T.NoFall=bNoFall; T.Instant=bInstant;
+#endif
+	if (Ride.bCrashed && !bPrevCrash && !V->IsReplayPlaying())
+	{
+		const float Loss=MRSim::ImpactWear(PrevSpeed,PrevVertical);
+		P->LastImpactSpeed=PrevSpeed; P->LastImpactVertical=PrevVertical;
+		P->LastRegion=FMath::Abs(PrevVertical)>FMath::Abs(PrevSpeed)?3:Ride.Lean<-.2f?1:Ride.Lean>.2f?2:0;
+		if (!bInvincible) P->RecoveryHours=FMath::Min(72.f,P->RecoveryHours+Loss*36.f);
+		if (P->bWearEnabled && !bIndestructible)
+		{
+			float& Damage=P->BikeWear.FindOrAdd(Id);
+			Damage=FMath::Min(1.f,Damage+Loss);
+			P->BikeAlignment.Add(Id,FMath::Clamp(Ride.Lean*2.f,-1.f,1.f));
+		}
+		SaveProfile();
+		LocalNotice(FString::Printf(TEXT("Recovery %.1fh   /   Wear %.0f%%"),P->RecoveryHours,100*P->BikeWear.FindRef(Id)));
+	}
+	bPrevCrash=Ride.bCrashed;
+	PrevSpeed=Ride.Speed; PrevVertical=Ride.VerticalSpeed;
+	T.Wear=P->bWearEnabled?P->BikeWear.FindRef(Id):0;
+	T.Alignment=P->BikeAlignment.FindRef(Id);
+	if (P->RecoveryHours>0)
+	{
+		const auto* Env=AMRWorldEnvironment::Get(this);
+		P->RecoveryHours=MRSim::Recover(P->RecoveryHours,Dt*(Env?Env->ClockRate():1),P->RecoveryRate);
+		T.Walk*=1.f-.25f*FMath::Min(1.f,P->RecoveryHours/12.f);
+		SaveElapsed+=Dt;
+		if (SaveElapsed>=60 || P->RecoveryHours==0) { SaveElapsed=0; SaveProfile(); }
+	}
+}
+
+void AMRPlayerController::Media(bool Skip)
+{
+	if (Station)
+	{
+		if (Skip) Station=3-Station;
+		else bRadioPause=!bRadioPause;
+		LocalNotice(bRadioPause?TEXT("Radio paused"):Station==1?TEXT("Canal FM / night loop"):TEXT("Mill FM / dawn loop"));
+	}
+	else LocalNotice(MRPhone::MediaKey(Skip)?TEXT("Sent system media command"):TEXT("Media control unavailable"));
+}
+
+bool AMRPlayerController::LocalKey(const FKey& Key)
+{
+	if (bChatOpen || bMapOpen || bPlayerListHeld || bWheelVisible || bAwaitingKey || !GetVehicle()) { Typed.Reset(); return false; }
+	auto* C=UMRInputConfig::Get();
+	auto Is=[&](FName Action){return Key==C->GetKeyboardKey(Action)||Key==C->GetGamepadKey(Action);};
+	if (IsMenuOpen())
+	{
+		Typed.Reset();
+		if ((Screen==EMRMenuScreen::Phone && Is("Phone")) || (Screen==EMRMenuScreen::Trainer && Is("Trainer"))) {CloseMenu();return true;}
+		return false;
+	}
+#if SINGLE_PLAYER_OFFLINE
+	if (CanPlaySolo())
+	{
+		if (Is("Trainer")) {OpenMenu(EMRMenuScreen::Trainer);return true;}
+		const double Now=FPlatformTime::Seconds();
+		if (Now-LastTyped>1.6) Typed.Reset();
+		const FString Letter=Key.ToString();
+		if (Letter.Len()==1 && FChar::IsAlpha(Letter[0]))
+		{
+			Typed=(Typed+Letter.ToUpper()).Right(24); LastTyped=Now;
+			auto* P=GetProfile();
+			auto* Env=AMRWorldEnvironment::Get(this);
+			if (P && Env)
+			{
+				const TCHAR* Commands[]={TEXT("HEALME"),TEXT("FIXBIKE"),TEXT("MANNYRAIN"),TEXT("SLOWTIME"),TEXT("NOTRAFFIC"),TEXT("SUNSHINE"),TEXT("MIDNIGHT")};
+				for (int I=0;I<7;I++)
+				{
+					FString Sequence=P->SoloCodes.FindRef(Commands[I]);
+					if (Sequence.IsEmpty()) Sequence=Commands[I];
+					if (!Typed.EndsWith(Sequence)) continue;
+					switch(I)
+					{
+					case 0: P->RecoveryHours=0;break;
+					case 1: P->BikeWear.Remove(GetVehicle()->GetVehicleId());P->BikeAlignment.Remove(GetVehicle()->GetVehicleId());break;
+					case 2: Env->SetWeather(EMRWeather::HeavyRain,true);break;
+					case 3: ChangeClock(TuneTime==1?.4f:1.f);break;
+					case 4: P->TrafficPercent=P->TrafficPercent?0:45;break;
+					case 5: Env->SetWeather(EMRWeather::Clear,true);break;
+					case 6: Env->SetTimeOfDay(0);break;
+					}
+					bTrainerDirty=true; Typed.Reset(); SaveProfile();
+					LocalNotice(FString(Commands[I])+((I==3 && TuneTime==1)||(I==4 && P->TrafficPercent)?TEXT(" off"):TEXT(" applied")));
+					return true;
+				}
+			}
+		}
+	}
+#endif
+	if (Is("Phone"))
+	{
+		if (FMath::Abs(GetVehicle()->GetSpeedMps())>.5f || bSoloDrive) LocalNotice(TEXT("Park in free roam to open phone"));
+		else OpenMenu(EMRMenuScreen::Phone);
+		return true;
+	}
+	if (Is("MediaNext") || Is("MediaPause")) {Media(Is("MediaNext"));return true;}
+	return false;
+}
+
+void AMRPlayerController::BuildLocalMenu()
+{
+	auto* P=GetProfile();
+	auto* V=GetVehicle();
+	if (!P || !V) return;
+	const FName Id=V->GetVehicleId();
+	auto Row=[this](FString Label,FString Value,TFunction<void()> Confirm={},TFunction<void(int32)> Adjust={})
+	{
+		auto& I=Items.AddDefaulted_GetRef();
+		I.Label=FText::FromString(Label); I.Value=FText::FromString(Value);
+		I.bEnabled=bool(Confirm)||bool(Adjust);
+		I.OnConfirm=MoveTemp(Confirm); I.OnAdjust=MoveTemp(Adjust);
+	};
+	auto Slider=[&](FString Name,float& Property,float Low,float High,float Step)
+	{
+		float* Ptr=&Property;
+		Row(Name,FString::Printf(TEXT("< %.2f >"),Property),{},[this,Ptr,Low,High,Step](int D){
+			*Ptr=FMath::Clamp(*Ptr+D*Step,Low,High);
+			if (Screen==EMRMenuScreen::Trainer) bTrainerDirty=true;
+		});
+	};
+	auto Switch=[&](FString Label,bool& Value)
+	{
+		bool* Ptr=&Value;
+		Row(Label,Value?TEXT("On"):TEXT("Off"),[this,Ptr](){ *Ptr=!*Ptr; if(Screen==EMRMenuScreen::Trainer)bTrainerDirty=true; });
+	};
+	auto* Env=AMRWorldEnvironment::Get(this);
+	if (Screen==EMRMenuScreen::Phone)
+	{
+		const int M=Env?int(Env->GetTimeOfDayHours()*60):0;
+		Title=FText::FromString(FString::Printf(TEXT("MCR    %02d:%02d    /    PHONE"),M/60,M%60));
+		Row(TEXT("Map"),TEXT("Navigation"),[this](){CloseMenu();OnOpenMap(FInputActionValue());});
+		Row(TEXT("Apple Music"),TEXT("Open web player"),[this](){
+			Station=0; FPlatformProcess::LaunchURL(TEXT("https://music.apple.com/"),nullptr,nullptr);
+		});
+		Row(TEXT("Browser"),TEXT("Open system browser"),[](){FPlatformProcess::LaunchURL(TEXT("https://www.google.co.uk/"),nullptr,nullptr);});
+		Row(TEXT("Radio"),Station==0?TEXT("Off"):Station==1?TEXT("Canal FM"):TEXT("Mill FM"),[this](){Station=(Station+1)%3;bRadioPause=false;});
+		Row(TEXT("Play / pause"),Station?TEXT("Radio"):TEXT("System media"),[this](){Media(false);});
+		Slider(TEXT("Radio level"),P->RadioVolume,0,1,.05f);
+		Row(TEXT("Vehicle"),Id.ToString());
+		if (CanPlaySolo()) Row(TEXT("Condition"),TEXT("Bike and rider"),[this](){OpenMenu(EMRMenuScreen::Condition);});
+		Row(TEXT("Bluetooth"),TEXT("System settings"),[](){MRPhone::OpenSettings();});
+		Footer=FText::FromString(TEXT("System browser handles sign-in and playback   /   Esc to close"));
+		return;
+	}
+	if (!CanPlaySolo()) return;
+	const bool Trainer=Screen==EMRMenuScreen::Trainer;
+	Title=FText::FromString(Trainer?TEXT("OFFLINE   /   TRAINER"):TEXT("SERVICE   /   CONDITION"));
+	auto Repair=[this,P,Id](){P->BikeWear.Remove(Id);P->BikeAlignment.Remove(Id);SaveProfile();LocalNotice(TEXT("Vehicle repaired"));};
+	auto Heal=[this,P](){P->RecoveryHours=0; SaveProfile(); LocalNotice(TEXT("Recovered"));};
+	if (!Trainer)
+	{
+		Row(TEXT("Repair vehicle"),FString::Printf(TEXT("%.0f%% wear"),100*P->BikeWear.FindRef(Id)),Repair);
+		Row(TEXT("Rider recovery"),FString::Printf(TEXT("%.1f game hours left"),P->RecoveryHours));
+		const TCHAR* Region[]={TEXT("Front"),TEXT("Left"),TEXT("Right"),TEXT("Vertical")};
+		Row(TEXT("Last impact estimate"),FString::Printf(TEXT("%s   %.1f m/s"),Region[FMath::Clamp(P->LastRegion,0,3)],std::hypot(P->LastImpactSpeed,P->LastImpactVertical)));
+		Switch(TEXT("Mechanical wear"),P->bWearEnabled);
+		Slider(TEXT("Recovery speed"),P->RecoveryRate,.25f,4.f,.25f);
+		Row(TEXT("Traffic density"),FString::Printf(TEXT("%d%%"),P->TrafficPercent),{},[P](int D){P->TrafficPercent=FMath::Clamp(P->TrafficPercent+5*D,0,100);});
+		Row(TEXT("Pedestrian density"),FString::Printf(TEXT("%d%%"),P->PedestrianPercent),{},[P](int D){P->PedestrianPercent=FMath::Clamp(P->PedestrianPercent+5*D,0,100);});
+		return;
+	}
+#if SINGLE_PLAYER_OFFLINE
+	Row(TEXT("Reset trainer modifiers"),TEXT("Default handling"),[this](){ResetTrainer();});
+	Row(TEXT("Player"),TEXT("Reset condition"),Heal);
+	Switch(TEXT("Ignore new injuries"),bInvincible);
+	Switch(TEXT("Disable ragdoll"),bNoFall);
+	Switch(TEXT("Instant remount"),bInstant);
+	Slider(TEXT("Walk speed"),TuneWalk,.5f,3,.25f);
+	Slider(TEXT("Jump strength"),TuneJump,.5f,2,.1f);
+	if (IsSoloDrive()) Switch(TEXT("Drive By / wider rings"),bWideRing);
+	Row(TEXT("Vehicle"),TEXT("Open garage"),[this](){OpenMenu(EMRMenuScreen::Garage);});
+	Row(TEXT("Repair vehicle"),Id.ToString(),Repair);
+	Switch(TEXT("Prevent new wear"),bIndestructible);
+	Slider(TEXT("Tyre grip"),TuneGrip,.4f,1.6f,.1f);
+	Slider(TEXT("Spring stiffness"),TuneSpring,.65f,1.5f,.05f);
+	Slider(TEXT("Vehicle mass"),TuneMass,.75f,1.5f,.05f);
+	if (Env)
+	{
+		Row(TEXT("Clock"),FString::Printf(TEXT("%.1f h"),Env->GetTimeOfDayHours()),{},[Env](int D){Env->SetTimeOfDay(24+Env->GetTimeOfDayHours()+D);});
+		Row(TEXT("Freeze clock"),bFreezeClock?TEXT("On"):TEXT("Off"),[this,Env](){
+			if (!bFreezeClock) SavedClockRate=Env->ClockRate();
+			bFreezeClock=!bFreezeClock; Env->SetTimeScale(bFreezeClock?0:SavedClockRate);bTrainerDirty=true;
+		});
+		Row(TEXT("Weather"),Env->WeatherName(Env->GetWeather()).ToString(),{},[Env](int D){Env->SetWeather(EMRWeather((int(Env->GetWeather())+6+D)%6),true);});
+	}
+	Row(TEXT("Time scale"),FString::Printf(TEXT("%.1fx"),TuneTime),{},[this](int D){ChangeClock(TuneTime+.1f*D);});
+	Slider(TEXT("Chase FOV offset"),TuneFov,-20,20,2);
+	Row(TEXT("World & damage"),TEXT("Density / recovery"),[this](){OpenMenu(EMRMenuScreen::Condition);});
+	Footer=FText::FromString(TEXT("Offline   /   HEALME  FIXBIKE  MANNYRAIN  SLOWTIME  NOTRAFFIC  SUNSHINE  MIDNIGHT"));
+#endif
+}
