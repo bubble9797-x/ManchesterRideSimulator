@@ -1,0 +1,54 @@
+name: Mirror Windows update checksum for Build 3
+on:
+  push:
+    branches: [ride/windows-update]
+    paths:
+      - 'updates/*.sha256'
+      - '.github/workflows/legacy-checksum.yml'
+permissions:
+  contents: write
+concurrency:
+  group: legacy-checksum
+  cancel-in-progress: false
+jobs:
+  mirror:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Copy only the approved manifest and check both public URLs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo="repos/$GITHUB_REPOSITORY"
+          header=$(gh api "$repo/contents/Source/ManchesterRide/Net/MRVersion.h?ref=$GITHUB_SHA" --jq .content | base64 -d)
+          build=$(printf '%s\n' "$header" | tr -d '\r' | awk '$1=="#define" && $2=="MR_GAME_BUILD" {print $3}')
+          [[ $build =~ ^[1-9][0-9]{0,8}$ ]]
+          path="updates/$build.sha256"
+          gh api "$repo/contents/$path?ref=$GITHUB_SHA" --jq .content | base64 -d > approved
+          [[ $(wc -c < approved) -le 128 ]]
+          record=$(tr -d '\r' < approved)
+          [[ $record =~ ^$build" "[1-9][0-9]{1,9}" "[0-9a-fA-F]{64}$ ]]
+          # Create only. The API refuses to replace an existing file without its blob SHA.
+          if gh api "$repo/contents/$path?ref=main" --jq .content > existing 2>error; then
+            base64 -d < existing > legacy
+            cmp approved legacy
+          else
+            grep -q 'HTTP 404' error || { cat error; exit 1; }
+            gh api --method PUT "$repo/contents/$path" -f branch=main \
+              -f message="Publish Build $build checksum for legacy clients" \
+              -f content="$(base64 -w0 approved)" --silent
+          fi
+          for attempt in {1..18}; do
+            ok=1
+            for branch in main ride/windows-update; do
+              url="https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$branch/$path"
+              if ! curl -fsS --max-time 10 "$url" -o served || ! cmp -s approved served; then ok=0; fi
+            done
+            if (( ok )); then echo "Build $build verified on both branches"; exit 0; fi
+            sleep 20
+          done
+          echo "::error::Do not activate this update. Public checksums differ or are missing."
+          exit 1
+
