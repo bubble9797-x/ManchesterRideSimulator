@@ -405,7 +405,8 @@ void AMRPlayerController::BuildLocalMenu()
 			if (!bFreezeClock) SavedClockRate=Env->ClockRate();
 			bFreezeClock=!bFreezeClock; Env->SetTimeScale(bFreezeClock?0:SavedClockRate);bTrainerDirty=true;
 		});
-		Row(TEXT("Weather"),Env->WeatherName(Env->GetWeather()).ToString(),{},[Env](int D){Env->SetWeather(EMRWeather((int(Env->GetWeather())+6+D)%6),true);});
+		Row(TEXT("Automatic weather"),Env->Automatic()?TEXT("On"):TEXT("Off"),[Env](){Env->SetWeather(Env->GetWeather(),Env->Automatic());});
+		Row(TEXT("Weather"),Env->WeatherName(Env->GetWeather()).ToString(),{},[Env](int D){Env->SetWeather(EMRWeather((int(Env->GetWeather())+7+D)%7),true);});
 	}
 	Row(TEXT("Time scale"),FString::Printf(TEXT("%.1fx"),TuneTime),{},[this](int D){ChangeClock(TuneTime+.1f*D);});
 	Slider(TEXT("Vehicle gravity"),TuneGravity,.25f,2.f,.125f);
@@ -511,12 +512,28 @@ void AMRPlayerController::CheckOfflineSystems()
 {
 	auto* P=GetProfile();
 	auto* V=GetVehicle();
-	if(!P || !V || CheckPhase>=687) return;
+	if(!P || !V || CheckPhase>=822) return;
 	auto Check=[](bool Passed,const TCHAR* Test)
 	{
 		if(Passed) { UE_LOG(LogTemp,Display,TEXT("OfflineCheck PASS %s"),Test); }
 		else { UE_LOG(LogTemp,Error,TEXT("OfflineCheck FAIL %s"),Test); }
 	};
+	if (CheckPhase>=687)
+	{
+		const int Phase=CheckPhase++;
+		auto* Env=AMRWorldEnvironment::Get(this);
+		if (!Env) return;
+		if (Phase==687) Env->SetWeather(EMRWeather::Storm,true);
+		if (Phase==796)
+		{
+			const auto* Geo=AMRGeoWorld::Find(this);
+			Check(Env->RainLevel()>.8f && Env->GetRoadWetness()>.1f,TEXT("storm builds surface moisture"));
+			Check(Geo && Geo->AppliedRoadWetness()>.08f,TEXT("wet road shader updated"));
+			Env->SetWeather(EMRWeather::Clear,true);
+		}
+		if (Phase==821) Check(Env->RainLevel()<.6f,TEXT("rain clears gradually"));
+		return;
+	}
 	if (CheckPhase>=663)
 	{
 		switch (CheckPhase++)

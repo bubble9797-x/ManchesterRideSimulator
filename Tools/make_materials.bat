@@ -12,4 +12,6 @@ if not exist M:\ManchesterRide.uproject (
 "%UE%\Engine\Binaries\Win64\UnrealEditor-Cmd.exe" M:\ManchesterRide.uproject -run=pythonscript -script="M:\Tools\import_textures.py" -unattended -nosplash -nullrhi -stdout
 if errorlevel 1 exit /b 1
 "%UE%\Engine\Binaries\Win64\UnrealEditor-Cmd.exe" M:\ManchesterRide.uproject -run=pythonscript -script="M:\Tools\make_materials.py" -unattended -nosplash -nullrhi -stdout
+if errorlevel 1 exit /b 1
+"%UE%\Engine\Binaries\Win64\UnrealEditor-Cmd.exe" M:\ManchesterRide.uproject -run=pythonscript -script="M:\Tools\road_weather.py" -unattended -nosplash -nullrhi -stdout
 exit /b %ERRORLEVEL%

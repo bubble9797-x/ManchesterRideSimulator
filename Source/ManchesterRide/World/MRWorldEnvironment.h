@@ -20,6 +20,7 @@ enum class EMRWeather : uint8
 	LightRain,
 	HeavyRain,
 	Fog,
+	Storm,
 };
 
 /**
@@ -51,6 +52,8 @@ public:
 	/** Server only. */
 	void SetTimeOfDay(float Hours);
 	void SetWeather(EMRWeather NewWeather, bool bLockWeather);
+	float RainLevel() const { return Rain; }
+	bool Automatic() const {return !bWeatherLocked;}
 	float ClockRate() const { return TimeScale; }
 	void SetTimeScale(float GameMinutesPerRealSecond) { TimeScale = GameMinutesPerRealSecond; }
 
@@ -77,6 +80,7 @@ private:
 	void ServerUpdateWeather(float DeltaSeconds);
 
 	float Wetness = 0.f;
+	float Rain = 0.f;
 	float FogDensity = 0.02f, SunScale = 1.f, CloudCover = 0.4f;
 	float WeatherTimer = 0.f;
 	float SkyRecaptureTimer = 0.f;

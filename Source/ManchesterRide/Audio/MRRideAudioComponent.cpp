@@ -54,6 +54,8 @@ int32 UMRRideAudioComponent::OnGenerateAudio(float* OutAudio, int32 NumSamples)
 
 	const float Smooth = 1.f - FMath::Exp(-1.f / (0.03f * Rate)); // ~30 ms parameter smoothing
 	const float Dt = 1.f / Rate;
+	const float Rain=RainTarget.load();
+	const bool Storm=StormActive.load();
 	const int32 Channel=RadioChannel.load();
 	const float Volume=RadioGain.load();
 
@@ -108,6 +110,24 @@ int32 UMRRideAudioComponent::OnGenerateAudio(float* OutAudio, int32 NumSamples)
 		// Tyres: louder on rough surfaces; skids add hiss
 		const float SpeedN = FMath::Clamp(Speed / 25.f, 0.f, 1.f);
 		S += Grounded * (NoiseLP1 * (0.08f + 0.25f * Roughness) * SpeedN + NoiseLP2 * Skid * 0.35f);
+		RainLevel+=(Rain-RainLevel)*Smooth;
+		if (RainLevel>.0001f)
+		{
+			S+=RainLevel*(.042f*White+.16f*NoiseLP2+.14f*NoiseLP1);
+			// Slow filtered rumble with a long decay. No light flashes.
+			if (Storm)
+			{
+				ThunderTime+=Dt;
+				if (ThunderTime>18.f) ThunderTime-=18.f;
+				ThunderLow+=FMath::Min(1.f,410.f*Dt)*(White-ThunderLow);
+				if (ThunderTime>2.f && ThunderTime<8.f)
+				{
+					const float Age=ThunderTime-2.f;
+					S+=RainLevel*ThunderLow*FMath::Min(1.f,Age*3.f)*FMath::Exp(-Age*.73f)*1.4f;
+				}
+			}
+			else ThunderTime=0;
+		}
 		// Wind rises with the square of speed
 		S += NoiseLP3 * 6.f * SpeedN * SpeedN * 0.12f;
 		// Suspension / landing thump: decaying 55 Hz sine

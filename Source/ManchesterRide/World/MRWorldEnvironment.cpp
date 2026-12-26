@@ -31,6 +31,7 @@ namespace
 		case EMRWeather::Cloudy:    return { 0.015f, 0.65f, 0.55f, 0.f };
 		case EMRWeather::Overcast:  return { 0.025f, 0.35f, 0.90f, 0.f };
 		case EMRWeather::LightRain: return { 0.040f, 0.25f, 0.95f, 1.f / 150.f };
+		case EMRWeather::Storm:     return { 0.112f, 0.085f, 1.f, 1.f / 22.f };
 		case EMRWeather::HeavyRain: return { 0.070f, 0.15f, 1.00f, 1.f / 45.f };
 		case EMRWeather::Fog:       return { 0.300f, 0.30f, 0.80f, 1.f / 900.f };
 		}
@@ -177,6 +178,7 @@ FText AMRWorldEnvironment::WeatherName(EMRWeather W)
 	case EMRWeather::Overcast:  return NSLOCTEXT("MR", "Overcast", "Overcast");
 	case EMRWeather::LightRain: return NSLOCTEXT("MR", "LightRain", "Light rain");
 	case EMRWeather::HeavyRain: return NSLOCTEXT("MR", "HeavyRain", "Heavy rain");
+	case EMRWeather::Storm:     return NSLOCTEXT("MR", "Storm", "Thunderstorm");
 	case EMRWeather::Fog:       return NSLOCTEXT("MR", "Fog", "Fog");
 	}
 	return FText::GetEmpty();
@@ -212,7 +214,7 @@ void AMRWorldEnvironment::ServerUpdateWeather(float DeltaSeconds)
 		WeatherTimer = 0.f;
 		const float R = FMath::FRand();
 		Weather = R < 0.12f ? EMRWeather::Clear : R < 0.40f ? EMRWeather::Cloudy : R < 0.62f ? EMRWeather::Overcast
-			: R < 0.84f ? EMRWeather::LightRain : R < 0.95f ? EMRWeather::HeavyRain : EMRWeather::Fog;
+			: R < 0.84f ? EMRWeather::LightRain : R < 0.93f ? EMRWeather::HeavyRain : R < .96f ? EMRWeather::Storm : EMRWeather::Fog;
 	}
 }
 
@@ -231,6 +233,8 @@ void AMRWorldEnvironment::Tick(float DeltaSeconds)
 
 	const FWeatherLook L = LookFor(Weather);
 	const float Blend = FMath::Clamp(DeltaSeconds * 0.2f, 0.f, 1.f); // ~5 s weather transitions
+	const float TargetRain=Weather==EMRWeather::Storm?1.f:Weather==EMRWeather::HeavyRain?.76f:Weather==EMRWeather::LightRain?.23f:0.f;
+	Rain=FMath::FInterpTo(Rain,TargetRain,DeltaSeconds,1.1f);
 	FogDensity = FMath::Lerp(FogDensity, L.FogDensity, Blend);
 	SunScale = FMath::Lerp(SunScale, L.SunScale, Blend);
 	CloudCover = FMath::Lerp(CloudCover, L.CloudCover, Blend);

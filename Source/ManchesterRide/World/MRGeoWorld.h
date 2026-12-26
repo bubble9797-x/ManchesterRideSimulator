@@ -58,6 +58,7 @@ public:
 	/** Height of the solid ground mesh at X/Y (cm). False when there is no terrain data. */
 	static bool GetGroundHeight(double X, double Y, float& OutZ);
 	/** True once the cell containing Location has its meshes and collision built. */
+	float AppliedRoadWetness() const;
 	FIntPoint ActiveCityCounts() const;
 	int32 VisibleTramSections() const;
 	bool CanArriveAt(FVector2D Point, const AActor* Ignore);
@@ -126,6 +127,7 @@ private:
 	void FinishCell(TSharedPtr<FCellBuild> Build);
 	void UnloadCell(const FIntPoint& Cell);
 	void UpdateNightLighting();
+	void UpdateWetSurfaces();
 	float NightTimer = 0.f;
 	FVector GetViewLocation() const;
 	TSharedPtr<struct FMRCityPool> City;

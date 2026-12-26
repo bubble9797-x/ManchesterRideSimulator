@@ -162,6 +162,9 @@ public:
 	UPROPERTY() int32 PedestrianPercent=40;
 	UPROPERTY() int32 TramFrequency=2;
 	UPROPERTY() float RadioVolume=.4f;
+	UPROPERTY() float RainVolume=.55f;
+	UPROPERTY() int32 WeatherDetail=2;
+	UPROPERTY() bool bRainStreaks=true;
 	UPROPERTY() bool bPhoneLight=false;
 	UPROPERTY() TMap<FString,FString> SoloCodes;
 	// Records

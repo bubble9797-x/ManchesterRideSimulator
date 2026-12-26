@@ -27,6 +27,7 @@ public:
 	void SetVoice(EVoice InVoice, int32 InCylinders);
 	void SetDriveState(float Rpm, float Throttle, float MotorPowerW, float SpeedMps);
 	void SetTyreState(float Roughness, float SkidAmount, bool bGrounded);
+	void SetRain(float Amount,bool Storm) { RainTarget.store(Amount); StormActive.store(Storm); }
 	void SetRadio(int32 Channel,float Volume) { RadioChannel.store(Channel); RadioGain.store(Volume); }
 	void TriggerShot(float Gain) { PendingShot.store(Gain); }
 	void TriggerThump(float Strength);
@@ -46,6 +47,9 @@ private:
 	std::atomic<float> TargetSkid{ 0.f };
 	std::atomic<bool> bTargetGrounded{ true };
 	std::atomic<float> PendingShot{ 0.f };
+	std::atomic<float> RainTarget{0};
+	std::atomic<bool> StormActive{false};
+	float RainLevel=0,ThunderTime=0,ThunderLow=0;
 	std::atomic<int32> RadioChannel{0};
 	std::atomic<float> RadioGain{0};
 	int32 AudibleChannel=0;

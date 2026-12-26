@@ -1,4 +1,5 @@
 #include "Vehicles/MRRideVehicle.h"
+#include "Core/MRPlayerController.h"
 #include "Vehicles/MRStunts.h"
 #include "Core/MRGameInstance.h"
 #include "Core/MRSaveGame.h"
@@ -1146,6 +1147,9 @@ void AMRRideVehicle::Tick(float DeltaSeconds)
 			if (Headlight->IsVisible()!=On) Headlight->SetVisibility(On);
 		}
 		Wetness = Env->GetRoadWetness();
+		auto* PC=IsLocallyControlled()?Cast<AMRPlayerController>(GetController()):nullptr;
+		const auto* User=PC?PC->GetProfile():nullptr;
+		Audio->SetRain(User?Env->RainLevel()*FMath::Clamp(User->RainVolume,0.f,1.f):0.f,Env->GetWeather()==EMRWeather::Storm);
 	}
 
 	if (IsLocallyControlled())

@@ -1159,7 +1159,7 @@ void AMRPlayerController::ServerSetEnvironment_Implementation(int32 Weather, flo
 	if (!IsLocalController()) return; // host only
 	if (AMRWorldEnvironment* Env = AMRWorldEnvironment::Get(this))
 	{
-		if (Weather >= 0) Env->SetWeather(static_cast<EMRWeather>(FMath::Clamp(Weather, 0, 5)), true);
+		if (Weather >= 0) Env->SetWeather(static_cast<EMRWeather>(FMath::Clamp(Weather, 0, 6)), true);
 		if (Hours >= 0.f) Env->SetTimeOfDay(Hours);
 	}
 }
@@ -1682,6 +1682,12 @@ void AMRPlayerController::RebuildMenu()
 		Add(LOCTEXT("CamSens", "Camera sensitivity"), Num(P->CameraSensitivity, 1), nullptr, [this, P](int32 D) { P->CameraSensitivity = FMath::Clamp(P->CameraSensitivity + D * 0.1f, 0.2f, 3.f); ApplyProfileToVehicle(); });
 		Add(LOCTEXT("Invert", "Invert look Y"), OnOff(P->bInvertLookY), nullptr, [this, P](int32) { P->bInvertLookY = !P->bInvertLookY; UMRInputConfig::Get()->Rebuild(P->KeyBindings, P->bInvertLookY); });
 		Add(LOCTEXT("Vibration", "Controller vibration"), OnOff(P->bVibration), nullptr, [this, P](int32) { P->bVibration = !P->bVibration; SetDisableHaptics(!P->bVibration); });
+		const TCHAR* WeatherModes[]={TEXT("Basic"),TEXT("Standard"),TEXT("Detailed")};
+		Add(FText::FromString(TEXT("Weather quality")),FText::FromString(WeatherModes[FMath::Clamp(P->WeatherDetail,0,2)]),nullptr,
+			[P](int D){P->WeatherDetail=(FMath::Clamp(P->WeatherDetail,0,2)+3+D)%3;});
+		Add(FText::FromString(TEXT("Rain streaks and phone drops")),OnOff(P->bRainStreaks),nullptr,[P](int){P->bRainStreaks=!P->bRainStreaks;});
+		Add(FText::FromString(TEXT("Rain and thunder volume")),Num(P->RainVolume,2),nullptr,[P](int D){P->RainVolume=FMath::Clamp(P->RainVolume+D*.05f,0.f,1.f);});
+		Add(FText::FromString(TEXT("Radio volume")),Num(P->RadioVolume,2),nullptr,[P](int D){P->RadioVolume=FMath::Clamp(P->RadioVolume+D*.05f,0.f,1.f);});
 		Add(LOCTEXT("SteeringWheel", "Steering wheel mode"), OnOff(P->bSteeringWheelMode), nullptr, [this, P](int32) { P->bSteeringWheelMode = !P->bSteeringWheelMode; UMRInputConfig::Get()->Rebuild(P->KeyBindings, P->bInvertLookY); });
 		Add(LOCTEXT("Name", "Player name (A: paste)"), FText::FromString(P->PlayerName), [this, P]()
 		{
@@ -1727,7 +1733,7 @@ void AMRPlayerController::RebuildMenu()
 			const int32 W = Env ? static_cast<int32>(Env->GetWeather()) : 0;
 			const float H = Env ? Env->GetTimeOfDayHours() : 12.f;
 			Add(LOCTEXT("Weather", "Weather (host)"), Env ? AMRWorldEnvironment::WeatherName(Env->GetWeather()) : FText::GetEmpty(), nullptr,
-				[this, W](int32 D) { ServerSetEnvironment((W + D + 6) % 6, -1.f); });
+				[this, W](int32 D) { ServerSetEnvironment((W + D + 7) % 7, -1.f); });
 			Add(LOCTEXT("Time", "Time of day (host)"), FText::Format(LOCTEXT("TimeFmt", "{0}:00"), Num(FMath::FloorToFloat(H))), nullptr,
 				[this, H](int32 D) { ServerSetEnvironment(-1, FMath::Fmod(FMath::FloorToFloat(H) + D + 24.f, 24.f)); });
 		}

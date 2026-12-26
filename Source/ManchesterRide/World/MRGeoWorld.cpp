@@ -5,6 +5,8 @@
 #include "GeoProjection.h"
 #include "Vehicles/MRVehicleMeshBuilder.h"
 #include "World/MRWorldEnvironment.h"
+#include "Core/MRSaveGame.h"
+#include "Core/MRPlayerController.h"
 
 #include "Async/Async.h"
 #include "Components/PointLightComponent.h"
@@ -2030,6 +2032,7 @@ void AMRGeoWorld::Tick(float DeltaSeconds)
 	if (StreamTimer > 0.5f)
 	{
 		StreamTimer = 0.f;
+		UpdateWetSurfaces();
 		UpdateStreaming();
 		UpdateLampPool();
 	}
@@ -2228,6 +2231,31 @@ void AMRGeoWorld::UnloadCell(const FIntPoint& Cell)
 	}
 	Loaded.Remove(Cell);
 	if (Finishing.IsValid() && Finishing->Cell == Cell) Finishing.Reset();
+}
+
+float AMRGeoWorld::AppliedRoadWetness() const
+{
+	if (!GroupMaterials.IsValidIndex(GeoBuild::MajorRoad)) return 0;
+	auto* Mat=Cast<UMaterialInstanceDynamic>(GroupMaterials[GeoBuild::MajorRoad]);
+	return Mat?Mat->K2_GetScalarParameterValue(TEXT("RoadWetness")):0;
+}
+
+void AMRGeoWorld::UpdateWetSurfaces()
+{
+	using namespace GeoBuild;
+	const auto* Env=AMRWorldEnvironment::Get(this);
+	auto* PC=Cast<AMRPlayerController>(GetWorld()->GetFirstPlayerController());
+	const auto* Profile=PC?PC->GetProfile():nullptr;
+	if (!Env || !Profile || GroupMaterials.Num()<Count) return;
+	const float Wet=Env->GetRoadWetness();
+	for (auto Index:{MajorRoad,MinorRoad,CycleLane,Paving,Cobbles})
+	{
+		if (auto* Mat=Cast<UMaterialInstanceDynamic>(GroupMaterials[Index]))
+		{
+			Mat->SetScalarParameterValue(TEXT("RoadWetness"),Wet*(Index==Paving?.7f:1.f));
+			Mat->SetScalarParameterValue(TEXT("PoolDetail"),Profile->WeatherDetail>=2?1.f:0.f);
+		}
+	}
 }
 
 void AMRGeoWorld::UpdateNightLighting()

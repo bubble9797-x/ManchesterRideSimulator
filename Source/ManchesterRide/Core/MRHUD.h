@@ -25,6 +25,9 @@ public:
 private:
 	void DrawPhone(AMRPlayerController* PC,float Slide,bool Closing=false);
 	void DrawMenu(AMRPlayerController* PC);
+	float CoverProbe=0;
+	bool bCovered=false;
+	void DrawWeather(AMRPlayerController* PC);
 	void DrawRidingHUD(AMRPlayerController* PC, AMRRideVehicle* V);
 	void DrawNameTags(AMRRideVehicle* Self);
 	void DrawMinimap(AMRRideVehicle* Self);

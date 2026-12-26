@@ -77,6 +77,7 @@ void AMRHUD::DrawHUD()
 	S = FMath::Min(Canvas->ClipY / 1080.f,Canvas->ClipX / 1100.f);
 	AMRPlayerController* PC = Cast<AMRPlayerController>(PlayerOwner);
 	if (!PC) return;
+	DrawWeather(PC);
 	if (PC->IsFreeCamera())
 	{
 		if (!PC->bPhotoCapture)
@@ -303,6 +304,33 @@ void AMRHUD::DrawIntro()
 	Text(TEXT("Open-world riding across Greater Manchester"), CX, CY + 215.f * S, FLinearColor(UI::Accent.R, UI::Accent.G, UI::Accent.B, In * Out), 1.1f, false, true);
 }
 
+void AMRHUD::DrawWeather(AMRPlayerController* PC)
+{
+	const auto* Env=AMRWorldEnvironment::Get(this);
+	const auto* P=PC->GetProfile();
+	if (!P || !P->bRainStreaks || !Env || Env->RainLevel()<.035f || (PC->IsMenuOpen() && PC->GetMenuScreen()!=EMRMenuScreen::Phone)) return;
+	const double T=GetWorld()->GetTimeSeconds();
+	if (CoverProbe<=T)
+	{
+		FVector Eye; FRotator Aim;
+		PC->GetPlayerViewPoint(Eye,Aim);
+		FCollisionQueryParams Query(SCENE_QUERY_STAT(MRRainCover),false,PC->GetPawn());
+		bCovered=GetWorld()->LineTraceTestByChannel(Eye,Eye+FVector(0,0,7500),ECC_Visibility,Query);
+		CoverProbe=T+.25;
+	}
+	if (bCovered) return;
+	const float Rain=Env->RainLevel();
+	const int Drops=FMath::RoundToInt((P->WeatherDetail<=0?38:P->WeatherDetail==1?92:175)*Rain);
+	const float Wind=.18f+.085f*FMath::Sin(T*.8);
+	for (int I=1;I<=Drops;++I)
+	{
+		const float Layer=1.f+(I%5)*.23f;
+		const float Y=FMath::Frac(T*(.85+.08*(I%7))+I*.618034)*Canvas->ClipY;
+		const float X=FMath::Fmod(I*91.73f*Layer+Y*Wind,Canvas->ClipX);
+		DrawLine(X,Y,X+17*S*Wind*Layer,Y+17*S*Layer,FLinearColor(.68f,.79f,.9f,.055f+.12f*Rain),FMath::Max(.65f,S*.85f));
+	}
+}
+
 void AMRHUD::DrawPhone(AMRPlayerController* PC,float Slide,bool Closing)
 {
 	using namespace MRHandset;
@@ -383,7 +411,7 @@ void AMRHUD::DrawPhone(AMRPlayerController* PC,float Slide,bool Closing)
 			Label(Rows[I].Value.ToString(),U+205,V+18,.95f,Secondary,200);
 		}
 	}
-	if (Env && (Env->GetWeather()==EMRWeather::LightRain || Env->GetWeather()==EMRWeather::HeavyRain))
+	if (Env && Env->RainLevel()>.1f && PC->GetProfile() && PC->GetProfile()->bRainStreaks && !bCovered)
 	{
 		const double Now=FPlatformTime::Seconds();
 		for(int J=1;J<=24;++J)
