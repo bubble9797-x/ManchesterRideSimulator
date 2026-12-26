@@ -22,3 +22,5 @@ Optional Drive By pulse tag, proximity traffic prioritisation, map updates for d
 Since 36958f19, tightened offline restrictions and parking, fixed missed crash samples, added component damage and repairs, updated traffic and walkers, introduced a short tram service, added trainer shortcuts, phone apps and optional Windows browser support, free camera, photo controls, adjustable gravity, storms and wet roads. See docs/OVERHAUL-TESTS.md.
 
 Added working traffic lights at mapped signals, with stop lines, controlled crossings, cars that queue at red and pedestrians who use crossings. Traffic, pedestrians and trams now show their colours.
+
+Added street nameplates, speed limit, no-entry and give-way signs, with give-way road markings.

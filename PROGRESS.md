@@ -71,3 +71,15 @@ Status: implemented with stated limitation. Phase 2 as a whole is not finished.
 - Seen in screenshots at two junctions: red and green lenses, stop line, crossing studs, vehicle colours. Night, rain and other districts not viewed.
 - Limits: phases, timings and junction grouping are inferred, not real Manchester timings. A crossing without a signal nearby is drawn as a zebra, because the map data here has no crossing type. No red or green man lamps. Some posts are left out where there is no room (20 in one two-location run). At busy junctions up to 21 of 24 cars were held at once. Pedestrians still jump between pavements at road junctions.
 - Not done: Shipping build, frame time measurement, and any check in a packaged game.
+
+### Overhaul phase 2, part 2: signs and nameplates
+
+Status: implemented with stated limitation.
+
+- Data: Tools/geo_pipeline/make_signs.mjs writes Content/GeoData/signs.bin (109,083 signs: 83,976 nameplates, 12,347 speed limit, 8,515 no entry, 4,245 give way). Two runs gave identical files.
+- Code: World/MRSigns (loader), World/MRGeoWorld (posts, plates, give-way markings, a pool of up to 32 text components near the camera).
+- Checks on the final build: 32 of 32 city checks at four locations, 51 offline, 9 local relay, 5,327 simulation, and the signs, signals, traffic, geo and tram data tests. Owner save hash unchanged.
+- Seen in screenshots: one of each sign type with lettering, and give-way lines and triangle. Lettering was changed afterwards to follow the camera instead of the bike. That change passed the checks but was not viewed in the free camera.
+- Limits: names, limits, one-way streets and give-way points come from OSM, but exact sign positions are worked out from the junctions. 1,026 of 4,641 tagged give-way points were skipped because the road that gives way was unclear. No warning, direction, parking or bus signs. Signs can hide each other at tight corners. No frame time measurement.
+- No data for bus lanes, box junctions or tram platforms in the shipped cells. Raw OSM data is not in this checkout, so these need a new download or invented placement.
+- Older fault found, not fixed: make_routes.mjs drops roads that loop back to their own junction (for example Bollin Square), so the sat-nav and traffic never use them. Fixing it means rebuilding routes.bin, signals.bin and signs.bin together.

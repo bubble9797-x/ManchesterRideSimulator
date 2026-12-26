@@ -11,6 +11,8 @@ Plain Node.js (≥ 18). No npm packages.
 | 2c. Terrain | `node fetch_terrain.mjs` | `../../Content/GeoData/terrain.bin` (16 m grid, int16 dm) |
 | 4. Signals | `node make_signals.mjs` (after step 3 and `make_routes.mjs`) | `../../Content/GeoData/signals.bin` (stop lines, junction phases, crossings) |
 | Test | `node test_signals.mjs` | signals.bin against routes.bin |
+| 5. Signs | `node --max-old-space-size=4096 make_signs.mjs` (after step 4) | `../../Content/GeoData/signs.bin` (nameplates, give way, speed limits, no entry) |
+| Test | `node test_signs.mjs` | signs.bin against routes.bin |
 | Test | `node test_geo.mjs` | projection checks |
 | Test | `node test_terrain.mjs` | heights vs published spot heights |
 | Test | `node --max-old-space-size=4096 test_ground.mjs --cells 3000` | no-phasing checks (port of MRGeoWorld ground/road/building rules) |

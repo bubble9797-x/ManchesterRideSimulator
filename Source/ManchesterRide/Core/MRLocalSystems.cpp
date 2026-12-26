@@ -535,6 +535,8 @@ void AMRPlayerController::CheckCityTraffic()
 	const auto S=Geo->GetCityStats();
 	const auto Counts=Geo->ActiveCityCounts();
 	Check(Geo->LitSignals()>0,TEXT("signal heads lit"));
+	UE_LOG(LogTemp,Display,TEXT("City signs: %d loaded, %d readable from here"),Geo->LoadedSigns(),Geo->ReadableSigns());
+	Check(Geo->LoadedSigns()>20,TEXT("street signs built"));
 	Check(S.StopsAtRed>0,TEXT("cars stop at red"));
 	Check(S.RedLightsRun==0,TEXT("no red lights run"));
 	Check(S.Crossed>0,TEXT("pedestrians use crossings"));

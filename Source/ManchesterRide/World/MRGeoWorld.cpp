@@ -5,6 +5,8 @@
 #include "GeoProjection.h"
 #include "Vehicles/MRVehicleMeshBuilder.h"
 #include "World/MRSignals.h"
+#include "World/MRSigns.h"
+#include "Components/TextRenderComponent.h"
 #include "World/MRWorldEnvironment.h"
 #include "Core/MRSaveGame.h"
 #include "Core/MRPlayerController.h"
@@ -998,6 +1000,70 @@ namespace GeoBuild
 		return Head;
 	}
 
+	/** Flat triangle, point down, facing Face. */
+	void SignTriangle(FSec& S, const FVector& C, const FVector& Face, float R)
+	{
+		const FVector Side = FVector::CrossProduct(FVector::UpVector, Face);
+		const FVector A = C - FVector(0, 0, R), B = C + Side * (R * 0.866f) + FVector(0, 0, R * 0.5f), D = C - Side * (R * 0.866f) + FVector(0, 0, R * 0.5f);
+		Tri(S, A, B, D, Face);
+	}
+
+	/** Post and plate for one sign. Returns the lettering, with Size 0 when the sign has none. */
+	AMRGeoWorld::FSignText SignPost(FSec* Secs, const FMRTerrain* T, const FVector2D& P, const FMRSigns::FSign& Sign, const FVector2D& Facing, int32 Letters)
+	{
+		using namespace MRMeshKit;
+		using EKind = FMRSigns::EKind;
+		const FVector Face(Facing, 0.f), Base = At3(T, P, -20.f);
+		const FQuat Q = FRotationMatrix::MakeFromX(Face).ToQuat();
+		AMRGeoWorld::FSignText Text;
+		Text.Facing = Face; Text.Name = Sign.Name; Text.Mph = Sign.Mph;
+		if (Sign.Kind == EKind::Nameplate)
+		{
+			const float Half = FMath::Clamp(14.f + Letters * 5.6f, 45.f, 165.f);
+			const FVector C = Base + FVector(0, 0, 125.f), Side = FVector::CrossProduct(FVector::UpVector, Face);
+			for (const float E : { -0.8f, 0.8f }) Tube(Secs[PropMetal], Base + Side * (Half * E) - Face * 4.f, C + Side * (Half * E) - Face * 4.f, 3.f, 3.f, 6, true);
+			Box(Secs[PropMetal], C - Face * 1.f, Q, FVector(1.f, Half + 2.f, 17.f)); // dark border
+			Box(Secs[PropWhite], C, Q, FVector(1.f, Half, 15.f));
+			Text.P = C + Face * 1.6f; Text.Size = 17.f; Text.MaxWidth = Half * 2.f - 12.f;
+			return Text;
+		}
+		const FVector C = Base + FVector(0, 0, 255.f);
+		Tube(Secs[PropMetal], Base, C + FVector(0, 0, 25.f), 3.8f, 3.8f, 8, true);
+		const FVector Front = C + Face * 5.f;
+		if (Sign.Kind == EKind::GiveWay)
+		{
+			SignTriangle(Secs[PropMetal], Front, -Face, 46.f);
+			SignTriangle(Secs[PropRed], Front + Face * 0.5f, Face, 46.f);
+			SignTriangle(Secs[PropWhite], Front + Face * 1.f, Face, 31.f);
+			Text.P = Front + Face * 1.6f + FVector(0, 0, 7.f); Text.Size = 9.f; Text.MaxWidth = 34.f;
+			return Text;
+		}
+		Disc(Secs[PropMetal], Front - Face * 1.f, Face, 0.f, 30.f, 1.f, 24);
+		Disc(Secs[PropRed], Front, Face, 0.f, 30.f, 1.f, 24);
+		if (Sign.Kind == EKind::NoEntry)
+		{
+			Box(Secs[PropWhite], Front + Face * 0.6f, Q, FVector(0.5f, 21.f, 5.f));
+			Text.Size = 0.f;
+			return Text;
+		}
+		Disc(Secs[PropWhite], Front + Face * 0.6f, Face, 0.f, 23.f, 1.f, 24);
+		Text.P = Front + Face * 1.7f; Text.Size = 30.f; Text.MaxWidth = 36.f;
+		return Text;
+	}
+
+	/** Double broken line across the approach and the warning triangle before it. */
+	void GiveWayMarking(FSec* Secs, const FMRTerrain* T, const FMRSigns::FSign& Sign, float RoadZ)
+	{
+		const FVector2D Left(Sign.Dir.Y, -Sign.Dir.X);
+		const float From = Sign.bOneWay ? -Sign.HalfW + 20.f : 15.f, To = Sign.HalfW - 20.f;
+		for (const float Row : { 0.f, -45.f })
+			for (float A = From; A + 30.f <= To; A += 90.f)
+				Ribbon(Secs[MarkWhite], { Sign.P + Left * A + Sign.Dir * Row, Sign.P + Left * FMath::Min(A + 60.f, To) + Sign.Dir * Row }, TArray<float>(), 0.2f, RoadZ + 3.f, T);
+		const FVector2D C = Sign.P + Left * ((From + To) * 0.5f);
+		const FVector2D Tip = C - Sign.Dir * 575.f, L = C - Sign.Dir * 200.f + Left * 62.f, R = C - Sign.Dir * 200.f - Left * 62.f;
+		if (To - From > 150.f) Ribbon(Secs[MarkWhite], { Tip, L, R, Tip }, TArray<float>(), 0.15f, RoadZ + 3.f, T);
+	}
+
 	/** Signal-controlled crossing: two rows of studs, no zebra stripes or beacons. */
 	void CrossingStuds(FSec* Secs, const FMRTerrain* T, const FVector2D& Closest, const FVector2D& Along, float HalfW, float RoadZ)
 	{
@@ -1694,6 +1760,42 @@ namespace GeoBuild
 					UE_LOG(LogManchesterRide, Verbose, TEXT("No room for a signal post at %.0f,%.0f"), Stop.P.X, Stop.P.Y);
 			}
 		}
+		// Nameplates and signs, on the reader's left. No-entry signs stand on both sides.
+		TArray<AMRGeoWorld::FSignText> SignTexts;
+		if (const TSharedPtr<const FMRSigns> Signs = FMRSigns::Get())
+		{
+			TArray<int32> Here;
+			Signs->In.MultiFind(Cell, Here);
+			Here.Sort();
+			for (const int32 Index : Here)
+			{
+				using EKind = FMRSigns::EKind;
+				const FMRSigns::FSign& Sign = Signs->Signs[Index];
+				const FVector2D Left(Sign.Dir.Y, -Sign.Dir.X);
+				const bool bPlate = Sign.Kind == EKind::Nameplate;
+				auto Place = [&](double Side)
+				{
+					for (const double Out : { bPlate ? 185.0 : 50.0, bPlate ? 120.0 : 110.0 })
+					{
+						const FVector2D Q = Sign.P + Left * (Side * (Sign.HalfW + Out));
+						if (Carriage.Clearance(Q) < (bPlate ? 90.0 : 25.0)) continue;
+						const FVector2D Facing = bPlate ? Left * -Side : -Sign.Dir;
+						const AMRGeoWorld::FSignText Text = SignPost(Secs, T, Q, Sign, Facing, bPlate ? Signs->Names[Sign.Name].Len() : 0);
+						if (Text.Size > 0.f) SignTexts.Add(Text);
+						return true;
+					}
+					return false;
+				};
+				const bool bLeft = Place(1.0);
+				if (!bLeft || Sign.Kind == EKind::NoEntry) Place(-1.0);
+				if (Sign.Kind == EKind::GiveWay)
+				{
+					FVector2D Along(1, 0), Closest = Sign.P;
+					const FRoadSeg* Seg = nullptr;
+					if (NearestRoad(RoadSegs, Sign.P, 100.0, Along, Closest, Seg)) GiveWayMarking(Secs, T, Sign, Seg->Z);
+				}
+			}
+		}
 		auto SignalControlled = [&](const FVector2D& P)
 		{
 			if (!Signals) return false;
@@ -1780,6 +1882,7 @@ namespace GeoBuild
 		Out->MapLines = MoveTemp(MapLines);
 		Out->LampLights = MoveTemp(LampLights);
 		Out->Signals = MoveTemp(SignalHeads);
+		Out->SignTexts = MoveTemp(SignTexts);
 		const FVector2D CellMid((Cell.X + 0.5) * CellSizeCm, (Cell.Y + 0.5) * CellSizeCm);
 		for (int32 G = 0; G < Count; ++G)
 		{
@@ -2097,6 +2200,8 @@ void AMRGeoWorld::Tick(float DeltaSeconds)
 	TickCity(DeltaSeconds);
 	SignalTimer += DeltaSeconds;
 	if (SignalTimer > 0.1f) { SignalTimer = 0.f; UpdateSignals(); }
+	SignTextTimer += DeltaSeconds;
+	if (SignTextTimer > 0.25f) { SignTextTimer = 0.f; UpdateSignTexts(); }
 	StatTimer += DeltaSeconds; ++StatFrames;
 	if (StatTimer > 5.f)
 	{
@@ -2192,6 +2297,7 @@ bool AMRGeoWorld::BeginFinish(const TSharedPtr<FCellBuild>& Build)
 	L.MapLines = MoveTemp(Build->MapLines);
 	L.LampLights = MoveTemp(Build->LampLights);
 	L.Signals = MoveTemp(Build->Signals);
+	L.SignTexts = MoveTemp(Build->SignTexts);
 	return true;
 }
 
@@ -2402,6 +2508,63 @@ void AMRGeoWorld::UpdateSignals()
 		if (!Lens[k].V.Num()) { SignalLenses->ClearMeshSection(k); continue; }
 		SignalLenses->CreateMeshSection_LinearColor(k, Lens[k].V, Lens[k].T, Lens[k].N, TArray<FVector2D>(), TArray<FLinearColor>(), TArray<FProcMeshTangent>(), false);
 	}
+}
+
+void AMRGeoWorld::UpdateSignTexts()
+{
+	const TSharedPtr<const FMRSigns> Signs = FMRSigns::Get();
+	if (IsRunningDedicatedServer() || !Signs) return;
+	constexpr int32 PoolSize = 32;
+	// The camera, not the bike: the free camera can be a long way from it.
+	FVector View = GetViewLocation(); FRotator Turn;
+	if (const APlayerController* PC = GetWorld()->GetFirstPlayerController()) PC->GetPlayerViewPoint(View, Turn);
+	TArray<TPair<double, const FSignText*>> Near;
+	if (!bPhotoMode) for (const TPair<FIntPoint, FLoadedCell>& C : Loaded)
+		for (const FSignText& S : C.Value.SignTexts)
+		{
+			const double D = FVector::DistSquared(S.P, View);
+			if (D < FMath::Square(8000.0) && ((View - S.P) | S.Facing) > 0.0) Near.Add({ D, &S }); // only signs seen from the front
+		}
+	Near.Sort([](const TPair<double, const FSignText*>& A, const TPair<double, const FSignText*>& B) { return A.Key < B.Key; });
+	if (Near.Num() > PoolSize) Near.SetNum(PoolSize);
+	SignPoolUsed = Near.Num();
+	// Leave text that is still wanted alone: rebuilding it is the expensive part.
+	TArray<int32> Free;
+	for (int32 i = 0; i < SignPool.Num(); ++i)
+	{
+		const int32 Kept = Near.IndexOfByPredicate([&](const TPair<double, const FSignText*>& N) { return N.Value->P == SignPoolAt[i]; });
+		if (Kept != INDEX_NONE && SignPool[i]->IsVisible()) Near.RemoveAtSwap(Kept);
+		else Free.Add(i);
+	}
+	for (const TPair<double, const FSignText*>& N : Near)
+	{
+		const FSignText& S = *N.Value;
+		int32 i = INDEX_NONE;
+		if (Free.Num()) i = Free.Pop(EAllowShrinking::No);
+		else
+		{
+			UTextRenderComponent* C = NewObject<UTextRenderComponent>(this);
+			C->SetupAttachment(Root);
+			C->SetHorizontalAlignment(EHTA_Center);
+			C->SetVerticalAlignment(EVRTA_TextCenter);
+			C->SetTextRenderColor(FColor(6, 6, 6));
+			C->SetCastShadow(false);
+			C->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+			C->RegisterComponent();
+			i = SignPool.Add(C);
+			SignPoolAt.AddDefaulted();
+		}
+		UTextRenderComponent* C = SignPool[i];
+		SignPoolAt[i] = S.P;
+		C->SetXScale(1.f);
+		C->SetWorldSize(S.Size);
+		C->SetText(FText::FromString(Signs->Names.IsValidIndex(S.Name) ? Signs->Names[S.Name] : S.Mph ? FString::FromInt(S.Mph) : TEXT("GIVE WAY")));
+		const float Width = C->GetTextLocalSize().Y;
+		if (Width > S.MaxWidth) C->SetXScale(S.MaxWidth / Width);
+		C->SetWorldLocationAndRotation(S.P, S.Facing.Rotation());
+		C->SetVisibility(true);
+	}
+	for (const int32 i : Free) SignPool[i]->SetVisibility(false);
 }
 
 void AMRGeoWorld::UpdateLampPool()
