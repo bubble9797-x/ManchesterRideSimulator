@@ -182,6 +182,8 @@ private:
 		const float T=FMath::Clamp(float(FPlatformTime::Seconds()-PhoneOpened)*3.5f,0.f,1.f);
 		return Screen==EMRMenuScreen::Phone?850.f*(1-T*T*(3-2*T)):0.f;
 	}
+	bool IsOfflineSession() const;
+	bool TryRoadTravel(FVector2D Point, bool bMapMarker);
 	void CheckOfflineSystems();
 	int32 CheckPhase=0;
 	void TickLocalSystems(float Dt);

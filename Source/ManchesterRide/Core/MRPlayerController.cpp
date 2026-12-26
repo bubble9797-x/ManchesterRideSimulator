@@ -351,25 +351,60 @@ void AMRPlayerController::ClearWaypoint()
 	++RouteRequestId;
 }
 
+bool AMRPlayerController::TryRoadTravel(FVector2D Point, bool bMapMarker)
+{
+	auto* Ride=GetVehicle();
+	if (!CanPlaySolo() || bSoloDrive || !Ride || Ride->IsReplayPlaying() || Ride->IsOnFoot())
+	{
+		LocalNotice(TEXT("Fast travel requires solo free roam and a mounted rider"));
+		return false;
+	}
+	auto* Geo=AMRGeoWorld::Find(this);
+	const auto Graph=FMRRouteGraph::Get();
+	if (!Geo || !Graph || Point.ContainsNaN())
+	{
+		LocalNotice(TEXT("Manchester roads are unavailable"));
+		return false;
+	}
+	// The purpose-built parks have no OSM road through the arena. Check their approach pads separately.
+	if (bMapMarker)
+	{
+		for (const FVector2D Hub : {FVector2D(-3059200,-268800),FVector2D(2163200,-755200)})
+		{
+			if (FVector2D::Distance(Point,Hub)>12000.) continue;
+			for (const double X : {-9400.,9400.,0.})
+			{
+				const FVector2D Site=Hub+FVector2D(X,0.);
+				if (!Geo->CanArriveAt(Site,Ride)) continue;
+				Ride->TeleportRider(Site,X<0?-90.f:90.f);
+				return true;
+			}
+		}
+	}
+	for (int I=0; I<12; ++I)
+	{
+		const double A=I*2.4;
+		const FVector2D Sample=Point+FVector2D(FMath::Cos(A),FMath::Sin(A))*(I*850.);
+		FMRRouteGraph::FSnap Snap;
+		if (!Graph->Snap(Sample,bMapMarker?30000.f:12000.f,Snap)) continue;
+		const auto& E=Graph->Edges[Snap.Edge];
+		const FVector2D Site(Snap.P);
+		const auto Dir=Graph->Points[E.First+Snap.Seg+1]-Graph->Points[E.First+Snap.Seg];
+		if (((E.Flags>>8)&255)>3 || Dir.IsNearlyZero() || FVector2D::Distance(Point,Site)>30000. ||
+			!Geo->CanArriveAt(Site,Ride)) continue;
+		Ride->TeleportRider(Site,FMath::RadiansToDegrees(FMath::Atan2(Dir.Y,Dir.X)));
+		return true;
+	}
+	LocalNotice(TEXT("No clear road found. Try a nearby street."));
+	return false;
+}
+
 void AMRPlayerController::TeleportToWaypoint()
 {
-	AMRRideVehicle* V = GetVehicle();
-	if (!V || !bHasWaypoint) return;
-	// Land on the nearest road to the marker, facing along it (never inside a building).
-	FVector2D Dest = Waypoint;
-	float Yaw = V->GetActorRotation().Yaw;
-	FMRRouteGraph::FSnap S;
-	if (const TSharedPtr<const FMRRouteGraph> G = FMRRouteGraph::Get(); G.IsValid() && G->Snap(Waypoint, 30000.f, S))
-	{
-		const FMRRouteGraph::FEdge& E = G->Edges[S.Edge];
-		const FVector2f Dir = G->Points[E.First + S.Seg + 1] - G->Points[E.First + S.Seg];
-		Dest = FVector2D(S.P);
-		if (!Dir.IsNearlyZero()) Yaw = FMath::RadiansToDegrees(FMath::Atan2(Dir.Y, Dir.X));
-	}
-	UE_LOG(LogManchesterRide, Log, TEXT("Teleport to waypoint: (%.0f, %.0f)"), Dest.X, Dest.Y);
-	V->TeleportRider(Dest, Yaw);
+	if (!bHasWaypoint || !TryRoadTravel(Waypoint,true)) return;
 	ClearWaypoint();
-	CloseMap();
+	if (bMapOpen) CloseMap();
+	if (IsMenuOpen()) CloseMenu();
 }
 
 void AMRPlayerController::MRWaypoint(float LatOrX, float LonOrY)
@@ -920,10 +955,12 @@ bool AMRPlayerController::InputKey(const FInputKeyParams& Params)
 void AMRPlayerController::OpenMenu(EMRMenuScreen NewScreen)
 {
 	if (NewScreen == EMRMenuScreen::Multiplayer || NewScreen == EMRMenuScreen::Server ||
-		NewScreen == EMRMenuScreen::Host || NewScreen == EMRMenuScreen::Join || NewScreen == EMRMenuScreen::Browser)
+		NewScreen == EMRMenuScreen::Host || NewScreen == EMRMenuScreen::Join || NewScreen == EMRMenuScreen::Browser ||
+		NewScreen == EMRMenuScreen::ServerLogin || NewScreen == EMRMenuScreen::ServerRegister)
+	{
 		SetSoloDrive(false);
-	if (NewScreen == EMRMenuScreen::Multiplayer || NewScreen == EMRMenuScreen::Server ||
-		NewScreen == EMRMenuScreen::Host || NewScreen == EMRMenuScreen::Join) ResetTrainer();
+		ResetTrainer();
+	}
 	Typed.Reset(); DeferredMedia=0;
 	if (NewScreen == EMRMenuScreen::None) { CloseMenu(); return; }
 	if (Screen != EMRMenuScreen::None && Screen != NewScreen) ScreenStack.Push(Screen);
@@ -948,6 +985,8 @@ void AMRPlayerController::OpenMenu(EMRMenuScreen NewScreen)
 
 void AMRPlayerController::CloseMenu()
 {
+	// A failed handshake closed the transport. Dismiss its error on returning to play.
+	if (auto* Relay=GetServer(); Relay && Relay->GetState()==EMRServerState::Failed) Relay->Disconnect();
 	Screen = EMRMenuScreen::None;
 	ScreenStack.Reset();
 	Items.Reset();
@@ -1281,12 +1320,12 @@ void AMRPlayerController::RebuildMenu()
 		{
 			SetWaypoint(FVector2D(2163200,-755200)); CloseMenu(); OnOpenMap(FInputActionValue());
 		});
-		if (GetNetMode() == NM_Standalone && !(GetServer() && GetServer()->IsOnline()) && bHasWaypoint)
+		if (CanPlaySolo() && !bSoloDrive && bHasWaypoint)
 			Add(LOCTEXT("SoloTravel", "Fast travel to waypoint (solo)"), FText::GetEmpty(), [this]()
 			{
-				TeleportToWaypoint(); CloseMenu();
+				TeleportToWaypoint();
 			});
-		if (bHasWaypoint && GetVehicle() && FVector2D::Distance(FVector2D(GetVehicle()->GetActorLocation()), Waypoint) > 10000.f)
+		if (!bActivityActive && bHasWaypoint && GetVehicle() && FVector2D::Distance(FVector2D(GetVehicle()->GetActorLocation()), Waypoint) > 10000.f)
 			Add(LOCTEXT("TimedRoute", "Start timed route to waypoint"), FText::GetEmpty(), [this]()
 			{
 				ResetTrainer(); ActivityDestination = Waypoint; ActivityStarted = GetWorld()->GetTimeSeconds(); SetSoloDrive(false); bActivityActive = true; CloseMenu();

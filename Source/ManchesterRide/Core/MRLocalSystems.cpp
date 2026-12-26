@@ -321,25 +321,7 @@ void AMRPlayerController::BuildLocalMenu()
 		auto Travel=[&](const TCHAR* Label,FVector2D Point)
 		{
 			Row(Label,TEXT("Fast travel"),[this,Point](){
-				auto* World=AMRGeoWorld::Find(this);
-				auto* Ride=GetVehicle();
-				const auto Roads=FMRRouteGraph::Get();
-				if (!CanPlaySolo() || !Ride || !World || !Roads || Ride->IsReplayPlaying() || Ride->IsOnFoot())
-				{ LocalNotice(TEXT("Mount up and wait for the road map"));return; }
-				for (int I=0;I<12;++I)
-				{
-					const double A=I*2.4;
-					FMRRouteGraph::FSnap Snap;
-					const auto Sample=Point+FVector2D(FMath::Cos(A),FMath::Sin(A))*(I*850.);
-					if(!Roads->Snap(Sample,12000,Snap)) continue;
-					const auto& E=Roads->Edges[Snap.Edge];
-					const FVector2D Site(Snap.P);
-					if (((E.Flags>>8)&255)>3 || !World->CanArriveAt(Site,Ride)) continue;
-					const auto D=Roads->Points[E.First+Snap.Seg+1]-Roads->Points[E.First+Snap.Seg];
-					Ride->TeleportRider(Site,FMath::RadiansToDegrees(FMath::Atan2(D.Y,D.X)));
-					CloseMenu();return;
-				}
-				LocalNotice(TEXT("No clear road found. Try again later."));
+				if (TryRoadTravel(Point,false)) CloseMenu();
 			});
 		};
 		Travel(TEXT("Beetham Tower"),{-38000,41000});
@@ -360,12 +342,29 @@ void AMRPlayerController::CheckOfflineSystems()
 {
 	auto* P=GetProfile();
 	auto* V=GetVehicle();
-	if(!P || !V || CheckPhase>=431) return;
+	if(!P || !V || CheckPhase>=433) return;
 	auto Check=[](bool Passed,const TCHAR* Test)
 	{
 		if(Passed) { UE_LOG(LogTemp,Display,TEXT("OfflineCheck PASS %s"),Test); }
 		else { UE_LOG(LogTemp,Error,TEXT("OfflineCheck FAIL %s"),Test); }
 	};
+	if (CheckPhase==431)
+	{
+		++CheckPhase;
+		SetWaypoint(FVector2D(52248,-18144));
+		TeleportToWaypoint();
+		Check(!bHasWaypoint && FVector2D::Distance(FVector2D(V->GetActorLocation()),FVector2D(52248,-18144))<30000,TEXT("map travel"));
+		return;
+	}
+	if (CheckPhase==432)
+	{
+		++CheckPhase;
+		SetSoloDrive(true); ChangeClock(.5f); TuneGrip=1.4f; bNoFall=true;
+		OpenMenu(EMRMenuScreen::Browser);
+		Check(!bSoloDrive && !bNoFall && TuneTime==1 && TuneGrip==1 && !bTrainerDirty,TEXT("network browser reset"));
+		CloseMenu();
+		return;
+	}
 	if (CheckPhase>=11)
 	{
 		// Give the streaming system time to settle between genuine trainer selections.
@@ -419,7 +418,17 @@ void AMRPlayerController::CheckOfflineSystems()
 			LocalKey(K);
 		}
 		Check(P->RecoveryHours==0,TEXT("recovery code"));ChangeClock(.5f);bActivityActive=true;ActivityDestination=FVector2D(9000000,9000000);break;
-	case 7: Check(!CanPlaySolo() && !bTrainerDirty && TuneTime==1,TEXT("timed mode reset"));bActivityActive=false;break;
+	case 7:
+	{
+		Check(!CanPlaySolo() && !bTrainerDirty && TuneTime==1,TEXT("timed mode reset"));
+		SetWaypoint(FVector2D(-70500,52000));
+		const auto Before=V->GetActorLocation();
+		TeleportToWaypoint();
+		Check(bHasWaypoint && V->GetActorLocation().Equals(Before),TEXT("timed route blocks map travel"));
+		SetSoloDrive(true); ChangeClock(.2f);
+		Check(!LocalKey(EKeys::F5) && !IsMenuOpen() && !bSoloDrive && TuneTime==1,TEXT("timed route blocks trainer and ring"));
+		ClearWaypoint(); bActivityActive=false; break;
+	}
 	case 8: Check(CanPlaySolo() && !IsSoloDrive(),TEXT("return to free roam"));OpenMenu(EMRMenuScreen::Codes);break;
 	case 9:
 		Check(Items.Num()==8 && Items[1].EditText,TEXT("code bindings"));

@@ -49,6 +49,7 @@ public:
 	bool IsInMultiplayer() const;
 	bool IsHosting() const;
 	FString GetLastJoinAddress() const { return LastJoinAddress; }
+	bool IsSessionPending() const;
 	bool IsJoining() const { return bJoining; }
 
 	/** Called by the player controller when a client connection reaches gameplay. */

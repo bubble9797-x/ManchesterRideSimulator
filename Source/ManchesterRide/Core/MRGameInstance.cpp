@@ -269,6 +269,7 @@ void UMRGameInstance::LeaveSession()
 {
 	bWasConnected = false;
 	bJoining = false;
+	GetTimerManager().ClearTimer(ReconnectTimer);
 	ReconnectAttempts = GetDefault<UMRNetworkSettings>()->AutoReconnectAttempts; // no auto-reconnect after a deliberate leave
 	StatusText = FText::GetEmpty();
 	FURL::UrlConfig.DefaultPort = GetDefault<UMRNetworkSettings>()->DefaultPort;
@@ -287,6 +288,13 @@ void UMRGameInstance::Reconnect()
 	{
 		JoinByAddress(LastJoinAddress, LastJoinPassword);
 	}
+}
+
+bool UMRGameInstance::IsSessionPending() const
+{
+	const FWorldContext* Context=GetWorldContext();
+	return bJoining || GetTimerManager().IsTimerActive(ReconnectTimer) ||
+		!Context || !Context->TravelURL.IsEmpty() || Context->PendingNetGame!=nullptr;
 }
 
 bool UMRGameInstance::IsInMultiplayer() const

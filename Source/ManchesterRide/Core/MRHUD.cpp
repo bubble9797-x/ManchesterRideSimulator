@@ -848,7 +848,7 @@ void AMRHUD::DrawFullMap(AMRPlayerController* PC)
 		Text(Msg, 32.f * S, 86.f * S, UI::RouteText, 0.9f);
 	}
 	Panel(0, H - 28.f * S, W, 28.f * S, FLinearColor(0.02f, 0.025f, 0.03f, 0.75f));
-	Text(TEXT("WASD / arrows: move     Wheel, Q / E: zoom     Space / A: centre on you     Click / Enter / X: set waypoint     T / L3: teleport to it     Right-click / Backspace / Y: clear     M / Esc: close"),
+	Text(TEXT("WASD / arrows: move     Wheel, Q / E: zoom     Space / A: centre on you     Click / Enter / X: set waypoint     T / L3: solo travel     Right-click / Backspace / Y: clear     M / Esc: close"),
 		W * 0.5f, H - 24.f * S, UI::Dim, 0.75f, false, true);
 	Text(TEXT("Map data (c) OpenStreetMap contributors"), W - 20.f * S, H - 52.f * S, FLinearColor(0.3f, 0.3f, 0.3f), 0.65f, true);
 }

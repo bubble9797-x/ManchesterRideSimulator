@@ -1,13 +1,20 @@
 #include "Core/MRPlayerController.h"
 #include "Core/MRSaveGame.h"
+#include "Core/MRGameInstance.h"
 #include "Net/MRServerClient.h"
 #include "Vehicles/MRRideVehicle.h"
 
-bool AMRPlayerController::CanPlaySolo() const
+bool AMRPlayerController::IsOfflineSession() const
 {
 	const auto* Server=GetServer();
-	return IsLocalController() && GetNetMode()==NM_Standalone && !bActivityActive &&
-		Server && Server->GetState()==EMRServerState::Offline;
+	const auto* GI=GetMRGameInstance();
+	return IsLocalController() && GetNetMode()==NM_Standalone && GI && !GI->IsSessionPending()
+		&& Server && Server->GetState()==EMRServerState::Offline;
+}
+
+bool AMRPlayerController::CanPlaySolo() const
+{
+	return !bActivityActive && IsOfflineSession();
 }
 
 void AMRPlayerController::SetSoloDrive(bool Enable)
