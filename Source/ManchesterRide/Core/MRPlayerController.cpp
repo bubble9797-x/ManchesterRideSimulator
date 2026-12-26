@@ -919,7 +919,20 @@ bool AMRPlayerController::InputKey(const FInputKeyParams& Params)
 				GetViewportSize(VW, VH);
 				const float Scale = FMath::Min(VH / 1080.f,VW / 1100.f);
 				const bool bGarage = Screen == EMRMenuScreen::Garage || Screen == EMRMenuScreen::Rider;
-				const float W = (Screen==EMRMenuScreen::Phone ? 530.f : bGarage ? 760.f : 1000.f) * Scale;
+				if (Screen==EMRMenuScreen::Phone && Scale>0)
+				{
+					const float X=(MX-VW*.5f)/Scale+MRHandset::Width*.5f;
+					const float Y=(MY-VH*.5f)/Scale+MRHandset::Height*.5f-PhoneSlide();
+					const int App=MRHandset::Hit(X,Y,PhoneHome(),Items.Num());
+					if (Items.IsValidIndex(App) && Items[App].bEnabled)
+					{
+						Selected=App;
+						OnMenuConfirm(FInputActionValue());
+					}
+					else if (X>100 && X<378 && Y>765 && Y<850) OnMenuBack(FInputActionValue());
+					return true;
+				}
+				const float W = (bGarage ? 760.f : 1000.f) * Scale;
 				const float H = (170.f + FMath::Min(16,Items.Num()) * 40.f) * Scale;
 				const float X = bGarage ? 60.f * Scale : (VW - W) * 0.5f;
 				const float Y = FMath::Max(40.f * Scale, (VH - H) * 0.5f)+PhoneSlide()*Scale;
@@ -970,7 +983,12 @@ void AMRPlayerController::OpenMenu(EMRMenuScreen NewScreen)
 	if (Screen != EMRMenuScreen::None && Screen != NewScreen) ScreenStack.Push(Screen);
 	if (NewScreen == EMRMenuScreen::Garage && GetProfile()) { GarageVehicle = GetProfile()->VehicleId; GarageQuery.Reset(); }
 	Screen = NewScreen;
-	if (Screen==EMRMenuScreen::Phone) PhoneOpened=FPlatformTime::Seconds();
+	if (Screen==EMRMenuScreen::Phone)
+	{
+		PhoneOpened=FPlatformTime::Seconds();
+		PhoneClosed=-1;
+		if (ScreenStack.Num()==0) {PhonePage=MRHandset::EPage::Home; LastApp=0;}
+	}
 	if (Screen==EMRMenuScreen::Phone && GetVehicle()) GetVehicle()->SetCameraMode(EMRCameraMode::FirstPerson);
 	Selected = 0;
 	RebuildMenu();
@@ -991,6 +1009,7 @@ void AMRPlayerController::CloseMenu()
 {
 	// A failed handshake closed the transport. Dismiss its error on returning to play.
 	if (auto* Relay=GetServer(); Relay && Relay->GetState()==EMRServerState::Failed) Relay->Disconnect();
+	if (Screen==EMRMenuScreen::Phone) PhoneClosed=FPlatformTime::Seconds();
 	CodeDraft.Reset();
 	Screen = EMRMenuScreen::None;
 	ScreenStack.Reset();
@@ -1003,10 +1022,18 @@ void AMRPlayerController::CloseMenu()
 	ApplyProfileToVehicle();
 }
 
+void AMRPlayerController::ShowPhoneHome()
+{
+	PhonePage=MRHandset::EPage::Home;
+	Selected=LastApp;
+	RebuildMenu();
+}
+
 void AMRPlayerController::OnMenuBack(const FInputActionValue&)
 {
 	if (!IsMenuOpen()) return;
 	if (bAwaitingKey) return; // handled in InputKey
+	if (Screen==EMRMenuScreen::Phone && !PhoneHome()) { ShowPhoneHome(); return; }
 	if(Screen==EMRMenuScreen::Garage && !GarageQuery.IsEmpty())
 	{
 		GarageQuery.Reset();
@@ -1029,6 +1056,7 @@ void AMRPlayerController::OnMenuBack(const FInputActionValue&)
 void AMRPlayerController::MoveSelection(int32 Dir)
 {
 	if (Items.Num() == 0) return;
+	if (PhoneHome()) Dir*=2;
 	for (int32 Tries = 0; Tries < Items.Num(); ++Tries)
 	{
 		Selected = (Selected + Dir + Items.Num()) % Items.Num();
@@ -1042,12 +1070,14 @@ void AMRPlayerController::OnMenuDown(const FInputActionValue&) { if (IsMenuOpen(
 void AMRPlayerController::OnMenuLeft(const FInputActionValue&)
 {
 	if (!IsMenuOpen() || bAwaitingKey || !Items.IsValidIndex(Selected)) return;
+	if (PhoneHome()) { Selected^=1; return; }
 	if (Items[Selected].OnAdjust) { Items[Selected].OnAdjust(-1); RebuildMenu(); }
 }
 
 void AMRPlayerController::OnMenuRight(const FInputActionValue&)
 {
 	if (!IsMenuOpen() || bAwaitingKey || !Items.IsValidIndex(Selected)) return;
+	if (PhoneHome()) { Selected^=1; return; }
 	if (Items[Selected].OnAdjust) { Items[Selected].OnAdjust(+1); RebuildMenu(); }
 }
 

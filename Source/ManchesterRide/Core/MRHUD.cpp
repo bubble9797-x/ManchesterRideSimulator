@@ -126,6 +126,12 @@ void AMRHUD::DrawHUD()
 		if (!PC->IsMenuOpen()) DrawChat(PC);
 	}
 	if (PC->IsMenuOpen()) DrawMenu(PC);
+	else if (PC->PhoneClosed>=0)
+	{
+		const float T=FMath::Clamp(float(FPlatformTime::Seconds()-PC->PhoneClosed)*4.5f,0.f,1.f);
+		if (T<1) DrawPhone(PC,1050.f*T*T,true);
+		else PC->PhoneClosed=-1;
+	}
 	if (SC && SC->GetState() == EMRServerState::Updating && !PC->IsMenuOpen()) DrawUpdate();
 	DrawIntro();
 	if (PC->NoticeUntil>FPlatformTime::Seconds() && !PC->IsChatOpen())
@@ -291,33 +297,115 @@ void AMRHUD::DrawIntro()
 	Text(TEXT("Open-world riding across Greater Manchester"), CX, CY + 215.f * S, FLinearColor(UI::Accent.R, UI::Accent.G, UI::Accent.B, In * Out), 1.1f, false, true);
 }
 
+void AMRHUD::DrawPhone(AMRPlayerController* PC,float Slide,bool Closing)
+{
+	using namespace MRHandset;
+	const float X=(Canvas->ClipX-Width*S)*.5f,Y=(Canvas->ClipY-Height*S)*.5f+Slide*S;
+	const bool Light=PC->GetProfile() && PC->GetProfile()->bPhoneLight;
+	const auto Ink=Light?FLinearColor(.025f,.04f,.09f):UI::White;
+	const auto Secondary=Light?FLinearColor(.08f,.16f,.23f):FLinearColor(.55f,.68f,.79f);
+	const auto Bg=Light?FLinearColor(.77f,.84f,.88f):FLinearColor(.012f,.021f,.042f);
+	const auto Tile=Light?FLinearColor(.96f,.98f,1):FLinearColor(.038f,.066f,.108f);
+	auto Rect=[&](float U,float V,float W,float H,FLinearColor Colour)
+	{
+		Panel(X+U*S,Y+V*S,W*S,H*S,Colour);
+	};
+	auto Label=[&](const FString& Value,float U,float V,float Size,FLinearColor Colour,float MaxWidth,bool Centre=false)
+	{
+		float W=0,H=0;
+		GetTextSize(Value,W,H,GEngine->GetMediumFont(),Size*S);
+		const float Fit=W>MaxWidth*S ? Size*MaxWidth*S/W : Size;
+		DrawText(Value,Colour,X+U*S-(Centre?.5f*W*Fit/Size:0),Y+V*S,GEngine->GetMediumFont(),Fit*S);
+	};
+	// Brushed rim, recessed screen and status bar.
+	Rect(-11,-12,Width+22,Height+24,FLinearColor(.12f,.15f,.18f));
+	Rect(-8,-9,Width+16,Height+18,FLinearColor(.005f,.006f,.01f));
+	Rect(0,0,Width,Height,Bg);
+	Rect(Width+10,155,4,82,FLinearColor(.3f,.36f,.41f));
+	Rect(Width*.5f-50,14,100,21,FLinearColor::Black);
+	Rect(Width*.5f+26,19,11,11,FLinearColor(.035f,.07f,.09f));
+	if (Closing) { Rect(Left,Height-32,Width-2*Left,3,Secondary);return; }
+	const auto* Env=AMRWorldEnvironment::Get(this);
+	const int Minutes=Env?int(Env->GetTimeOfDayHours()*60)%1440:0;
+	Label(FString::Printf(TEXT("%02d:%02d"),Minutes/60,Minutes%60),Left,13,1.05f,Ink,125);
+	Label(TEXT("MCR"),Width-88,13,1.f,Ink,65);
+	const bool Home=PC->PhoneHome();
+	Label(PC->GetMenuTitle().ToString(),Left,73,2.1f,Ink,408);
+	const FString Sub=Home && Env?AMRWorldEnvironment::WeatherName(Env->GetWeather()).ToString():
+		PC->PhonePage==EPage::Web?TEXT("Use the system browser to sign in"):TEXT("Manchester Ride");
+	Label(Sub,Left,147,1.12f,Secondary,415);
+	Rect(Left,199,Width-Left*2,2,Secondary);
+	const auto& Rows=PC->GetMenuItems();
+	const FLinearColor Colours[]={{.04f,.54f,.35f},{.92f,.08f,.21f},{.055f,.35f,.84f},{.9f,.29f,.02f},{.38f,.16f,.86f},{.2f,.29f,.42f}};
+	for (int I=0;I<Rows.Num();++I)
+	{
+		const bool Focus=I==PC->GetMenuSelection() && Rows[I].bEnabled;
+		const float U=Left+(Home?(I%2)*StepX:0), V=Home?GridTop+(I/2)*StepY:ListTop+I*RowH;
+		const float W=Home?CardW:Width-Left*2, H=Home?CardH:RowH-6;
+		if (Focus) Rect(U-3,V-3,W+6,H+6,UI::Accent);
+		Rect(U,V,W,H,Tile);
+		if (Home)
+		{
+			Rect(U+16,V+14,56,54,Colours[I%6]);
+			auto Line=[&](float A,float B,float C,float D)
+			{
+				DrawLine(X+(U+16+A)*S,Y+(V+14+B)*S,X+(U+16+C)*S,Y+(V+14+D)*S,UI::White,3.5f*S);
+			};
+			auto Ring=[&](float A,float B,float Radius)
+			{
+				for (int J=0;J<20;++J)
+				{
+					const float Q=J*PI/10.f;
+					Line(A+Radius*FMath::Cos(Q),B+Radius*FMath::Sin(Q),A+Radius*FMath::Cos(Q+PI/10.f),B+Radius*FMath::Sin(Q+PI/10.f));
+				}
+			};
+			switch(I)
+			{
+			case 0: Ring(28,21,11); Line(18,26,28,43); Line(38,26,28,43); Ring(28,21,2);break;
+			case 1: Line(21,35,21,17); Line(21,17,40,12); Line(40,12,40,30);Ring(16,36,5);Ring(35,31,5);break;
+			case 2: Ring(28,27,17);Line(11,27,45,27);Line(28,10,28,44);Line(16,17,40,17);Line(16,37,40,37);break;
+			case 3: for(int J=-2;J<=2;++J){const int A=16-FMath::Abs(J)*5; Line(28+J*7,27-A,28+J*7,27+A);} break;
+			case 4: Ring(14,34,8);Ring(42,34,8);Line(14,34,24,22);Line(24,22,34,22);Line(42,34,32,12);Line(32,12,24,12);break;
+			case 5: for(int J=0;J<3;++J){Line(12,15+J*12,44,15+J*12);Ring(19+(J%2)*16,15+J*12,4);}break;
+			}
+			Label(Rows[I].Label.ToString(),U+14,V+77,1.1f,Ink,W-25);
+			Label(Rows[I].Value.ToString(),U+14,V+111,.86f,Secondary,W-25);
+		}
+		else
+		{
+			Label(Rows[I].Label.ToString(),U+13,V+17,1.03f,Ink,175);
+			Label(Rows[I].Value.ToString(),U+205,V+18,.95f,Secondary,200);
+		}
+	}
+	if (Env && (Env->GetWeather()==EMRWeather::LightRain || Env->GetWeather()==EMRWeather::HeavyRain))
+	{
+		const double Now=FPlatformTime::Seconds();
+		for(int J=1;J<=24;++J)
+		{
+			const float V=FMath::Fmod(J*151.f+float(FMath::Fmod(Now,80.))*(10.5f+J%3*10.5f),Height-14.f);
+			Rect(5+J*157%464,V,2,5+J%7,FLinearColor(1,1,1,.23f));
+		}
+	}
+	Label(PC->GetMenuFooter().ToString(),Width*.5f,778,.94f,Secondary,380,true);
+	Rect(Width*.5f-67,827,134,5,Ink);
+}
+
 void AMRHUD::DrawMenu(AMRPlayerController* PC)
 {
+	if (PC->GetMenuScreen()==EMRMenuScreen::Phone) {DrawPhone(PC,PC->PhoneSlide());return;}
 	const bool bGarage = PC->GetMenuScreen() == EMRMenuScreen::Garage || PC->GetMenuScreen() == EMRMenuScreen::Rider; // side panel so the rider preview stays visible
 	const TArray<FMRMenuItem>& Items = PC->GetMenuItems();
 	const float RowH = 40.f * S;
-	const bool Phone=PC->GetMenuScreen()==EMRMenuScreen::Phone;
-	const bool Light=Phone && PC->GetProfile() && PC->GetProfile()->bPhoneLight;
-	const float W = (Phone?530.f:bGarage ? 760.f : 1000.f) * S;
+	const float W = (bGarage ? 760.f : 1000.f) * S;
 	const int32 VisibleRows = FMath::Min(16, Items.Num());
 	const int32 StartRow = FMath::Clamp(PC->GetMenuSelection() - VisibleRows + 1, 0, FMath::Max(0, Items.Num() - VisibleRows));
 	const float H = (110.f + VisibleRows * 40.f + 60.f) * S;
 	const float X = bGarage ? 60.f * S : (Canvas->ClipX - W) * 0.5f; // garage panel on the left so the bike is visible
 	const float Y = FMath::Max(40.f * S, (Canvas->ClipY - H) * 0.5f)+PC->PhoneSlide()*S;
 
-	if (!bGarage && !Phone) Panel(0, 0, Canvas->ClipX, Canvas->ClipY, FLinearColor(0, 0, 0, 0.35f));
-	if (Phone)
-	{
-		Panel(X-9*S,Y-12*S,W+18*S,H+24*S,FLinearColor(.008f,.01f,.014f));
-		Panel(X,Y,W,H,Light?FLinearColor(.78f,.83f,.88f):UI::PanelBg);
-		Panel(X+W*.4f,Y+6*S,W*.2f,7*S,FLinearColor::Black);
-		Panel(X+W*.36f,Y+H-12*S,W*.28f,4*S,UI::Accent);
-	}
-	else
-	{
-		Panel(X, Y, W, H, UI::PanelBg);
-		Panel(X, Y, W, 4.f * S, UI::Accent);
-	}
+	if (!bGarage) Panel(0, 0, Canvas->ClipX, Canvas->ClipY, FLinearColor(0, 0, 0, 0.35f));
+	Panel(X, Y, W, H, UI::PanelBg);
+	Panel(X, Y, W, 4.f * S, UI::Accent);
 	Text(PC->GetMenuTitle().ToString(), X + 30.f * S, Y + 28.f * S, UI::Accent, 1.4f, false, false, GEngine->GetLargeFont());
 
 	float RY = Y + 100.f * S;
@@ -326,7 +414,7 @@ void AMRHUD::DrawMenu(AMRPlayerController* PC)
 		const FMRMenuItem& I = Items[i];
 		const bool bSel = i == PC->GetMenuSelection() && I.bEnabled;
 		Panel(X + 16.f*S, RY - 4.f*S, W - 32.f*S, RowH - 3.f*S,
-			bSel ? UI::Row : Light ? FLinearColor(.12f,.18f,.25f) : FLinearColor(0.035f,0.05f,0.085f,0.64f));
+			bSel ? UI::Row : FLinearColor(0.035f,0.05f,0.085f,0.64f));
 		if (bSel) Panel(X+16.f*S, RY-4.f*S, 4.f*S, RowH-3.f*S, UI::Accent);
 		const FLinearColor LabelCol = !I.bEnabled ? UI::Dim : (bSel ? UI::Accent : UI::White);
 		Text(I.Label.ToString(), X + 30.f * S, RY + 4.f * S, LabelCol, 1.05f);
@@ -352,7 +440,7 @@ void AMRHUD::DrawMenu(AMRPlayerController* PC)
 	}
 	if (Items.Num() > VisibleRows)
 		Text(FString::Printf(TEXT("Scroll  %d–%d / %d"), StartRow + 1, FMath::Min(Items.Num(), StartRow + VisibleRows), Items.Num()), X + W - 30.f*S, Y + 34.f*S, UI::Dim, .8f, true);
-	Text(PC->GetMenuFooter().ToString(), X + 30.f * S, Y + H - 40.f * S, Light?FLinearColor::Black:UI::Dim, 0.85f);
+	Text(PC->GetMenuFooter().ToString(), X + 30.f * S, Y + H - 40.f * S, UI::Dim, 0.85f);
 }
 
 void AMRHUD::DrawRidingHUD(AMRPlayerController* PC, AMRRideVehicle* V)

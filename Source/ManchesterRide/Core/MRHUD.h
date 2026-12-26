@@ -23,6 +23,7 @@ public:
 	virtual void DrawHUD() override;
 
 private:
+	void DrawPhone(AMRPlayerController* PC,float Slide,bool Closing=false);
 	void DrawMenu(AMRPlayerController* PC);
 	void DrawRidingHUD(AMRPlayerController* PC, AMRRideVehicle* V);
 	void DrawNameTags(AMRRideVehicle* Self);

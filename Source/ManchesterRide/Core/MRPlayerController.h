@@ -4,6 +4,7 @@
 #include "GameFramework/PlayerController.h"
 #include "Core/MRGameState.h"
 #include "Core/MRRiderLook.h"
+#include "Core/MRPhoneLayout.h"
 #include "MRPlayerController.generated.h"
 
 class AMRRideVehicle;
@@ -177,7 +178,11 @@ private:
 	int32 RouteRequestId = 0;
 	double LastRouteRequest = -100.0;
 	float ArrivedTime = -100.f;
-	double PhoneOpened=0;
+	MRHandset::EPage PhonePage=MRHandset::EPage::Home;
+	int32 LastApp=0;
+	double PhoneOpened=0, PhoneClosed=-1;
+	bool PhoneHome() const { return Screen==EMRMenuScreen::Phone && PhonePage==MRHandset::EPage::Home; }
+	void ShowPhoneHome();
 	float PhoneSlide() const
 	{
 		const float T=FMath::Clamp(float(FPlatformTime::Seconds()-PhoneOpened)*3.5f,0.f,1.f);

@@ -2,12 +2,14 @@
 #include "Core/MRSaveGame.h"
 #include "Input/MRInputConfig.h"
 #include "Vehicles/MRPhone.h"
+#include "Vehicles/MRVehicleLibrary.h"
 #include "Vehicles/MRRideVehicle.h"
 #include "World/MRWorldEnvironment.h"
 #include "World/MRGeoWorld.h"
 #include "World/MRRouter.h"
 #include "Kismet/GameplayStatics.h"
 #include "InputActionValue.h"
+#include "UnrealClient.h"
 #include "Net/MRServerClient.h"
 
 #if SINGLE_PLAYER_OFFLINE
@@ -259,21 +261,64 @@ void AMRPlayerController::BuildLocalMenu()
 	auto* Env=AMRWorldEnvironment::Get(this);
 	if (Screen==EMRMenuScreen::Phone)
 	{
-		const int M=Env?int(Env->GetTimeOfDayHours()*60):0;
-		Title=FText::FromString(FString::Printf(TEXT("MCR    %02d:%02d    /    PHONE"),M/60,M%60));
-		Row(TEXT("Map"),TEXT("Navigation"),[this](){CloseMenu();OnOpenMap(FInputActionValue());});
-		Row(TEXT("Apple Music"),TEXT("Open web player"),[this](){
-			Station=0; FPlatformProcess::LaunchURL(TEXT("https://music.apple.com/"),nullptr,nullptr);
-		});
-		Row(TEXT("Browser"),TEXT("Open system browser"),[](){FPlatformProcess::LaunchURL(TEXT("https://www.google.co.uk/"),nullptr,nullptr);});
-		Row(TEXT("Radio"),Station==0?TEXT("Off"):Station==1?TEXT("Canal FM"):TEXT("Mill FM"),[this](){Station=(Station+1)%3;bRadioPause=false;});
-		Row(TEXT("Play / pause"),Station?TEXT("Radio"):TEXT("System media"),[this](){Media(false);});
-		Slider(TEXT("Radio level"),P->RadioVolume,0,1,.05f);
-		Switch(TEXT("Light theme"),P->bPhoneLight);
-		Row(TEXT("Vehicle"),Id.ToString().Left(24));
-		if (CanPlaySolo()) Row(TEXT("Condition"),TEXT("Bike and rider"),[this](){OpenMenu(EMRMenuScreen::Condition);});
-		Row(TEXT("Bluetooth"),TEXT("System settings"),[](){MRPhone::OpenSettings();});
-		Footer=FText::FromString(TEXT("External playback    /    Esc to close"));
+		using MRHandset::EPage;
+		const FString Channel=Station==0?TEXT("System audio"):Station==1?TEXT("Canal FM"):TEXT("Mill FM");
+		auto Page=[this](EPage Next){return [this,Next](){LastApp=Selected; PhonePage=Next; Selected=0;};};
+		Title=FText::FromString(TEXT("Manchester"));
+		Footer=FText::FromString(TEXT("Home"));
+		if (PhonePage==EPage::Home)
+		{
+			Row(TEXT("Map"),TEXT("Navigation"),[this](){CloseMenu();OnOpenMap(FInputActionValue());});
+			Row(TEXT("Apple Music"),TEXT("External player"),[this](){
+				Station=0; FPlatformProcess::LaunchURL(TEXT("https://music.apple.com/"),nullptr,nullptr);
+			});
+			Row(TEXT("Web"),TEXT("Browser"),Page(EPage::Web));
+			Row(TEXT("Radio"),bRadioPause && Station?TEXT("Paused"):Channel,Page(EPage::Radio));
+			Row(TEXT("Vehicle"),TEXT("Ride details"),Page(EPage::Vehicle));
+			Row(TEXT("Settings"),P->bPhoneLight?TEXT("Day theme"):TEXT("Night theme"),Page(EPage::Settings));
+			Footer=FText::FromString(TEXT("Close phone"));
+		}
+		else if (PhonePage==EPage::Radio)
+		{
+			Title=FText::FromString(TEXT("Radio"));
+			Row(TEXT("Station"),Channel,[this](){Station=(Station+1)%3;bRadioPause=false;},
+				[this](int D){Station=(Station+D+3)%3;bRadioPause=false;});
+			Row(TEXT("Play / pause"),Station?(bRadioPause?TEXT("Paused"):TEXT("Playing")):TEXT("System"),[this](){Media(false);});
+			Row(TEXT("Next"),Station?TEXT("Station"):TEXT("Track"),[this](){Media(true);});
+			Slider(TEXT("Radio level"),P->RadioVolume,0,1,.05f);
+		}
+		else if (PhonePage==EPage::Vehicle)
+		{
+			Title=FText::FromString(TEXT("My vehicle"));
+			FMRVehicleInfo Info;
+			if (UMRVehicleLibrary::GetVehicleInfo(Id,Info))
+			{
+				Row(TEXT("Model"),Info.DisplayName.ToString());
+				Row(TEXT("Class"),Info.Category.ToString());
+				Row(TEXT("Drive"),Info.Powertrain.ToString());
+				if (Info.bHasBattery) Row(TEXT("Battery"),FString::Printf(TEXT("%.0f Wh"),V->GetSimState().BatteryWh));
+				if (Info.bHasFuel) Row(TEXT("Fuel"),FString::Printf(TEXT("%.1f L"),V->GetSimState().FuelLitres));
+			}
+			if (CanPlaySolo()) Row(TEXT("Condition"),FString::Printf(TEXT("%.0f%% wear"),100*P->ReadDamage(Id).Average()),
+				[this](){OpenMenu(EMRMenuScreen::Condition);});
+		}
+		else if (PhonePage==EPage::Web)
+		{
+			Title=FText::FromString(TEXT("Web"));
+			if (MRPhone::BrowserAvailable()) Row(TEXT("Phone browser"),TEXT("WebView2"),[this](){
+				if (GetVehicle() && FMath::Abs(GetVehicle()->GetSpeedMps())<.5f && MRPhone::OpenBrowser(GetWorld())) return;
+				LocalNotice(TEXT("Park first and close any open phone browser"));
+			});
+			Row(TEXT("System browser"),TEXT("External"),[](){FPlatformProcess::LaunchURL(TEXT("https://www.google.co.uk/"),nullptr,nullptr);});
+		}
+		else
+		{
+			Title=FText::FromString(TEXT("Settings"));
+			Switch(TEXT("Light theme"),P->bPhoneLight);
+			Slider(TEXT("Radio level"),P->RadioVolume,0,1,.05f);
+			Row(TEXT("Bluetooth"),TEXT("Windows"),[](){MRPhone::OpenSettings();});
+		}
+		if (PhonePage!=EPage::Home) Row(TEXT("Back to apps"),TEXT("Home"),[this](){ShowPhoneHome();});
 		return;
 	}
 	if (!CanPlaySolo()) return;
@@ -457,12 +502,54 @@ void AMRPlayerController::CheckOfflineSystems()
 {
 	auto* P=GetProfile();
 	auto* V=GetVehicle();
-	if(!P || !V || CheckPhase>=591) return;
+	if(!P || !V || CheckPhase>=663) return;
 	auto Check=[](bool Passed,const TCHAR* Test)
 	{
 		if(Passed) { UE_LOG(LogTemp,Display,TEXT("OfflineCheck PASS %s"),Test); }
 		else { UE_LOG(LogTemp,Error,TEXT("OfflineCheck FAIL %s"),Test); }
 	};
+	if (CheckPhase>=591)
+	{
+		using namespace MRHandset;
+		switch (CheckPhase++)
+		{
+		case 591:
+			OpenMenu(EMRMenuScreen::Phone);
+			Check(PhoneHome() && Items.Num()==6,TEXT("phone home grid"));
+			break;
+		case 615:
+			if (FParse::Param(FCommandLine::Get(),TEXT("MRPhoneShot")))
+				FScreenshotRequest::RequestScreenshot(FPaths::Combine(FPaths::ProjectSavedDir(),TEXT("PhoneQA.png")),false,false);
+			break;
+		case 620:
+			Check(Hit(52,272,true,6)==0 && Hit(302,623,true,6)==5 && Hit(236,273,true,6)==INDEX_NONE,TEXT("phone hit targets"));
+			OnMenuRight(FInputActionValue()); OnMenuDown(FInputActionValue()); OnMenuConfirm(FInputActionValue());
+			Check(PhonePage==EPage::Radio && Selected==0,TEXT("controller radio navigation"));
+			OnMenuConfirm(FInputActionValue());
+			Check(Station==1,TEXT("radio selected"));
+			break;
+		case 626:
+			OnMenuBack(FInputActionValue());
+			Check(PhoneHome() && Selected==3,TEXT("phone returns to selected app"));
+			OnMenuLeft(FInputActionValue()); OnMenuConfirm(FInputActionValue());
+			Check(PhonePage==EPage::Web && Items.Num()>=2,TEXT("web menu and external fallback"));
+			break;
+		case 632:
+			OnMenuBack(FInputActionValue()); OnMenuDown(FInputActionValue()); OnMenuConfirm(FInputActionValue());
+			Check(PhonePage==EPage::Vehicle && Items.Num()>=4,TEXT("phone shows current vehicle"));
+			break;
+		case 644:
+			OnMenuBack(FInputActionValue()); OnMenuRight(FInputActionValue()); OnMenuConfirm(FInputActionValue());
+			OnMenuConfirm(FInputActionValue());
+			Check(PhonePage==EPage::Settings && P->bPhoneLight,TEXT("phone light theme"));
+			break;
+		case 650:
+			OnMenuConfirm(FInputActionValue()); LocalKey(EKeys::P);
+			Check(!IsMenuOpen() && Station==1 && V->GetCameraMode()==EMRCameraMode::ThirdPerson,TEXT("close phone preserves station"));
+			Station=0;break;
+		}
+		return;
+	}
 	if (CheckPhase==590)
 	{
 		++CheckPhase;

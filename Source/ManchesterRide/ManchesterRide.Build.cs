@@ -36,6 +36,16 @@ public class ManchesterRide : ModuleRules
 		// Dedicated server link (Net/MRServerLink.cpp): Winsock, Windows CNG crypto, DPAPI for the saved login.
 		if (Target.Platform == UnrealTargetPlatform.Win64)
 		{
+			// Optional companion is built with Tools/browser/build.ps1. No SDK download in UBT.
+			if (Target.Type != TargetType.Server)
+			{
+				string Browser = System.IO.Path.Combine(ModuleDirectory, "..", "..", "Binaries", "Win64", "MRWeb");
+				string[] Files = { "RideBrowser.exe", "Microsoft.Web.WebView2.Core.dll", "Microsoft.Web.WebView2.WinForms.dll",
+					"WebView2Loader.dll", "LICENSE.txt", "NOTICE.txt" };
+				if (System.Array.TrueForAll(Files, Name => System.IO.File.Exists(System.IO.Path.Combine(Browser, Name))))
+					foreach (string Name in Files)
+						RuntimeDependencies.Add("$(ProjectDir)/Binaries/Win64/MRWeb/" + Name, StagedFileType.NonUFS);
+			}
 			PublicSystemLibraries.AddRange(new string[] { "Ws2_32.lib", "Bcrypt.lib", "Crypt32.lib", "Bthprops.lib" });
 		}
 

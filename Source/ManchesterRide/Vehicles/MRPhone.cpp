@@ -1,12 +1,56 @@
 #include "Vehicles/MRPhone.h"
 #include "CoreMinimal.h"
 #include "Async/Async.h"
+#include "Engine/World.h"
+#include "Engine/GameViewportClient.h"
+#include "Widgets/SWindow.h"
+#include "GenericPlatform/GenericWindow.h"
 #if PLATFORM_WINDOWS
 #include "Windows/WindowsHWrapper.h"
 #include "Windows/AllowWindowsPlatformTypes.h"
 #include <bluetoothapis.h>
 #include "Windows/HideWindowsPlatformTypes.h"
 #endif
+
+namespace
+{
+	FString CompanionPath()
+	{
+		return FPaths::ConvertRelativePathToFull(FPaths::ProjectDir(),TEXT("Binaries/Win64/MRWeb/RideBrowser.exe"));
+	}
+}
+
+bool MRPhone::BrowserAvailable()
+{
+#if PLATFORM_WINDOWS
+	return FPaths::FileExists(CompanionPath());
+#else
+	return false;
+#endif
+}
+
+bool MRPhone::OpenBrowser(UWorld* World)
+{
+#if PLATFORM_WINDOWS
+	if (!BrowserAvailable() || !World || !World->GetGameViewport()) return false;
+	const auto Viewport=World->GetGameViewport()->GetWindow();
+	if (!Viewport || !Viewport->GetNativeWindow()) return false;
+	const auto Window=reinterpret_cast<UPTRINT>(Viewport->GetNativeWindow()->GetOSWindowHandle());
+	if (!Window) return false;
+	static FProcHandle Existing;
+	if (Existing.IsValid())
+	{
+		if (FPlatformProcess::IsProcRunning(Existing)) return false;
+		FPlatformProcess::CloseProc(Existing);
+	}
+	const FString Args=FString::Printf(TEXT("%llu %u"),static_cast<uint64>(Window),FPlatformProcess::GetCurrentProcessId());
+	const FString App=CompanionPath();
+	Existing=FPlatformProcess::CreateProc(*App,*Args,true,false,false,nullptr,0,*FPaths::GetPath(App),nullptr);
+	return Existing.IsValid();
+#else
+	return false;
+#endif
+}
 
 void MRPhone::OpenSettings()
 {
