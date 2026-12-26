@@ -160,6 +160,7 @@ public:
 	UPROPERTY() bool bWearEnabled=true;
 	UPROPERTY() int32 TrafficPercent=45;
 	UPROPERTY() int32 PedestrianPercent=40;
+	UPROPERTY() int32 TramFrequency=2;
 	UPROPERTY() float RadioVolume=.4f;
 	UPROPERTY() bool bPhoneLight=false;
 	UPROPERTY() TMap<FString,FString> SoloCodes;

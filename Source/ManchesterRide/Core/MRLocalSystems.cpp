@@ -369,6 +369,8 @@ void AMRPlayerController::BuildLocalMenu()
 		Slider(TEXT("Visible bike damage"),P->DamageEffects,0,1,.1f);
 		Slider(TEXT("Recovery speed"),P->RecoveryRate,.25f,4.f,.25f);
 		Row(TEXT("Traffic density"),FString::Printf(TEXT("%d%%"),P->TrafficPercent),{},[P](int D){P->TrafficPercent=FMath::Clamp(P->TrafficPercent+5*D,0,100);});
+		const TCHAR* Intervals[]={TEXT("Off"),TEXT("Every 180 s"),TEXT("Every 120 s"),TEXT("Every 75 s")};
+		Row(TEXT("City tram service"),Intervals[FMath::Clamp(P->TramFrequency,0,3)],{},[P](int D){P->TramFrequency=(FMath::Clamp(P->TramFrequency,0,3)+4+D)%4;});
 		Row(TEXT("Pedestrian density"),FString::Printf(TEXT("%d%%"),P->PedestrianPercent),{},[P](int D){P->PedestrianPercent=FMath::Clamp(P->PedestrianPercent+5*D,0,100);});
 		return;
 	}
@@ -585,11 +587,14 @@ void AMRPlayerController::CheckOfflineSystems()
 			Check(Graph && Graph->DeckZ.Num()>0,TEXT("bridge metadata"));
 			const auto Counts=Geo?Geo->ActiveCityCounts():FIntPoint(0,0);
 			Check(Counts.X>0 && Counts.Y>0,TEXT("traffic and pedestrians active"));
-			P->TrafficPercent=P->PedestrianPercent=0;
+			Check(Geo && Geo->VisibleTramSections()>0,TEXT("city tram visible near Piccadilly"));
+			P->TrafficPercent=P->PedestrianPercent=P->TramFrequency=0;
 		}
 		if (Phase==501)
 		{
 			Check(Geo && Geo->ActiveCityCounts()==FIntPoint(0,0),TEXT("zero density clears both pools"));
+			Check(Geo && !Geo->VisibleTramSections(),TEXT("tram switch off"));
+			P->TramFrequency=2;
 			P->TrafficPercent=P->PedestrianPercent=100;
 		}
 		if (Phase==589)

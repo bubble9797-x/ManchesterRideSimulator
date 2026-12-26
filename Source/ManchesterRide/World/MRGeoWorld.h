@@ -59,6 +59,7 @@ public:
 	static bool GetGroundHeight(double X, double Y, float& OutZ);
 	/** True once the cell containing Location has its meshes and collision built. */
 	FIntPoint ActiveCityCounts() const;
+	int32 VisibleTramSections() const;
 	bool CanArriveAt(FVector2D Point, const AActor* Ignore);
 	bool IsGroundReadyAt(const FVector& Location) const;
 	static AMRGeoWorld* Find(const UObject* WorldContext);

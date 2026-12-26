@@ -1252,6 +1252,35 @@ namespace GeoBuild
 				const TArray<float> Deck = ReadDeckZ(PtsJson);
 				Ribbon(Secs[G], Pts, Deck, static_cast<float>(Width), Z, T);
 				const float HalfW = static_cast<float>(Width) * 50.f;
+				if (G==Rail && (Kind==TEXT("railway:light_rail") || Kind==TEXT("railway:tram")) && Pts.Num()>=2)
+				{
+					// Keep the running surface smooth. The narrow rails and contact wire have no collision.
+					for (double Side : {-1.,1.})
+						Ribbon(Secs[MarkWhite],OffsetLine(Pts,Side*71.75),Deck,.085f,19.f,T);
+					if (!Deck.Num())
+					{
+						using namespace MRMeshKit;
+						double UntilPole=1100;
+						for (int K=1;K<Pts.Num();++K)
+						{
+							const FVector2D D=Pts[K]-Pts[K-1];
+							const double Length=D.Size();
+							if (Length<1) continue;
+							const FVector2D Dir=D/Length;
+							const FVector2D Left(Dir.Y,-Dir.X);
+							Tube(Secs[MarkWhite],At3(T,Pts[K-1],545.f),At3(T,Pts[K],545.f),1.4f,1.4f,4,false);
+							for (;UntilPole<Length;UntilPole+=3500)
+							{
+								const FVector2D P=Pts[K-1]+Dir*UntilPole;
+								const FVector Mast=At3(T,P+Left*236.,0.f);
+								const FVector Head=Mast+FVector(0,0,583);
+								Tube(Secs[MarkWhite],Mast,Head,7.f,5.f,6,true);
+								Tube(Secs[MarkWhite],Head,At3(T,P,545.f),4.f,3.f,6,true);
+							}
+							UntilPole-=Length;
+						}
+					}
+				}
 				if (G == MajorRoad || G == MinorRoad || G == Paving || G == CycleLane || G == Cobbles)
 					for (int32 i = 0; i + 1 < Pts.Num(); ++i) RoadSegs.Add({ Pts[i], Pts[i + 1], HalfW, Z });
 				// Streets get raised pavements with kerbs on both sides.

@@ -1,6 +1,7 @@
 #include "World/MRGeoWorld.h"
 #include "World/MRRouter.h"
 #include "Sim/TrafficRules.h"
+#include "World/MRTramRoute.h"
 #include "Core/MRPlayerController.h"
 #include "Core/MRSaveGame.h"
 #include "Components/InstancedStaticMeshComponent.h"
@@ -24,11 +25,15 @@ struct FMRCityPool
 		TArray<FTransform> Transforms;
 	};
 	TArray<FAgent> Cars, Walkers;
+	TArray<FMRTramRoute> Services;
+	TArray<FVector> TramSections;
+	float ServiceSeconds=0;
 	FBatch Batches[11];
 	float Elapsed=0, Report=0;
 	FRandomStream Random{583};
 	bool Init(AMRGeoWorld* World)
 	{
+		Services=FMRTramRoute::Load();
 		UStaticMesh* Cube=LoadObject<UStaticMesh>(nullptr,TEXT("/Engine/BasicShapes/Cube.Cube"));
 		auto* Cylinder=LoadObject<UStaticMesh>(nullptr,TEXT("/Engine/BasicShapes/Cylinder.Cylinder"));
 		auto* Sphere=LoadObject<UStaticMesh>(nullptr,TEXT("/Engine/BasicShapes/Sphere.Sphere"));
@@ -107,6 +112,59 @@ struct FMRCityPool
 		if (A.Model==4) Part(10,{25,0,169},{22,50,16});
 		if (Bus) for (int I=-4;I<=4;++I)
 			Part(3,{I*93.,0,265},{6,W-2,80});
+	}
+	void RunTrams(AMRGeoWorld* World,const FVector& View,int Frequency)
+	{
+		TramSections.Reset();
+		const int Period=MRCity::FTramSchedule::Interval(Frequency);
+		if (!Period) return;
+		ServiceSeconds+=Elapsed;
+		for (int Line=0;Line<Services.Num();++Line)
+		{
+			const auto& Route=Services[Line];
+			const auto& Schedule=Route.Schedule;
+			const float Start=FMath::Fmod(ServiceSeconds+Schedule.Duration(Schedule.Stop)-14+Line*38, float(Period));
+			for (float Clock=Start; Clock<Schedule.TripTime(); Clock+=Period)
+			{
+				const float Centre=Schedule.Position(Clock);
+				if (FVector2D::DistSquared(Route.Sample(Centre),FVector2D(View))>FMath::Square(20000.)) continue;
+				// Sample each bogie pair separately so the two halves articulate around corners.
+				for (int Section : {-1,1})
+				{
+					const float D=Centre+Section*705.f;
+					if (D<675 || D>Schedule.Length-675) continue;
+					const FVector2D A=Route.Sample(D-440),B=Route.Sample(D+440);
+					const FVector2D XY=(A+B)*.5;
+					float Ground=0;
+					if (!World->GetGroundHeight(XY.X,XY.Y,Ground)) continue;
+					const FVector P(XY,Ground+13);
+					if (!World->IsGroundReadyAt(P)) continue;
+					TramSections.Add(P);
+					const auto Q=FVector(B-A,0).Rotation().Quaternion();
+					auto Part=[&](int Material,FVector At,FVector Size){
+						Batches[Material].Transforms.Emplace(Q,P+Q.RotateVector(At),Size*.01);
+					};
+					Part(0,{0,0,38},{1280,210,55});
+					Part(2,{0,0,100},{1370,242,96});
+					Part(1,{0,0,200},{1370,240,111});
+					Part(5,{0,0,280},{1370,244,50});
+					Part(0,{0,0,312},{670,172,20});
+					Part(5,{Section*673.,0,112},{32,246,126});
+					Part(0,{-Section*694.,0,167},{28,231,258});
+					for (int Side : {-1,1})
+					{
+						Part(10,{Section*691.,Side*85.,108},{5,33,17});
+						for (int Door : {-1,1})
+						{
+							Part(5,{Door*350.,Side*122.,162},{125,6,202});
+							Part(1,{Door*350.,Side*126.,188},{101,3,107});
+							Part(0,{Door*350.,Side*128.,162},{4,2,202});
+						}
+						for (int I=-2;I<=2;I++) Part(2,{I*230.,Side*121.,203},{8,4,108});
+					}
+				}
+			}
+		}
 	}
 	void Flush()
 	{
@@ -191,6 +249,7 @@ struct FMRCityPool
 						A.Desired=MRCity::ApproachSpeed(Gap,A.Desired);
 					};
 					Avoid(View,150.f);
+					for (const auto& Tram:TramSections) Avoid(Tram,730.f);
 					for (const auto& Other:List)
 					{
 						if (&Other==&A || Other.Code<0) continue;
@@ -285,6 +344,11 @@ struct FMRCityPool
 	}
 };
 
+int32 AMRGeoWorld::VisibleTramSections() const
+{
+	return City?City->TramSections.Num():0;
+}
+
 FIntPoint AMRGeoWorld::ActiveCityCounts() const
 {
 	FIntPoint Counts(0,0);
@@ -312,6 +376,7 @@ void AMRGeoWorld::TickCity(float Dt)
 	if (City->Elapsed<.05f) return;
 	const FVector View=GetViewLocation();
 	const bool Solo=PC->CanPlaySolo();
+	City->RunTrams(this,View,Solo?FMath::Clamp(Profile->TramFrequency,0,3):0);
 	City->Update(this,*Graph,View,Solo && !PC->TrafficHidden()?FMath::Clamp(Profile->TrafficPercent,0,100)*24/100:0,false);
 	City->Update(this,*Graph,View,Solo?FMath::Clamp(Profile->PedestrianPercent,0,100)*40/100:0,true);
 	City->Flush();
@@ -336,6 +401,7 @@ bool AMRGeoWorld::CanArriveAt(FVector2D Point,const AActor* Ignore)
 	if (!IsGroundReadyAt(Site)) return false;
 	if (City)
 	{
+		for (const auto& Tram:City->TramSections) if (FVector::DistSquared2D(Site,Tram)<1000000) return false;
 		for (const auto& Agent:City->Cars) if (Agent.Code>=0 && FVector::DistSquared2D(Site,Agent.Pos)<640000) return false;
 		for (const auto& Agent:City->Walkers) if (Agent.Code>=0 && FVector::DistSquared2D(Site,Agent.Pos)<90000) return false;
 	}

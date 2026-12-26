@@ -164,6 +164,7 @@ static bool Finite(const FRideState& S)
 
 #include "RideCondition.h"
 #include "TrafficRules.h"
+#include "TramSchedule.h"
 static void TestRest()
 {
 	std::printf("[rest] e-bike settles on its suspension\n");
@@ -645,6 +646,21 @@ int main(int Argc, char** Argv)
 		CHECK(Enter.YieldsTo(Circle) && !Circle.YieldsTo(Enter),"give way to circulating traffic");
 		CHECK(Equal.YieldsTo(Enter) && !Enter.YieldsTo(Equal),"stable merge order");
 		CHECK(!Enter.YieldsTo(Remote) && ApproachSpeed(-10,800)==0 && ApproachSpeed(200,800)<800,"junction distance and stop");
+	}
+	{
+		using namespace MRCity;
+		const FTramSchedule Service{109000,63523};
+		const float Arrival=Service.Duration(Service.Stop);
+		CHECK(Service.Position(0)==0 && Service.Position(Service.TripTime()+1)==Service.Length,"tram terminals");
+		CHECK(Service.Position(Arrival+1)==Service.Stop && Service.Position(Arrival+11)==Service.Stop,"scheduled dwell");
+		CHECK(Service.Position(Arrival+13)>Service.Stop && Service.Position(Arrival-1)<Service.Stop,"station approach and departure");
+		bool Valid=true;
+		for (int i=0;i<1600;i++)
+		{
+			const auto Step=Service.Position((i+1)*.1f)-Service.Position(i*.1f);
+			Valid=Valid && Step>=0 && Step<90.1f;
+		}
+		CHECK(Valid && Service.Interval(0)==0 && Service.Interval(1)>Service.Interval(3),"tram speed and frequency");
 	}
 	TestRest();
 	TestEBikeAssist();
