@@ -1444,6 +1444,7 @@ void AMRRideVehicle::SimStep(float Dt)
 
 	MRSim::FEnvironment Env;
 	Env.Wetness = Wetness;
+	Env.GravityScale = LocalRide.GravityScale;
 	Env.SlopePitch = Sim.GroundPitch;
 	const FVector Fwd = GetActorForwardVector();
 	const FVector Up = GetActorUpVector();

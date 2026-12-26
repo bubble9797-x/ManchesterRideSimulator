@@ -662,6 +662,20 @@ int main(int Argc, char** Argv)
 		}
 		CHECK(Valid && Service.Interval(0)==0 && Service.Interval(1)>Service.Interval(3),"tram speed and frequency");
 	}
+	{
+		auto FreeFall=[](float Scale){
+			const auto& Bike=FVehicleCatalog::All().front().Params;
+			FRideState State{};
+			FRideSimulator::InitState(Bike,State);
+			State.bAirborne=true;
+			State.bFrontGrounded=State.bRearGrounded=false;
+			FEnvironment Env{}; Env.GravityScale=Scale;
+			FRideSimulator::Step(Bike,FAssistSettings{},FRiderInput{},FWheelContact{},FWheelContact{},Env,State,.01f);
+			return State.VerticalSpeed;
+		};
+		CHECK(FreeFall(1)<0 && std::abs(FreeFall(.5f)*2-FreeFall(1))<.0001f,"vehicle gravity multiplier");
+		CHECK(FreeFall(0)==FreeFall(.25f) && FreeFall(100)==FreeFall(2),"bounded gravity multiplier");
+	}
 	TestRest();
 	TestEBikeAssist();
 	TestReverse();

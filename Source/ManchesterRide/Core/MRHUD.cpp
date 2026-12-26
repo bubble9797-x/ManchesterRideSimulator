@@ -77,6 +77,12 @@ void AMRHUD::DrawHUD()
 	S = FMath::Min(Canvas->ClipY / 1080.f,Canvas->ClipX / 1100.f);
 	AMRPlayerController* PC = Cast<AMRPlayerController>(PlayerOwner);
 	if (!PC) return;
+	if (PC->IsFreeCamera())
+	{
+		if (!PC->bPhotoCapture)
+			Text(TEXT("WASD + Q/E    /    Wheel: zoom    /    Enter: capture    /    Esc: exit"),Canvas->ClipX*.5f,Canvas->ClipY-60*S,UI::White,1.f,false,true);
+		return;
+	}
 
 	AMRRideVehicle* V = PC->GetVehicle();
 	if (V && PC->GetMenuScreen() != EMRMenuScreen::Garage && PC->GetMenuScreen() != EMRMenuScreen::Rider)

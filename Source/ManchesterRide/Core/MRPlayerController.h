@@ -8,6 +8,7 @@
 #include "MRPlayerController.generated.h"
 
 class AMRRideVehicle;
+class ACameraActor;
 class UMRGameInstance;
 class UMRSaveGame;
 struct FInputActionValue;
@@ -209,7 +210,14 @@ private:
 	FString NoticeText, Typed;
 	double NoticeUntil=0, LastTyped=0, ShortcutDue=0;
 	float SaveElapsed=0, SavedClockRate=1;
-	float TuneGrip=1, TuneMass=1, TuneSpring=1, TuneJump=1, TuneWalk=1, TuneFov=0, TuneTime=1;
+	TWeakObjectPtr<ACameraActor> FreeCamera;
+	bool IsFreeCamera() const;
+	void StartFreeCamera(bool Photo);
+	void ExitFreeCamera();
+	void TickFreeCamera(float Dt);
+	bool bPhotoCapture=false;
+	float BeforePhotoTime=1;
+	float TuneGravity=1, TuneGrip=1, TuneMass=1, TuneSpring=1, TuneJump=1, TuneWalk=1, TuneFov=0, TuneTime=1;
 	bool bFreezeClock=false,bInvincible=false,bIndestructible=false,bInstant=false,bNoFall=false,bWideRing=false;
 	bool bTrainerDirty=false;
 	int32 Station=0;

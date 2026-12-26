@@ -248,7 +248,7 @@ namespace MRSim
 	}
 
 	void FRideSimulator::StepPitch(const FVehicleParams& P, const FAssistSettings& A,
-		const FRiderInput& In, float LongAccel, FRideState& S, float Dt)
+		const FRiderInput& In, float LongAccel, FRideState& S, float Dt, float GravityForce)
 	{
 		const FAssistTuning T = GetTuning(A.WheelieAssist);
 		const float M = P.Mass;
@@ -319,7 +319,7 @@ namespace MRSim
 			}
 			const float IRear = M * (K2 + Ar * Ar + H * H);
 			float Tau = M * LongAccel * (Ar * std::sin(Th) + H * std::cos(Th))
-				- M * Gravity * (Ar * std::cos(Th) - H * std::sin(Th))
+				- M * GravityForce * (Ar * std::cos(Th) - H * std::sin(Th))
 				+ Rider;
 
 			// Balance assist: a PD controller toward a target just under the balance point.
@@ -379,7 +379,7 @@ namespace MRSim
 		const float Psi = -S.Pitch;
 		const float IFront = M * (K2 + Bf * Bf + H * H);
 		float TauF = -M * LongAccel * (Bf * std::sin(Psi) + H * std::cos(Psi))
-			- M * Gravity * (Bf * std::cos(Psi) - H * std::sin(Psi))
+			- M * GravityForce * (Bf * std::cos(Psi) - H * std::sin(Psi))
 			- Rider;
 		if (Psi <= 0.f && TauF <= 0.f)
 		{
@@ -420,6 +420,7 @@ namespace MRSim
 		const FRiderInput& In, const FWheelContact& Front, const FWheelContact& Rear,
 		const FEnvironment& Env, FRideState& S, float Dt)
 	{
+		const float GravityForce=Gravity*Clamp(Env.GravityScale,.25f,2.f);
 		FStepResult R;
 		const FAssistTuning T = GetTuning(A.WheelieAssist);
 		const float M = P.Mass;
@@ -436,7 +437,7 @@ namespace MRSim
 			S.Pitch = MoveTowards(S.Pitch, 0.f, 2.f * Dt);
 			S.YawRate = 0.f;
 			const bool bAnyContact = Front.bHit || Rear.bHit;
-			S.VerticalSpeed = bAnyContact ? 0.f : S.VerticalSpeed - Gravity * Dt;
+			S.VerticalSpeed = bAnyContact ? 0.f : S.VerticalSpeed - GravityForce * Dt;
 			R.Forward = S.Speed * Dt;
 			R.Right = S.LateralSpeed * Dt;
 			R.Up = S.VerticalSpeed * Dt;
@@ -528,7 +529,7 @@ namespace MRSim
 		// ---------------- Longitudinal ----------------
 		const float VAbs0 = std::fabs(S.Speed);
 		const float MuMax = std::max(0.05f, std::max(MuF, MuR));
-		const float LatUse = Clamp(std::fabs(S.Speed * S.YawRate) / (MuMax * Gravity), 0.f, 0.95f);
+		const float LatUse = Clamp(std::fabs(S.Speed * S.YawRate) / (MuMax * GravityForce), 0.f, 0.95f);
 		const float LongScale = std::sqrt(1.f - LatUse * LatUse);
 
 		float Drive = ComputeDriveForce(P, A, In, S, Dt);
@@ -574,8 +575,8 @@ namespace MRSim
 		const float Drag = 0.5f * AirDensity * P.CdA * S.Speed * VAbs0;
 		const float SurfRoll = 0.5f * ((bGF ? SurfaceRollingMultiplier(Front.Surface) : 0.f) + (bGR ? SurfaceRollingMultiplier(Rear.Surface) : 0.f))
 			* ((bGF && bGR) ? 1.f : 2.f);
-		const float Rolling = bGrounded ? P.RollingResistance * M * Gravity * SurfRoll : 0.f;
-		const float SlopeForce = bGrounded ? -M * Gravity * std::sin(S.GroundPitch) : 0.f;
+		const float Rolling = bGrounded ? P.RollingResistance * M * GravityForce * SurfRoll : 0.f;
+		const float SlopeForce = bGrounded ? -M * GravityForce * std::sin(S.GroundPitch) : 0.f;
 
 		float V = S.Speed + (Drive - Drag + SlopeForce) / M * Dt;
 		// Rolling backwards with nothing held: the rider plants a foot / grabs a brake and stops.
@@ -594,7 +595,7 @@ namespace MRSim
 		const float VAbs = std::fabs(S.Speed);
 
 		// ---------------- Pitch (wheelie / stoppie / air) ----------------
-		StepPitch(P, A, In, bGrounded ? S.LongAccel : 0.f, S, Dt);
+		StepPitch(P, A, In, bGrounded ? S.LongAccel : 0.f, S, Dt, GravityForce);
 		if (S.bCrashed)
 		{
 			R.bCrashedThisStep = true;
@@ -620,12 +621,12 @@ namespace MRSim
 			else
 			{
 				// Front wheel up: steer by leaning the bike on the rear wheel.
-				YawKin = SteerIn * Gravity * std::tan(0.35f) / std::max(VAbs, 2.f) * Sign(S.Speed);
+				YawKin = SteerIn * GravityForce * std::tan(0.35f) / std::max(VAbs, 2.f) * Sign(S.Speed);
 			}
 
 			const float MuAvg = (bGF && bGR) ? 0.5f * (MuF + MuR) : MuMax;
-			const float LongUse = Clamp(std::fabs(S.LongAccel) / (std::max(0.05f, MuAvg) * Gravity), 0.f, 0.95f);
-			const float LatMax = MuAvg * Gravity * std::sqrt(1.f - LongUse * LongUse);
+			const float LongUse = Clamp(std::fabs(S.LongAccel) / (std::max(0.05f, MuAvg) * GravityForce), 0.f, 0.95f);
+			const float LatMax = MuAvg * GravityForce * std::sqrt(1.f - LongUse * LongUse);
 			const float LatDemand = std::fabs(S.Speed * YawKin);
 
 			float YawRate = YawKin;
@@ -649,11 +650,11 @@ namespace MRSim
 			}
 			else
 			{
-				S.LateralSpeed = MoveTowards(S.LateralSpeed, 0.f, MuAvg * Gravity * 0.8f * Dt);
+				S.LateralSpeed = MoveTowards(S.LateralSpeed, 0.f, MuAvg * GravityForce * 0.8f * Dt);
 			}
 			S.YawRate = YawRate;
 
-			float LeanEq = Clamp(std::atan(S.Speed * YawRate / Gravity), -P.MaxLean, P.MaxLean);
+			float LeanEq = Clamp(std::atan(S.Speed * YawRate / GravityForce), -P.MaxLean, P.MaxLean);
 			if (S.bRearSliding) LeanEq *= 0.7f;
 			S.Lean += (LeanEq - S.Lean) * std::min(1.f, P.LeanResponse * Dt);
 		}
@@ -677,7 +678,7 @@ namespace MRSim
 		// ---------------- Vertical ----------------
 		if (bGrounded)
 		{
-			S.VerticalSpeed += ((SpringF + SpringR) / M - Gravity * std::cos(S.GroundPitch)) * Dt;
+			S.VerticalSpeed += ((SpringF + SpringR) / M - GravityForce * std::cos(S.GroundPitch)) * Dt;
 			const float OverF = CompF - P.Front.Travel;
 			const float OverR = CompR - P.Rear.Travel;
 			const float Over = std::max(OverF, OverR);
@@ -706,7 +707,7 @@ namespace MRSim
 		}
 		else
 		{
-			S.VerticalSpeed -= Gravity * Dt;
+			S.VerticalSpeed -= GravityForce * Dt;
 			S.bHopPrimed = false;
 			S.HopCharge = 0.f;
 		}

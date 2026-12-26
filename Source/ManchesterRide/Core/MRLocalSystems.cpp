@@ -45,9 +45,10 @@ void AMRPlayerController::ChangeClock(float Scale)
 void AMRPlayerController::ResetTrainer()
 {
 #if SINGLE_PLAYER_OFFLINE
-	if (TuneTime!=1) UGameplayStatics::SetGlobalTimeDilation(this,1);
 	if (bFreezeClock) if (auto* Env=AMRWorldEnvironment::Get(this)) Env->SetTimeScale(SavedClockRate);
-	TuneGrip=TuneSpring=TuneMass=TuneTime=TuneJump=TuneWalk=1;
+	ExitFreeCamera();
+	if (TuneTime!=1) UGameplayStatics::SetGlobalTimeDilation(this,1);
+	TuneGravity=TuneGrip=TuneSpring=TuneMass=TuneTime=TuneJump=TuneWalk=1;
 	TuneFov=0;
 	bFreezeClock=bInvincible=bIndestructible=bInstant=bNoFall=bWideRing=bHideTraffic=bTrainerDirty=false;
 	ShortcutDue=0; PendingShortcut=NAME_None;
@@ -83,7 +84,7 @@ void AMRPlayerController::TickLocalSystems(float Dt)
 	T.TrackImpacts=!V->IsReplayPlaying();
 	const auto Id=V->GetVehicleId();
 #if SINGLE_PLAYER_OFFLINE
-	T.Grip=TuneGrip; T.Mass=TuneMass; T.Spring=TuneSpring; T.Jump=TuneJump; T.Walk=TuneWalk;
+	T.GravityScale=TuneGravity; T.Grip=TuneGrip; T.Mass=TuneMass; T.Spring=TuneSpring; T.Jump=TuneJump; T.Walk=TuneWalk;
 	T.FovOffset=TuneFov; T.NoFall=bNoFall; T.Instant=bInstant;
 #endif
 	const auto Hit=V->TakeImpact();
@@ -407,6 +408,12 @@ void AMRPlayerController::BuildLocalMenu()
 		Row(TEXT("Weather"),Env->WeatherName(Env->GetWeather()).ToString(),{},[Env](int D){Env->SetWeather(EMRWeather((int(Env->GetWeather())+6+D)%6),true);});
 	}
 	Row(TEXT("Time scale"),FString::Printf(TEXT("%.1fx"),TuneTime),{},[this](int D){ChangeClock(TuneTime+.1f*D);});
+	Slider(TEXT("Vehicle gravity"),TuneGravity,.25f,2.f,.125f);
+	if (!bSoloDrive)
+	{
+		Row(TEXT("Free camera"),TEXT("Esc / B to exit"),[this](){StartFreeCamera(false);});
+		Row(TEXT("Photo mode"),TEXT("Enter / A to capture"),[this](){StartFreeCamera(true);});
+	}
 	Slider(TEXT("Chase FOV offset"),TuneFov,-20,20,2);
 	if (AMRGeoWorld::Find(this) && !bSoloDrive)
 	{
@@ -504,12 +511,34 @@ void AMRPlayerController::CheckOfflineSystems()
 {
 	auto* P=GetProfile();
 	auto* V=GetVehicle();
-	if(!P || !V || CheckPhase>=663) return;
+	if(!P || !V || CheckPhase>=687) return;
 	auto Check=[](bool Passed,const TCHAR* Test)
 	{
 		if(Passed) { UE_LOG(LogTemp,Display,TEXT("OfflineCheck PASS %s"),Test); }
 		else { UE_LOG(LogTemp,Error,TEXT("OfflineCheck FAIL %s"),Test); }
 	};
+	if (CheckPhase>=663)
+	{
+		switch (CheckPhase++)
+		{
+		case 663:
+			TuneGravity=.5f;
+			StartFreeCamera(true);
+			break;
+		case 670:
+			Check(IsFreeCamera() && bPhotoCapture && TuneTime==.1f && V->LocalRide.GravityScale==.5f,TEXT("photo mode and gravity"));
+			ExitFreeCamera();
+			Check(!IsFreeCamera() && TuneTime==1 && GetViewTarget()==V,TEXT("restore rider view"));
+			StartFreeCamera(false);
+			break;
+		case 680:
+			Check(IsFreeCamera() && !bPhotoCapture,TEXT("free camera"));
+			ResetTrainer();
+			Check(!IsFreeCamera() && TuneGravity==1 && !bTrainerDirty,TEXT("reset removes camera and gravity"));
+			break;
+		}
+		return;
+	}
 	if (CheckPhase>=591)
 	{
 		using namespace MRHandset;

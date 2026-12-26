@@ -178,6 +178,7 @@ namespace MRSim
 		// rad, +ve = uphill along the heading. With both wheels down: pitch of the line
 		// through the two contact points. With one wheel down: from that hit's normal.
 		float SlopePitch = 0.f;
+		float GravityScale = 1.f;
 	};
 
 	struct FAssistSettings

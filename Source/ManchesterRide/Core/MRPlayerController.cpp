@@ -20,6 +20,7 @@
 #include "World/MRRouter.h"
 #include "Async/Async.h"
 #include "Camera/CameraActor.h"
+#include "UnrealClient.h"
 #include "Camera/CameraComponent.h"
 #include "GeoProjection.h"
 #include "World/MRWorldEnvironment.h"
@@ -294,7 +295,7 @@ void AMRPlayerController::ApplyInputContexts()
 	UEnhancedInputLocalPlayerSubsystem* Sub = GetLocalPlayer() ? ULocalPlayer::GetSubsystem<UEnhancedInputLocalPlayerSubsystem>(GetLocalPlayer()) : nullptr;
 	if (!Sub) return;
 	Sub->ClearAllMappings();
-	if (bChatOpen) return; // typing: no riding or menu keys at all
+	if (bChatOpen || IsFreeCamera()) return; // typing: no riding or menu keys at all
 	UMRInputConfig* C = UMRInputConfig::Get();
 	// The full map takes the menu context too, so riding keys (W/S/Esc...) don't fire underneath it.
 	Sub->AddMappingContext((IsMenuOpen() || bMapOpen) ? C->MenuContext.Get() : C->RidingContext.Get(), 0);
@@ -560,6 +561,7 @@ void AMRPlayerController::PlayerTick(float DeltaTime)
 		ClientMessage(FString::Printf(TEXT("Activity complete in %.2f seconds. Best %.2f"), Time, GetProfile() ? GetProfile()->BestActivitySeconds : Time));
 	}
 	TickLocalSystems(DeltaTime);
+	TickFreeCamera(DeltaTime);
 	UpdateRidingInput(DeltaTime);
 	TickSoloDrive(DeltaTime);
 #if WITH_EDITOR && SINGLE_PLAYER_OFFLINE
@@ -663,7 +665,7 @@ void AMRPlayerController::UpdateRidingInput(float DeltaTime)
 	if (!V || !EIn || !P) return;
 
 	MRSim::FRiderInput In;
-	if (!IsMenuOpen() && !bChatOpen && !bMapOpen)
+	if (!IsMenuOpen() && !bChatOpen && !bMapOpen && !IsFreeCamera())
 	{
 		const UMRInputConfig* C = UMRInputConfig::Get();
 		auto Axis = [&](const UInputAction* A) { return EIn->GetActionValue(A).Get<float>(); };
@@ -848,6 +850,21 @@ bool AMRPlayerController::InputKey(const FInputKeyParams& Params)
 	}
 
 	const FKey& K = Params.Key;
+	if (IsFreeCamera())
+	{
+		if (Params.Event==IE_Pressed)
+		{
+			const auto* Keys=UMRInputConfig::Get();
+			if (K==EKeys::Escape || K==EKeys::Gamepad_FaceButton_Right || K==Keys->GetKeyboardKey("Trainer") ||
+				K==Keys->GetGamepadKey("Trainer")) { ExitFreeCamera(); return true; }
+			if (K==EKeys::Enter || K==EKeys::Gamepad_FaceButton_Bottom)
+			{
+				FScreenshotRequest::RequestScreenshot(false);
+				return true;
+			}
+		}
+		return Super::InputKey(Params);
+	}
 	if (Params.Event==IE_Pressed && LocalKey(K)) return true;
 	const bool bDown = Params.Event == IE_Pressed || Params.Event == IE_Repeat;
 	const bool bCtrl = IsInputKeyDown(EKeys::LeftControl) || IsInputKeyDown(EKeys::RightControl);
@@ -1725,7 +1742,12 @@ void AMRPlayerController::RebuildMenu()
 		for (const UMRInputConfig::FBindable& B : C->GetBindables())
 		{
 			if(B.Action==C->Trainer && !CanPlaySolo()) continue;
-			if(B.Action==C->Trainer) Info(FText::FromString(TEXT("Solo only. Type a code while riding or use Enter a code in trainer.")));
+			if(B.Action==C->Trainer)
+			{
+				Info(FText::FromString(TEXT("Solo only. Type a code while riding or use Enter a code in trainer.")));
+				Info(FText::FromString(TEXT("Camera: WASD + QE or sticks + bumpers. Wheel / D-pad adjusts FOV.")));
+				Info(FText::FromString(TEXT("Enter / A captures. Esc / B exits. Photo mode hides HUD and slows time.")));
+			}
 			if(B.Action==C->Handset) Info(FText::FromString(TEXT("Park to open your phone. Media keys also work with the phone closed.")));
 			if(B.Action==C->StuntWheel) Info(FText::FromString(TEXT("TRICKS & STUNTS  /  Select a binding to change it")));
 			const FName Name = B.Name;

@@ -42,6 +42,6 @@ namespace MRSim
 		static float ComputeDriveForce(const FVehicleParams& P, const FAssistSettings& A,
 			const FRiderInput& In, FRideState& S, float Dt);
 		static void StepPitch(const FVehicleParams& P, const FAssistSettings& A,
-			const FRiderInput& In, float LongAccel, FRideState& S, float Dt);
+			const FRiderInput& In, float LongAccel, FRideState& S, float Dt, float GravityForce);
 	};
 }
