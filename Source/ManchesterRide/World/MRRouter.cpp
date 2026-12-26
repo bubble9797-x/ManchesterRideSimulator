@@ -80,6 +80,23 @@ bool FMRRouteGraph::Load(const FString& Path)
 			!FMath::IsFinite(E.Len) || !FMath::IsFinite(E.Cost) || E.Len < 0 || E.Cost < 0) return false;
 	}
 
+	// Optional extension. Legacy graphs end immediately after the edge records.
+	DeckZ.Reset();
+	if (O<Bytes.Num())
+	{
+		if (O+8>Bytes.Num() || FMemory::Memcmp(Bytes.GetData()+O,"MRDZ",4)!=0) return false;
+		O+=4;
+		const uint32 Count=U32();
+		if (Count>NP || O+int64(Count)*8!=Bytes.Num()) return false;
+		for (uint32 i=0;i<Count;++i)
+		{
+			const uint32 Point=U32();
+			const float Z=F32();
+			if (Point>=NP || !FMath::IsFinite(Z)) return false;
+			DeckZ.Add(Point,Z);
+		}
+	}
+	UE_LOG(LogTemp,Display,TEXT("Street network: %d deck heights"),DeckZ.Num());
 	// Adjacency (CSR)
 	AdjStart.Init(0, NN + 1);
 	for (const FEdge& E : Edges) { ++AdjStart[E.A + 1]; if (!(E.Flags & 1)) ++AdjStart[E.B + 1]; }

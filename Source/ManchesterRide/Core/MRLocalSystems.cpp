@@ -343,12 +343,37 @@ void AMRPlayerController::CheckOfflineSystems()
 {
 	auto* P=GetProfile();
 	auto* V=GetVehicle();
-	if(!P || !V || CheckPhase>=433) return;
+	if(!P || !V || CheckPhase>=590) return;
 	auto Check=[](bool Passed,const TCHAR* Test)
 	{
 		if(Passed) { UE_LOG(LogTemp,Display,TEXT("OfflineCheck PASS %s"),Test); }
 		else { UE_LOG(LogTemp,Error,TEXT("OfflineCheck FAIL %s"),Test); }
 	};
+	if (CheckPhase>=433)
+	{
+		const int32 Phase=CheckPhase++;
+		const auto* Geo=AMRGeoWorld::Find(this);
+		if (Phase==494)
+		{
+			const auto Graph=FMRRouteGraph::Get();
+			Check(Graph && Graph->DeckZ.Num()>0,TEXT("bridge metadata"));
+			const auto Counts=Geo?Geo->ActiveCityCounts():FIntPoint(0,0);
+			Check(Counts.X>0 && Counts.Y>0,TEXT("traffic and pedestrians active"));
+			P->TrafficPercent=P->PedestrianPercent=0;
+		}
+		if (Phase==501)
+		{
+			Check(Geo && Geo->ActiveCityCounts()==FIntPoint(0,0),TEXT("zero density clears both pools"));
+			P->TrafficPercent=P->PedestrianPercent=100;
+		}
+		if (Phase==589)
+		{
+			const auto Counts=Geo?Geo->ActiveCityCounts():FIntPoint(0,0);
+			Check(Counts.X>0 && Counts.X<=24 && Counts.Y>0 && Counts.Y<=40,TEXT("full density repopulates within budget"));
+			P->TrafficPercent=45; P->PedestrianPercent=40;
+		}
+		return;
+	}
 	if (CheckPhase==431)
 	{
 		++CheckPhase;

@@ -13,10 +13,13 @@
 //   u32 points, then i32 x, i32 y per shape point (each edge's points, endpoints included)
 //   u32 edges,  then per edge: u32 a, u32 b, u32 firstPoint, u32 numPoints, f32 lengthCm,
 //                              f32 costFactor, u32 flags (bit 0 one-way a->b, bits 8..15 kind)
+// Traffic attributes occupy previously unused bits. Zero means no attribute on older graphs.
+// 1 roundabout, 2 bridge, 3..7 lanes, 16..23 width in decimetres, 24..30 posted mph.
+// Optional trailing MRDZ, u32 count, then (u32 point index, f32 deck cm) for bridges.
 // kind: 0 major, 1 minor, 2 residential, 3 service, 4 cycleway, 5 track, 6 pedestrian, 7 path
 
 import { readdir, readFile, writeFile } from 'node:fs/promises';
-import { join, dirname } from 'node:path';
+import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -32,6 +35,14 @@ const KINDS = {
 const SNAP = 20; // cm
 
 const files = (await readdir(DIR)).filter((f) => /^cell_-?\d+_-?\d+\.json$/.test(f));
+function trafficFlags(r) {
+  const width = Math.min(255, Math.max(0, Math.round(Number(r.width || 0)*10)));
+  const lanes = Math.min(31, Math.max(0, Math.trunc(Number(r.lanes || 0))));
+  const speed = String(r.maxspeed ?? '').trim().match(/^(\d+)(?:\s*(mph|km\/h))?$/i);
+  const mph = speed ? Math.round(Number(speed[1])*(speed[2]?.toLowerCase()==='mph' ? 1 : 0.621371)) : 0;
+  return (r.roundabout ? 2 : 0) | (r.bridge ? 4 : 0) | (lanes<<3) |
+    (width<<16) | (Math.min(127, mph)<<24);
+}
 const ways = []; // { kind, cost, oneway, pts: Int32Array [x0,y0,...] }
 let done = 0;
 for (const f of files) {
@@ -43,7 +54,8 @@ for (const f of files) {
     r.pts.forEach((p, i) => { pts[i * 2] = Math.round(p[0]); pts[i * 2 + 1] = Math.round(p[1]); });
     // One-way rules apply to roads, not to cycleways or paths.
     const oneway = !!r.oneway && k[0] <= 3;
-    ways.push({ kind: k[0], cost: k[1], oneway, pts });
+    const deck = r.bridge && r.pts.every(p => Number.isFinite(p[2])) ? r.pts.map(p=>p[2]) : null;
+    ways.push({ kind: k[0], cost: k[1], oneway, flags:trafficFlags(r), pts, deck });
   }
   if (++done % 2000 === 0) console.log(`read ${done}/${files.length} cells, ${ways.length} ways`);
 }
@@ -69,6 +81,7 @@ const node = (x, y) => {
 };
 const points = [];
 const edges = [];
+const decks = [];
 for (const w of ways) {
   const n = w.pts.length / 2;
   let start = 0;
@@ -83,14 +96,17 @@ for (const w of ways) {
       points.push(w.pts[j * 2], w.pts[j * 2 + 1]);
       if (j > start) len += Math.hypot(w.pts[j * 2] - w.pts[j * 2 - 2], w.pts[j * 2 + 1] - w.pts[j * 2 - 1]);
     }
-    if (a !== b && len > 0) edges.push([a, b, first, i - start + 1, len, w.cost, (w.oneway ? 1 : 0) | (w.kind << 8)]);
+    if (a !== b && len > 0) edges.push([a, b, first, i - start + 1, len, w.cost, (w.oneway ? 1 : 0) | (w.kind << 8) | w.flags]);
     else points.length = first * 2; // zero-length loop piece: drop its points
+    if (w.deck && a !== b && len > 0) {
+      for (let j=start;j<=i;j++) decks.push([first+j-start,w.deck[j]]);
+    }
     start = i;
   }
 }
 
 const nN = nodes.length / 2, nP = points.length / 2, nE = edges.length;
-const buf = Buffer.alloc(8 + 4 + nN * 8 + 4 + nP * 8 + 4 + nE * 28);
+const buf = Buffer.alloc(8 + 4 + nN * 8 + 4 + nP * 8 + 4 + nE * 28 + 8 + decks.length * 8);
 let o = 0;
 buf.write('MRRT', o); o += 4;
 buf.writeUInt32LE(1, o); o += 4;
@@ -104,5 +120,12 @@ for (const e of edges) {
   buf.writeFloatLE(e[4], o + 16); buf.writeFloatLE(e[5], o + 20); buf.writeUInt32LE(e[6], o + 24);
   o += 28;
 }
-await writeFile(join(DIR, 'routes.bin'), buf);
+buf.write('MRDZ',o); o+=4;
+buf.writeUInt32LE(decks.length,o); o+=4;
+for (const [point,z] of decks) {
+  buf.writeUInt32LE(point,o); buf.writeFloatLE(z,o+4); o+=8;
+}
+console.log('Bridge deck samples',decks.length);
+const override = process.argv.slice(2).find(arg => arg.startsWith('--output='));
+await writeFile(override ? resolve(override.slice(9)) : join(DIR, 'routes.bin'), buf);
 console.log(`routes.bin: ${nN} nodes, ${nE} edges, ${nP} points, ${(buf.length / 1048576).toFixed(1)} MB`);

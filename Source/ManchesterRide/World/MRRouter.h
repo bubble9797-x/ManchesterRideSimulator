@@ -15,6 +15,8 @@ struct MANCHESTERRIDE_API FMRRouteGraph
 	struct FEdge { int32 A, B, First, Num; float Len, Cost; uint32 Flags; };
 	TArray<FVector2f> Nodes;
 	TArray<FVector2f> Points;
+	// Sparse samples only where OSM geometry has an elevated deck.
+	TMap<int32,float> DeckZ;
 	TArray<FEdge> Edges;
 	// Per node: outgoing (edge, forward?) in a flat array, CSR style.
 	TArray<int32> AdjStart; // Nodes.Num() + 1

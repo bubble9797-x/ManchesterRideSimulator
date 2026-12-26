@@ -1,0 +1,56 @@
+#pragma once
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+
+// Bit layout shared with Tools/geo_pipeline/make_routes.mjs. Units are cm and seconds.
+namespace MRCity
+{
+struct FRoad
+{
+	std::uint32_t Flags;
+	unsigned Kind() const { return (Flags>>8)&255; }
+	bool Roundabout() const { return (Flags&2)!=0; }
+	bool Bridge() const { return (Flags&4)!=0; }
+	unsigned Lanes() const { return (Flags>>3)&31; }
+	float Width() const
+	{
+		const unsigned dm=(Flags>>16)&255;
+		return dm?10.f*dm:Kind()==0?800.f:Kind()==1?650.f:550.f;
+	}
+	float Offset(bool pedestrian) const
+	{
+		if (pedestrian) return Kind()>=6?45.f:Width()*.5f+90.f;
+		if (Flags&1) return Lanes()>1?std::min(280.f,Width()*.5f*(1.f-1.f/Lanes())):0.f;
+		return std::clamp(Width()*.25f,100.f,220.f);
+	}
+	float Cruise(bool bus) const
+	{
+		const auto mph=(Flags>>24)&127;
+		const float limit=mph?mph*44.704f:1350.f;
+		const float desired=Roundabout()?510.f:Kind()==0?1110.f:Kind()==1?880.f:650.f;
+		return std::min({desired,limit,bus?720.f:1200.f});
+	}
+};
+
+// One winner for each merge. Vehicles on the circle keep priority, then road type,
+// arrival time and a stable pool index break ties. Never make a vehicle stop mid-turn.
+struct FApproach
+{
+	int Node=-1;
+	int Rank=0;
+	float Distance=0;
+	int Slot=0;
+	bool YieldsTo(const FApproach& other) const
+	{
+		if (Node<0 || other.Node!=Node || other.Slot==Slot || Distance<220 || other.Distance>1450) return false;
+		if (other.Distance<220) return true;
+		if (Rank!=other.Rank) return Rank>other.Rank;
+		return Distance!=other.Distance?Distance>other.Distance:Slot>other.Slot;
+	}
+};
+inline float ApproachSpeed(float gap,float cruise)
+{
+	return std::min(cruise,std::sqrt(2.f*650.f*std::max(0.f,gap)));
+}
+}

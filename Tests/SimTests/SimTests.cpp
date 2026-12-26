@@ -163,6 +163,7 @@ static bool Finite(const FRideState& S)
 }
 
 #include "RideCondition.h"
+#include "TrafficRules.h"
 static void TestRest()
 {
 	std::printf("[rest] e-bike settles on its suspension\n");
@@ -632,6 +633,18 @@ int main(int Argc, char** Argv)
 		Local.Parts={0,0,0,1}; Bike=Base; Input={}; Input.Throttle=1; Local.Apply(Bike,Input);
 		CHECK(Input.Throttle<1 && Bike.TyreGrip==Base.TyreGrip && Bike.Front.Stiffness==Base.Front.Stiffness,"drive only damage");
 		CHECK(ImpactWear(24,0)>ImpactWear(4,0) && Recover(4,60,2)==2 && Recover(1,120,1)==0,"recovery");
+	}
+	{
+		using namespace MRCity;
+		const FRoad Street{(2u<<8)|(55u<<16)|(20u<<24)};
+		const FRoad Dual{1u|(2u<<3)|(70u<<16)|(10u<<24)};
+		CHECK(Street.Offset(false)==137.5f && Street.Offset(true)==365,"UK lane and pavement centres");
+		CHECK(Dual.Offset(false)==175 && Dual.Cruise(false)<448,"one way width and signed speed");
+		CHECK(FRoad{1}.Offset(false)==0 && FRoad{0}.Cruise(true)==720,"legacy road defaults");
+		const FApproach Enter{1,2,520,1}, Circle{1,0,850,2}, Equal{1,2,520,2}, Remote{3,0,50,3};
+		CHECK(Enter.YieldsTo(Circle) && !Circle.YieldsTo(Enter),"give way to circulating traffic");
+		CHECK(Equal.YieldsTo(Enter) && !Enter.YieldsTo(Equal),"stable merge order");
+		CHECK(!Enter.YieldsTo(Remote) && ApproachSpeed(-10,800)==0 && ApproachSpeed(200,800)<800,"junction distance and stop");
 	}
 	TestRest();
 	TestEBikeAssist();
