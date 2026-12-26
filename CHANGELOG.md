@@ -15,3 +15,8 @@ Chaos rider crashes with impact marks and follow camera, sustained fender scrape
 ## Build 7
 
 Optional Drive By pulse tag, proximity traffic prioritisation, map updates for distant riders, scrolling roster and paged pings. New relays support an uncapped default while explicit existing limits remain intact.
+
+
+## 26 December 2026 | Local overhaul preview
+
+Since 36958f19, tightened offline restrictions and parking, fixed missed crash samples, added component damage and repairs, updated traffic and walkers, introduced a short tram service, added trainer shortcuts, phone apps and optional Windows browser support, free camera, photo controls, adjustable gravity, storms and wet roads. See docs/OVERHAUL-TESTS.md.

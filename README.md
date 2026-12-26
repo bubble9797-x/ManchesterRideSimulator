@@ -84,3 +84,8 @@ node --max-old-space-size=4096 Tools/geo_pipeline/test_ground.mjs --cells 3000
 - [TODO.md](TODO.md) and [DEVELOPMENT_STATUS.md](DEVELOPMENT_STATUS.md)
 
 Map data Â© OpenStreetMap contributors, ODbL.
+
+
+## 26 December 2026 | Local overhaul preview
+
+[Architecture](docs/OVERHAUL.md) | [Build and resume](docs/OVERHAUL-HANDOVER.md) | [Results](docs/OVERHAUL-TESTS.md) | [Known gaps](docs/OVERHAUL-NEXT.md)

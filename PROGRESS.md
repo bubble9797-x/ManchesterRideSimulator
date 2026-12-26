@@ -38,3 +38,8 @@ Visual QA of all rider and camera combinations, physical controller testing, loa
 - Earlier hardware ride after the mesh fix logged both scrape and spark at 6 s and no bad triangles through 552 simulated seconds. It then stopped with DXGI_ERROR_DEVICE_RESET. Windows later reported RX 570 code 22. This run predates the final replay and preset edits.
 - Remaining checks include hardware graphics stability, visual comparisons, manual wheel selection and two real clients during replay. No packaging, publishing or production changes in this pass.
 - Final Editor build passed. Verified 75% Low and 50% Lowest in headless mode. Two D3D11 software runs asserted in QueuedThreadPoolWrapper at exit. After adding an editor-only standalone shader drain, a 16-second software run exited 0, with scrape and spark at 6 s, 15 Chaos bodies, 14 joints and no bad triangle warnings. This does not resolve the separate D3D12 reset. Cold shader caches may delay editor exit. Shipping linked before this editor-only change.
+
+
+## 26 December 2026 | Local overhaul preview
+
+Source 922dcb04. Win64 Shipping staged and launched with an isolated profile. Passed 5,305 simulation, 51 offline and nine relay checks. Changes span Source/ManchesterRide, Content, Tools, tests and docs. See docs/OVERHAUL.md for implementation, docs/OVERHAUL-TESTS.md for evidence and docs/OVERHAUL-NEXT.md for remaining work. Next test packaged phone and browser focus and native host isolation. Production unchanged.
