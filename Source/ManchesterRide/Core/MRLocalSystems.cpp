@@ -8,6 +8,7 @@
 #include "World/MRRouter.h"
 #include "Kismet/GameplayStatics.h"
 #include "InputActionValue.h"
+#include "Net/MRServerClient.h"
 
 #if SINGLE_PLAYER_OFFLINE
 namespace
@@ -338,6 +339,74 @@ void AMRPlayerController::BuildLocalMenu()
 }
 
 #if WITH_EDITOR && SINGLE_PLAYER_OFFLINE
+// Launched only by Tools/server/test_editor_relay.ps1 against its private loopback relay.
+void AMRPlayerController::CheckLocalRelay()
+{
+	if (CheckPhase<0) return;
+	auto* Relay=GetServer();
+	auto* Ride=GetVehicle();
+	auto Check=[](bool Passed,const TCHAR* Test)
+	{
+		if (Passed) { UE_LOG(LogTemp,Display,TEXT("RelayCheck PASS %s"),Test); }
+		else { UE_LOG(LogTemp,Error,TEXT("RelayCheck FAIL %s"),Test); }
+	};
+	if (CheckPhase==0)
+	{
+		FString TempProfile;
+		const bool Scratch=FParse::Value(FCommandLine::Get(),TEXT("UserDir="),TempProfile) &&
+			FPaths::IsSamePath(FPaths::Combine(FPaths::ProjectSavedDir(),TEXT("Config")),
+				FPaths::Combine(TempProfile,TEXT("Saved/Config"))) &&
+			FPaths::FileExists(FPaths::Combine(TempProfile,TEXT("mr-relay-test.marker")));
+		if (!Scratch || !Relay || !Relay->GetAddress().StartsWith(TEXT("127.0.0.1:")) ||
+			Relay->HasSavedLogin() || !CanPlaySolo())
+		{
+			UE_LOG(LogTemp,Display,TEXT("RelayCheck scratch=%d loopback=%d fresh=%d solo=%d"),Scratch,
+				Relay && Relay->GetAddress().StartsWith(TEXT("127.0.0.1:")),Relay && !Relay->HasSavedLogin(),CanPlaySolo());
+			Check(false,TEXT("requires fresh loopback test profile")); CheckPhase=-1; return;
+		}
+		SetSoloDrive(true);
+		ChangeClock(.5f); TuneGrip=1.45f; bNoFall=true;
+		Relay->Connect(EMRLoginMode::Register,TEXT("LocalRider"),FGuid::NewGuid().ToString(EGuidFormats::Digits),false);
+		Check(Relay->IsBusy() && !CanPlaySolo() && !IsSoloDrive(),TEXT("entering relay blocks solo"));
+		CheckPhase=1;
+		return;
+	}
+	if (CheckPhase==1)
+	{
+		Check(!bTrainerDirty && TuneTime==1 && TuneGrip==1 && !bNoFall && !bSoloDrive &&
+			!Ride->LocalRide.TrackImpacts && !Ride->LocalRide.NoFall,TEXT("active overrides cleared"));
+		CheckPhase=2;
+	}
+	if (CheckPhase==2)
+	{
+		if (Relay->IsBusy()) return;
+		if (!Relay->IsOnline()) {Check(false,TEXT("loopback registration"));CheckPhase=-1;return;}
+		Check(true,TEXT("loopback registration"));
+		SetSoloDrive(true); ChangeClock(.2f);
+		OpenMenu(EMRMenuScreen::Trainer);
+		Check(!IsMenuOpen() && !LocalKey(EKeys::F5) && !bSoloDrive && TuneTime==1,TEXT("online blocks trainer and ring"));
+		const FVector Before=Ride->GetActorLocation();
+		SetWaypoint(FVector2D(-70500,52000)); TeleportToWaypoint();
+		Check(bHasWaypoint && Before.Equals(Ride->GetActorLocation()),TEXT("online blocks map travel"));
+		ClearWaypoint();
+		CheckPhase=3;
+		return;
+	}
+	if (++CheckPhase<40) return;
+	auto* Geo=AMRGeoWorld::Find(this);
+	Check(Relay->IsOnline() && Geo && Geo->ActiveCityCounts()==FIntPoint(0,0),TEXT("online disables local traffic"));
+	Relay->Disconnect();
+	Check(CanPlaySolo() && !bTrainerDirty && !bSoloDrive,TEXT("clean disconnect"));
+	// No saved login exists in the scratch profile. This exercises a local login failure.
+	OpenMenu(EMRMenuScreen::Server);
+	Relay->Connect(EMRLoginMode::Saved,FString(),FString(),false);
+	Check(Relay->GetState()==EMRServerState::Failed && !CanPlaySolo(),TEXT("failed login blocks solo"));
+	CloseMenu();
+	Check(CanPlaySolo() && LocalKey(EKeys::F5) && Screen==EMRMenuScreen::Trainer,TEXT("offline restored after dismissal"));
+	CloseMenu();
+	CheckPhase=-1;
+}
+
 // Run only against an isolated -UserDir. No browser, account or networking actions.
 void AMRPlayerController::CheckOfflineSystems()
 {

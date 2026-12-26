@@ -185,6 +185,7 @@ private:
 	bool IsOfflineSession() const;
 	bool TryRoadTravel(FVector2D Point, bool bMapMarker);
 	void CheckOfflineSystems();
+	void CheckLocalRelay();
 	int32 CheckPhase=0;
 	void TickLocalSystems(float Dt);
 	void BuildLocalMenu();

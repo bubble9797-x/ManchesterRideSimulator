@@ -566,6 +566,9 @@ void AMRPlayerController::PlayerTick(float DeltaTime)
 	if (FParse::Param(FCommandLine::Get(),TEXT("MROfflineCheck")) && FParse::Param(FCommandLine::Get(),TEXT("NoMenu")) &&
 		FString(FCommandLine::Get()).Contains(TEXT("-UserDir=")) && V && GetWorld()->GetTimeSeconds()>3.f)
 		CheckOfflineSystems();
+	else if (FParse::Param(FCommandLine::Get(),TEXT("MRRelayCheck")) && FParse::Param(FCommandLine::Get(),TEXT("NoMenu"))
+		&& V && GetWorld()->GetTimeSeconds()>3.f)
+		CheckLocalRelay();
 #endif
 
 	if (UMRServerClient* SC = GetServer())
@@ -953,6 +956,8 @@ bool AMRPlayerController::InputKey(const FInputKeyParams& Params)
 
 void AMRPlayerController::OpenMenu(EMRMenuScreen NewScreen)
 {
+	if ((NewScreen==EMRMenuScreen::Trainer || NewScreen==EMRMenuScreen::Codes ||
+		NewScreen==EMRMenuScreen::Condition) && !CanPlaySolo()) return;
 	if (NewScreen == EMRMenuScreen::Multiplayer || NewScreen == EMRMenuScreen::Server ||
 		NewScreen == EMRMenuScreen::Host || NewScreen == EMRMenuScreen::Join || NewScreen == EMRMenuScreen::Browser ||
 		NewScreen == EMRMenuScreen::ServerLogin || NewScreen == EMRMenuScreen::ServerRegister)
