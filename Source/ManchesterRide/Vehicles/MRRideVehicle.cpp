@@ -195,6 +195,8 @@ void AMRRideVehicle::ApplyVehicleConfig()
 	if (bVehicleChanged)
 	{
 		AppliedVehicleId = VehicleId;
+		PendingImpact={};
+		LocalRide={};
 		Params = *Found;
 		MRSim::FRideSimulator::InitState(Params, Sim);
 		Tricks.Reset();
@@ -1140,7 +1142,7 @@ void AMRRideVehicle::Tick(float DeltaSeconds)
 	{
 		if (Headlight)
 		{
-			const bool On=Env->IsNight() && LocalRide.Visual<.9f;
+			const bool On=Env->IsNight() && LocalRide.Fx*LocalRide.Parts.Front<.9f;
 			if (Headlight->IsVisible()!=On) Headlight->SetVisibility(On);
 		}
 		Wetness = Env->GetRoadWetness();
@@ -1286,7 +1288,12 @@ void AMRRideVehicle::SimulateLocal(float DeltaSeconds)
 	int32 Steps = 0;
 	while (SimAccumulator >= SimDt && Steps < MaxSubsteps)
 	{
+		// Latch on the first fixed-step transition, even when instant remount clears Sim this frame.
+		const bool WasCrashed=Sim.bCrashed;
+		const MRSim::FRideImpact Before{Sim.Speed,Sim.VerticalSpeed,FMath::Clamp(Sim.Lean*2.f,-1.f,1.f),false,true};
 		SimStep(SimDt);
+		if (LocalRide.TrackImpacts && !WasCrashed && Sim.bCrashed && !PendingImpact.Pending)
+			PendingImpact=Before;
 		SimAccumulator -= SimDt;
 		++Steps;
 	}
@@ -1507,6 +1514,11 @@ void AMRRideVehicle::HandleWallHit(const FHitResult& Hit)
 	if (ImpactSpeed > 6.5f)
 	{
 		Sim.bCrashed = true;
+		if (LocalRide.TrackImpacts && !PendingImpact.Pending)
+		{
+			const float Side=-FVector::DotProduct(GetActorRightVector(),N);
+			PendingImpact={ImpactSpeed,Sim.VerticalSpeed,Side,true,true};
+		}
 		bWallCrush = true;
 		Sim.Speed = Sim.LateralSpeed = 0.f;
 		if (APlayerController* PC = Cast<APlayerController>(GetController()))
@@ -1839,12 +1851,14 @@ void AMRRideVehicle::UpdateVisualPose(float DeltaSeconds)
 	const float Turn = 360.f * FMath::SmoothStep(.16f, .91f, StuntClock);
 	const float Orbit = DisplayStunt==20 ? Turn : 0.f;
 	SpinPivot->SetRelativeRotation(FRotator(0.f, Orbit + FMath::RadiansToDegrees(DisplayAirYaw), 0.f));
-		BodyPivot->SetRelativeScale3D(bWallCrush && Sim.bCrashed && bRagdoll ? FVector(0.72,1.12,0.8) : FVector::OneVector);
+		const float Dent=LocalRide.Fx*LocalRide.Parts.Body;
+		BodyPivot->SetRelativeScale3D(bWallCrush && Sim.bCrashed && bRagdoll ? FVector(0.72,1.12,0.8) :
+			FVector(1.f-.035f*Dent,1.f+.015f*Dent,1.f-.02f*Dent));
 	const FQuat Whip=FRotator(0,DisplayStunt==18 ? Turn : 0.f,0).Quaternion();
 	BodyPivot->SetRelativeLocation(CR - FVector(ContactToCenterFwdCm, 0.f, 0.f) + RigBars-Whip.RotateVector(RigBars));
 	BodyPivot->SetRelativeRotation(FRotator(FMath::RadiansToDegrees(P), 0.f, FMath::RadiansToDegrees(DisplayLean + FootDownLean + (DisplayStunt==19 ? .88f*StuntBlend : 0.f))).Quaternion()*Whip); // + leaning onto a foot when stopped
 
-	if (SteerPivot) SteerPivot->SetRelativeRotation(FRotator(0.f, FMath::RadiansToDegrees(DisplaySteer) + (DisplayStunt==17 ? Turn : 0.f), LocalRide.Visual*LocalRide.Alignment*7.f));
+	if (SteerPivot) SteerPivot->SetRelativeRotation(FRotator(0.f, FMath::RadiansToDegrees(DisplaySteer) + (DisplayStunt==17 ? Turn : 0.f), LocalRide.Fx*LocalRide.Parts.Front*LocalRide.Alignment*7.f));
 
 	const float Speed = GetSpeedMps();
 	const bool Burning = IsRemoteProxy() ? (LatestRemote.Flags & EMRNetFlags::Burnout) != 0 : Sim.bBurnout;
@@ -1909,14 +1923,14 @@ void AMRRideVehicle::UpdateVisualPose(float DeltaSeconds)
 	if (RearWheel)
 	{
 		RearWheel->SetRelativeLocation(FVector(0.f, 0.f, (Params.WheelRadiusRear + DisplayCompR) * 100.f));
-		RearWheel->SetRelativeRotation(FRotator(WheelSpin + BurnSpin, 0.f, LocalRide.Visual*1.8f*FMath::Sin(FMath::DegreesToRadians(WheelSpin+BurnSpin))));
+		RearWheel->SetRelativeRotation(FRotator(WheelSpin + BurnSpin, 0.f, LocalRide.Fx*LocalRide.Parts.Rear*1.8f*FMath::Sin(FMath::DegreesToRadians(WheelSpin+BurnSpin))));
 	}
 	if (FrontWheel)
 	{
-		FrontWheel->SetRelativeLocation(FVector(0.f, 0.f, (Params.WheelRadiusFront + DisplayCompF) * 100.f + LocalRide.Visual*2.f));
-		FrontWheel->SetRelativeRotation(FRotator(WheelSpin, 0.f, LocalRide.Visual*3.f*FMath::Sin(FMath::DegreesToRadians(WheelSpin))));
+		FrontWheel->SetRelativeLocation(FVector(0.f, 0.f, (Params.WheelRadiusFront + DisplayCompF) * 100.f + LocalRide.Fx*LocalRide.Parts.Front*2.f));
+		FrontWheel->SetRelativeRotation(FRotator(WheelSpin, 0.f, LocalRide.Fx*LocalRide.Parts.Front*3.f*FMath::Sin(FMath::DegreesToRadians(WheelSpin))));
 	}
-	if (FrontLowers) FrontLowers->SetRelativeLocation(FVector(0.f, 0.f, (Params.WheelRadiusFront + DisplayCompF) * 100.f + LocalRide.Visual*2.f));
+	if (FrontLowers) FrontLowers->SetRelativeLocation(FVector(0.f, 0.f, (Params.WheelRadiusFront + DisplayCompF) * 100.f + LocalRide.Fx*LocalRide.Parts.Front*2.f));
 	if (SwingPivotComp && !SwingRest.IsNearlyZero())
 	{
 		// Pitch the swingarm so its end follows the rear axle through the suspension travel.

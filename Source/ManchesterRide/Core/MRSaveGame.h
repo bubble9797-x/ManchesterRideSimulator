@@ -4,7 +4,18 @@
 #include "GameFramework/SaveGame.h"
 #include "InputCoreTypes.h"
 #include "Core/MRRiderLook.h"
+#include "Sim/RideCondition.h"
 #include "MRSaveGame.generated.h"
+
+USTRUCT()
+struct FMRBikeDamage
+{
+	GENERATED_BODY()
+	UPROPERTY() float Front=0;
+	UPROPERTY() float Rear=0;
+	UPROPERTY() float Body=0;
+	UPROPERTY() float Drive=0;
+};
 
 UENUM(BlueprintType)
 enum class EMRSessionVisibility : uint8
@@ -117,6 +128,29 @@ public:
 	// Offline only. Additive fields preserve pre-overhaul profiles.
 	UPROPERTY() TMap<FName,float> BikeWear;
 	UPROPERTY() TMap<FName,float> BikeAlignment;
+	UPROPERTY() TMap<FName,FMRBikeDamage> BikeDamage;
+	MRSim::FPartWear ReadDamage(FName Id) const
+	{
+		const auto* D=BikeDamage.Find(Id);
+		if (!D) return MRSim::FPartWear::Legacy(BikeWear.FindRef(Id));
+		return {FMath::Clamp(D->Front,0.f,1.f),FMath::Clamp(D->Rear,0.f,1.f),
+			FMath::Clamp(D->Body,0.f,1.f),FMath::Clamp(D->Drive,0.f,1.f)};
+	}
+	void RecordDamage(FName Id,const MRSim::FRideImpact& Hit)
+	{
+		auto Parts=ReadDamage(Id);
+		Parts.Record(Hit);
+		auto& D=BikeDamage.FindOrAdd(Id);
+		D.Front=Parts.Front; D.Rear=Parts.Rear; D.Body=Parts.Body; D.Drive=Parts.Drive;
+		BikeWear.Add(Id,Parts.Average());
+		BikeAlignment.Add(Id,FMath::Clamp(BikeAlignment.FindRef(Id)*.65f+Hit.Side,-1.f,1.f));
+	}
+	void RepairBike(FName Id)
+	{
+		BikeDamage.Remove(Id);
+		BikeWear.Remove(Id);
+		BikeAlignment.Remove(Id);
+	}
 	UPROPERTY() float RecoveryHours=0;
 	UPROPERTY() float RecoveryRate=1;
 	UPROPERTY() float LastImpactSpeed=0;

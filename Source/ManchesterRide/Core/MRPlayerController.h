@@ -196,9 +196,9 @@ private:
 	void SetSoloDrive(bool Enable);
 	FString NoticeText, Typed;
 	double NoticeUntil=0, LastTyped=0, DeferredMedia=0;
-	float PrevSpeed=0, PrevVertical=0, SaveElapsed=0, SavedClockRate=1;
+	float SaveElapsed=0, SavedClockRate=1;
 	float TuneGrip=1, TuneMass=1, TuneSpring=1, TuneJump=1, TuneWalk=1, TuneFov=0, TuneTime=1;
-	bool bPrevCrash=false,bFreezeClock=false,bInvincible=false,bIndestructible=false,bInstant=false,bNoFall=false,bWideRing=false;
+	bool bFreezeClock=false,bInvincible=false,bIndestructible=false,bInstant=false,bNoFall=false,bWideRing=false;
 	bool bTrainerDirty=false;
 	int32 Station=0;
 	bool bRadioPause=false;

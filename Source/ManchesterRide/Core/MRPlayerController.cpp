@@ -538,8 +538,7 @@ void AMRPlayerController::PlayerTick(float DeltaTime)
 	AMRRideVehicle* V = GetVehicle();
 	if (V != LastVehicle.Get())
 	{
-		if (auto* Old=LastVehicle.Get()) { Old->SetRadio(0,0); Old->LocalRide={}; Old->ClearPulse(); }
-		PrevSpeed=PrevVertical=0; bPrevCrash=false;
+		if (auto* Old=LastVehicle.Get()) { Old->SetRadio(0,0); Old->LocalRide={}; Old->TakeImpact(); Old->ClearPulse(); }
 		LastVehicle = V;
 		ApplyProfileToVehicle();
 	}

@@ -14,23 +14,60 @@ inline float Recover(float hours, float gameMinutes, float factor)
 	return std::max(0.f,hours-std::max(0.f,gameMinutes)*std::clamp(factor,.25f,4.f)/60.f);
 }
 
+// Sampled once on the fixed simulation step where the crash starts. Speeds are m/s.
+struct FRideImpact
+{
+	float Forward=0, Vertical=0, Side=0;
+	bool Wall=false, Pending=false;
+	float Severity() const { return ImpactWear(Forward,Vertical); }
+	int Region() const
+	{
+		if (Wall) return Forward<0?4:0;
+		if (std::abs(Vertical)>3.f) return 3;
+		return Side<-.2f?1:Side>.2f?2:Forward<0?4:0;
+	}
+};
+
+struct FPartWear
+{
+	float Front=0, Rear=0, Body=0, Drive=0;
+	static FPartWear Legacy(float wear)
+	{
+		const float d=std::clamp(wear,0.f,1.f);
+		return {d,d,d,d};
+	}
+	float Average() const { return (Front+Rear+Body+Drive)*.25f; }
+	void Record(const FRideImpact& hit)
+	{
+		const float d=hit.Severity();
+		auto add=[d](float& part,float scale){part=std::clamp(part+d*scale,0.f,1.f);};
+		const int region=hit.Region();
+		const bool side=region==1 || region==2;
+		add(Front,region==0?1.55f:region==3?1.10f:side?.65f:.4f);
+		add(Rear,region==4?1.55f:region==3?1.25f:side?.65f:.4f);
+		add(Body,side?1.65f:region==3?.4f:1.1f);
+		add(Drive,region==4?1.15f:side?.9f:region==3?.6f:.5f);
+	}
+};
+
 struct FLocalRide
 {
-	float Visual=0, Wear=0, Alignment=0, Grip=1, Spring=1, Mass=1, Jump=1, Walk=1, FovOffset=0;
-	bool NoFall=false, Instant=false, SuppressRecords=false;
+	FPartWear Parts;
+	float Fx=0, Alignment=0, Grip=1, Spring=1, Mass=1, Jump=1, Walk=1, FovOffset=0;
+	bool NoFall=false, Instant=false, SuppressRecords=false, TrackImpacts=false;
 	void Apply(FVehicleParams& bike, FRiderInput& input) const
 	{
-		const float d=std::clamp(Wear,0.f,1.f);
+		const float f=Parts.Front, r=Parts.Rear;
 		bike.Mass*=Mass;
-		bike.TyreGrip*=Grip*(1.f-.26f*d);
-		bike.MaxBrakeForceFront*=1.f-.35f*d;
-		bike.MaxBrakeForceRear*=1.f-.2f*d;
-		bike.Front.Stiffness*=Spring*(1.f-.28f*d);
-		bike.Rear.Stiffness*=Spring*(1.f-.17f*d);
+		bike.TyreGrip*=Grip*(1.f-.10f*f-.16f*r);
+		bike.MaxBrakeForceFront*=1.f-.35f*f;
+		bike.MaxBrakeForceRear*=1.f-.2f*r;
+		bike.Front.Stiffness*=Spring*(1.f-.28f*f);
+		bike.Rear.Stiffness*=Spring*(1.f-.17f*r);
 		bike.Wheelie.BunnyHopSpeed*=Jump;
-		bike.MaxSteerAngle*=1.f-.27f*d;
-		input.Throttle*=1.f-.35f*d;
-		input.Steer=std::clamp(input.Steer+Alignment*d*.045f,-1.f,1.f);
+		bike.MaxSteerAngle*=1.f-.27f*f;
+		input.Throttle*=1.f-.35f*Parts.Drive;
+		input.Steer=std::clamp(input.Steer+Alignment*f*.045f,-1.f,1.f);
 	}
 };
 }

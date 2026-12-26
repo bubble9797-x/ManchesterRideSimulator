@@ -67,39 +67,31 @@ void AMRPlayerController::TickLocalSystems(float Dt)
 		if (bTrainerDirty) ResetTrainer();
 		if (V) V->LocalRide={};
 		if (Screen==EMRMenuScreen::Trainer || Screen==EMRMenuScreen::Codes || Screen==EMRMenuScreen::Condition) CloseMenu();
-		bPrevCrash=false;
-		PrevSpeed=PrevVertical=0;
+		if (V) V->TakeImpact();
 		Typed.Reset();
 		return;
 	}
 	auto& T=V->LocalRide;
 	T.SuppressRecords=bTrainerDirty || bSoloDrive;
-	const auto& Ride=V->GetSimState();
+	T.TrackImpacts=!V->IsReplayPlaying();
 	const auto Id=V->GetVehicleId();
 #if SINGLE_PLAYER_OFFLINE
 	T.Grip=TuneGrip; T.Mass=TuneMass; T.Spring=TuneSpring; T.Jump=TuneJump; T.Walk=TuneWalk;
 	T.FovOffset=TuneFov; T.NoFall=bNoFall; T.Instant=bInstant;
 #endif
-	if (Ride.bCrashed && !bPrevCrash && !V->IsReplayPlaying())
+	const auto Hit=V->TakeImpact();
+	if (Hit.Pending && T.TrackImpacts)
 	{
-		const float Loss=MRSim::ImpactWear(PrevSpeed,PrevVertical);
-		P->LastImpactSpeed=PrevSpeed; P->LastImpactVertical=PrevVertical;
-		P->LastRegion=FMath::Abs(PrevVertical)>FMath::Abs(PrevSpeed)?3:Ride.Lean<-.2f?1:Ride.Lean>.2f?2:0;
-		if (!bInvincible) P->RecoveryHours=FMath::Min(72.f,P->RecoveryHours+Loss*36.f);
-		if (P->bWearEnabled && !bIndestructible)
-		{
-			float& Damage=P->BikeWear.FindOrAdd(Id);
-			Damage=FMath::Min(1.f,Damage+Loss);
-			P->BikeAlignment.Add(Id,FMath::Clamp(Ride.Lean*2.f,-1.f,1.f));
-		}
+		P->LastImpactSpeed=Hit.Forward; P->LastImpactVertical=Hit.Vertical;
+		P->LastRegion=Hit.Region();
+		if (!bInvincible) P->RecoveryHours=FMath::Min(72.f,P->RecoveryHours+Hit.Severity()*36.f);
+		if (P->bWearEnabled && !bIndestructible) P->RecordDamage(Id,Hit);
 		SaveProfile();
-		LocalNotice(FString::Printf(TEXT("Recovery %.1fh   /   Wear %.0f%%"),P->RecoveryHours,100*P->BikeWear.FindRef(Id)));
+		LocalNotice(FString::Printf(TEXT("Recovery %.1fh   /   Wear %.0f%%"),P->RecoveryHours,100*P->ReadDamage(Id).Average()));
 	}
-	bPrevCrash=Ride.bCrashed;
-	PrevSpeed=Ride.Speed; PrevVertical=Ride.VerticalSpeed;
-	T.Wear=P->bWearEnabled?P->BikeWear.FindRef(Id):0;
+	T.Parts=P->bWearEnabled?P->ReadDamage(Id):MRSim::FPartWear{};
 	T.Alignment=P->BikeAlignment.FindRef(Id);
-	T.Visual=T.Wear*FMath::Clamp(P->DamageEffects,0.f,1.f);
+	T.Fx=FMath::Clamp(P->DamageEffects,0.f,1.f);
 	if (P->RecoveryHours>0)
 	{
 		const auto* Env=AMRWorldEnvironment::Get(this);
@@ -159,7 +151,7 @@ bool AMRPlayerController::LocalKey(const FKey& Key)
 					switch(I)
 					{
 					case 0: P->RecoveryHours=0;break;
-					case 1: P->BikeWear.Remove(GetVehicle()->GetVehicleId());P->BikeAlignment.Remove(GetVehicle()->GetVehicleId());break;
+					case 1: P->RepairBike(GetVehicle()->GetVehicleId());break;
 					case 2: Env->SetWeather(EMRWeather::HeavyRain,true);break;
 					case 3: ChangeClock(TuneTime==1?.4f:1.f);break;
 					case 4: P->TrafficPercent=P->TrafficPercent?0:45;break;
@@ -267,11 +259,20 @@ void AMRPlayerController::BuildLocalMenu()
 #endif
 	const bool Trainer=Screen==EMRMenuScreen::Trainer;
 	Title=FText::FromString(Trainer?TEXT("OFFLINE   /   TRAINER"):TEXT("SERVICE   /   CONDITION"));
-	auto Repair=[this,P,Id](){P->BikeWear.Remove(Id);P->BikeAlignment.Remove(Id);SaveProfile();LocalNotice(TEXT("Vehicle repaired"));};
+	auto Repair=[this,P,Id](){P->RepairBike(Id);SaveProfile();LocalNotice(TEXT("Vehicle repaired"));};
 	auto Heal=[this,P](){P->RecoveryHours=0; SaveProfile(); LocalNotice(TEXT("Recovered"));};
 	if (!Trainer)
 	{
-		Row(TEXT("Repair vehicle"),FString::Printf(TEXT("%.0f%% wear"),100*P->BikeWear.FindRef(Id)),Repair);
+		const auto Damage=P->ReadDamage(Id);
+		Row(TEXT("Repair vehicle"),FString::Printf(TEXT("%.0f%% wear"),100*Damage.Average()),Repair);
+		auto Condition=[&](const TCHAR* Name,float Wear)
+		{
+			Row(Name,FString::Printf(TEXT("%.0f%% condition"),100.f*(1.f-Wear)));
+		};
+		Condition(TEXT("Front wheel / fork"),Damage.Front);
+		Condition(TEXT("Rear wheel / suspension"),Damage.Rear);
+		Condition(TEXT("Bodywork"),Damage.Body);
+		Condition(TEXT("Drivetrain"),Damage.Drive);
 		const FVector2D Here(V->GetActorLocation());
 		const FVector2D Centres[]={{127000,186000},{48500,229000},{-55500,262000}};
 		int Nearest=0;
@@ -280,8 +281,8 @@ void AMRPlayerController::BuildLocalMenu()
 		if(FVector2D::Distance(Here,Facility)<16000) Row(TEXT("Clinic"),TEXT("Receive care"),Heal);
 		else Row(TEXT("Nearest clinic"),TEXT("Set route"),[this,Facility](){SetWaypoint(Facility);CloseMenu();});
 		Row(TEXT("Rider recovery"),FString::Printf(TEXT("%.1f game hours left"),P->RecoveryHours));
-		const TCHAR* Region[]={TEXT("Front"),TEXT("Left"),TEXT("Right"),TEXT("Vertical")};
-		Row(TEXT("Last impact estimate"),FString::Printf(TEXT("%s   %.1f m/s"),Region[FMath::Clamp(P->LastRegion,0,3)],std::hypot(P->LastImpactSpeed,P->LastImpactVertical)));
+		const TCHAR* Region[]={TEXT("Front"),TEXT("Left"),TEXT("Right"),TEXT("Vertical"),TEXT("Rear")};
+		Row(TEXT("Last impact estimate"),FString::Printf(TEXT("%s   %.1f m/s"),Region[FMath::Clamp(P->LastRegion,0,4)],std::hypot(P->LastImpactSpeed,P->LastImpactVertical)));
 		Switch(TEXT("Mechanical wear"),P->bWearEnabled);
 		Slider(TEXT("Visible bike damage"),P->DamageEffects,0,1,.1f);
 		Slider(TEXT("Recovery speed"),P->RecoveryRate,.25f,4.f,.25f);
@@ -404,13 +405,21 @@ void AMRPlayerController::CheckOfflineSystems()
 	case 2: Check(Screen==EMRMenuScreen::Phone && V->GetCameraMode()==EMRCameraMode::FirstPerson,TEXT("phone camera"));
 		Check(!LocalKey(EKeys::N),TEXT("menu media suppression"));CloseMenu();break;
 	case 3: Check(V->GetCameraMode()==EMRCameraMode::ThirdPerson,TEXT("camera return"));SetSoloDrive(true);break;
-	case 4: Check(IsSoloDrive(),TEXT("ring challenge")); SetSoloDrive(false); P->BikeWear.Add(V->GetVehicleId(),.7f); P->RecoveryHours=8; SaveProfile(); break;
+	case 4: Check(IsSoloDrive(),TEXT("ring challenge")); SetSoloDrive(false); P->RepairBike(V->GetVehicleId()); P->BikeWear.Add(V->GetVehicleId(),.7f); P->RecoveryHours=8; SaveProfile(); break;
 	case 5:
 	{
 		auto* Loaded=Cast<UMRSaveGame>(UGameplayStatics::LoadGameFromSlot(UMRSaveGame::SlotName,0));
 		Check(Loaded && Loaded->RecoveryHours==8 && Loaded->BikeWear.FindRef(V->GetVehicleId())==.7f,TEXT("save round trip"));
+		const auto BikeId=V->GetVehicleId();
+		Check(Loaded && Loaded->ReadDamage(BikeId).Rear==.7f,TEXT("legacy damage import"));
+		P->RecordDamage(BikeId,{10,0,.4f,true,true});
+		SaveProfile();
+		Loaded=Cast<UMRSaveGame>(UGameplayStatics::LoadGameFromSlot(UMRSaveGame::SlotName,0));
+		Check(Loaded && Loaded->ReadDamage(BikeId).Front>Loaded->ReadDamage(BikeId).Rear &&
+			Loaded->BikeAlignment.FindRef(BikeId)>.3f,TEXT("component damage persistence"));
 		for(auto K:{EKeys::F,EKeys::I,EKeys::X,EKeys::B,EKeys::I,EKeys::K,EKeys::E}) LocalKey(K);
-		Check(!P->BikeWear.Contains(V->GetVehicleId()),TEXT("repair code"));break;
+		Check(!P->BikeWear.Contains(BikeId) && !P->BikeDamage.Contains(BikeId) &&
+			!P->BikeAlignment.Contains(BikeId) && P->ReadDamage(BikeId).Average()==0,TEXT("repair code"));break;
 	}
 	case 6:
 		for(auto K:{EKeys::H,EKeys::E,EKeys::A,EKeys::L,EKeys::M,EKeys::E})

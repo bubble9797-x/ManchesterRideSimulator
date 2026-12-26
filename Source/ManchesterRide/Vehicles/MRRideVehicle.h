@@ -96,6 +96,12 @@ public:
 	void AddLookInput(FVector2D Delta);
 	void ToggleReplay();
 	MRSim::FLocalRide LocalRide;
+	MRSim::FRideImpact TakeImpact()
+	{
+		const auto Result=PendingImpact;
+		PendingImpact={};
+		return Result;
+	}
 	void SetRadio(int32 Channel,float Volume);
 	void ClearPulse();
 	void FocusPulse(FRotator View, bool bLaunch);
@@ -304,6 +310,7 @@ private:
 	FString LastDashText;
 	float BurnSpin = 0.f;
 	bool bWallCrush = false;
+	MRSim::FRideImpact PendingImpact;
 	float MarkDelay = 0.f;
 	struct FReplayFrame { FTransform Transform; float Pitch = 0.f; float Lean = 0.f; };
 	TArray<FReplayFrame> ReplayFrames;

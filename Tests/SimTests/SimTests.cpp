@@ -612,11 +612,25 @@ int main(int Argc, char** Argv)
 		auto Base=FVehicleCatalog::All().front().Params;
 		auto Bike=Base;
 		FRiderInput Input{}; Input.Throttle=1;
-		FLocalRide Local; Local.Wear=.8f; Local.Alignment=-1; Local.Apply(Bike,Input);
+		FLocalRide Local; Local.Parts=FPartWear::Legacy(.8f); Local.Alignment=-1; Local.Apply(Bike,Input);
 		CHECK(Input.Steer<0 && Input.Throttle<1 && Bike.TyreGrip<Base.TyreGrip,"wear handling");
 		CHECK(Bike.Front.Stiffness<Base.Front.Stiffness && Bike.MaxBrakeForceFront<Base.MaxBrakeForceFront,"wear suspension");
 		Local={}; Bike=Base; Input={}; Local.Apply(Bike,Input);
 		CHECK(Input.Steer==0 && Bike.TyreGrip==Base.TyreGrip && Bike.Mass==Base.Mass,"repair");
+		FPartWear Front,Rear,Side,Landing;
+		Front.Record({18,0,0,true}); Rear.Record({-18,0,0,true});
+		Side.Record({18,0,-1}); Landing.Record({0,-18,0});
+		CHECK(Front.Front>Front.Rear && Rear.Rear>Rear.Front,"directional axle damage");
+		CHECK(Side.Body>Front.Body && Landing.Rear>Side.Rear,"side and landing damage");
+		CHECK(Rear.Drive>Front.Drive,"drivetrain location");
+		CHECK(FPartWear::Legacy(1.4f).Average()==1 && FPartWear::Legacy(-1).Average()==0,"legacy clamping");
+		for(int n=0;n<30;++n) Front.Record({30,0,0,true});
+		CHECK(Front.Average()==1.f,"wear saturation");
+		Local.Parts={1,0,0,0}; Bike=Base; Input={}; Input.Throttle=1; Local.Apply(Bike,Input);
+		CHECK(Bike.MaxBrakeForceFront<Base.MaxBrakeForceFront && Bike.MaxBrakeForceRear==Base.MaxBrakeForceRear &&
+			Bike.Rear.Stiffness==Base.Rear.Stiffness && Input.Throttle==1,"front only damage");
+		Local.Parts={0,0,0,1}; Bike=Base; Input={}; Input.Throttle=1; Local.Apply(Bike,Input);
+		CHECK(Input.Throttle<1 && Bike.TyreGrip==Base.TyreGrip && Bike.Front.Stiffness==Base.Front.Stiffness,"drive only damage");
 		CHECK(ImpactWear(24,0)>ImpactWear(4,0) && Recover(4,60,2)==2 && Recover(1,120,1)==0,"recovery");
 	}
 	TestRest();
