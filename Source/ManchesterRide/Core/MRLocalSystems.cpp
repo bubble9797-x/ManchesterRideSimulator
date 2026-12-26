@@ -47,7 +47,8 @@ void AMRPlayerController::ResetTrainer()
 	if (bFreezeClock) if (auto* Env=AMRWorldEnvironment::Get(this)) Env->SetTimeScale(SavedClockRate);
 	TuneGrip=TuneSpring=TuneMass=TuneTime=TuneJump=TuneWalk=1;
 	TuneFov=0;
-	bFreezeClock=bInvincible=bIndestructible=bInstant=bNoFall=bWideRing=bTrainerDirty=false;
+	bFreezeClock=bInvincible=bIndestructible=bInstant=bNoFall=bWideRing=bHideTraffic=bTrainerDirty=false;
+	ShortcutDue=0; PendingShortcut=NAME_None;
 	if (auto* V=GetVehicle()) V->LocalRide={};
 	Typed.Reset();
 #endif
@@ -57,10 +58,13 @@ void AMRPlayerController::TickLocalSystems(float Dt)
 {
 	auto* V=GetVehicle();
 	auto* P=GetProfile();
-	if (DeferredMedia>0)
+	if (ShortcutDue>0)
 	{
-		if (IsMenuOpen() || bChatOpen || bMapOpen || !CanPlaySolo()) DeferredMedia=0;
-		else if (FPlatformTime::Seconds()>DeferredMedia) { DeferredMedia=0; Media(true); }
+		if (!V || IsMenuOpen() || bChatOpen || bMapOpen || bWheelVisible || bPlayerListHeld || !CanPlaySolo())
+		{
+			ShortcutDue=0; PendingShortcut=NAME_None; Typed.Reset();
+		}
+		else if (FPlatformTime::Seconds()>=ShortcutDue) InvokeSoloShortcut();
 	}
 	if (V && P) V->SetRadio(Station,bRadioPause?0:P->RadioVolume);
 	if (!V || !P || !CanPlaySolo())
@@ -114,6 +118,49 @@ void AMRPlayerController::Media(bool Skip)
 	else LocalNotice(MRPhone::MediaKey(Skip)?TEXT("Sent system media command"):TEXT("Media control unavailable"));
 }
 
+bool AMRPlayerController::RunCode(const FString& Text,bool Exact)
+{
+#if SINGLE_PLAYER_OFFLINE
+	auto* P=GetProfile();
+	auto* Env=AMRWorldEnvironment::Get(this);
+	if (!P || !Env || !CanPlaySolo() || !GetVehicle()) return false;
+	for (int I=0;I<7;++I)
+	{
+		const FString Sequence=Phrase(P,Commands[I]);
+		if (Exact?Text!=Sequence:!Text.EndsWith(Sequence)) continue;
+		switch(I)
+		{
+		case 0: P->RecoveryHours=0;break;
+		case 1: P->RepairBike(GetVehicle()->GetVehicleId());break;
+		case 2: Env->SetWeather(EMRWeather::HeavyRain,true);break;
+		case 3: ChangeClock(TuneTime==1?.4f:1.f);break;
+		case 4: bHideTraffic=!bHideTraffic;break;
+		case 5: Env->SetWeather(EMRWeather::Clear,true);break;
+		case 6: Env->SetTimeOfDay(0);break;
+		}
+		bTrainerDirty=true; Typed.Reset(); ShortcutDue=0; PendingShortcut=NAME_None;
+		SaveProfile();
+		LocalNotice(Sequence+((I==3 && TuneTime==1)||(I==4 && !bHideTraffic)?TEXT(" off"):TEXT(" applied")));
+		return true;
+	}
+#endif
+	return false;
+}
+
+void AMRPlayerController::InvokeSoloShortcut()
+{
+	const FName Action=PendingShortcut;
+	ShortcutDue=0; PendingShortcut=NAME_None; Typed.Reset();
+	if (!CanPlaySolo() || IsMenuOpen() || bMapOpen || bChatOpen || !GetVehicle()) return;
+	if (Action=="Map") OnOpenMap(FInputActionValue());
+	else if (Action=="Phone")
+	{
+		if (FMath::Abs(GetVehicle()->GetSpeedMps())>.5f || bSoloDrive) LocalNotice(TEXT("Park in free roam to open phone"));
+		else OpenMenu(EMRMenuScreen::Phone);
+	}
+	else if (Action=="MediaNext" || Action=="MediaPause") Media(Action=="MediaNext");
+}
+
 bool AMRPlayerController::LocalKey(const FKey& Key)
 {
 	if (bChatOpen || bMapOpen || bPlayerListHeld || bWheelVisible || bAwaitingKey || !GetVehicle()) { Typed.Reset(); return false; }
@@ -130,60 +177,49 @@ bool AMRPlayerController::LocalKey(const FKey& Key)
 	{
 		if (Is("Trainer")) {OpenMenu(EMRMenuScreen::Trainer);return true;}
 		const double Now=FPlatformTime::Seconds();
-		if (DeferredMedia>0)
-		{
-			DeferredMedia=0;
-			if (Key!=EKeys::O) Media(true);
-		}
 		if (Now-LastTyped>1.6) Typed.Reset();
-		const FString Letter=Key.ToString();
-		if (Letter.Len()==1 && FChar::IsAlpha(Letter[0]))
+		const FString Letter=Key.ToString().ToUpper();
+		const bool Alpha=Letter.Len()==1 && FChar::IsAlpha(Letter[0]);
+		if (Alpha)
 		{
-			Typed=(Typed+Letter.ToUpper()).Right(24); LastTyped=Now;
-			auto* P=GetProfile();
-			auto* Env=AMRWorldEnvironment::Get(this);
-			if (P && Env)
+			Typed=(Typed+Letter).Right(16);
+			LastTyped=Now;
+			if (RunCode(Typed,false)) return true;
+		}
+		bool StartsCode=false;
+		if (const auto* Profile=GetProfile(); Profile && Alpha)
+		{
+			for (auto* Default:Commands)
 			{
-
-				for (int I=0;I<7;I++)
+				const FString Code=Phrase(Profile,Default);
+				StartsCode|=Code.StartsWith(Letter);
+				for (int Len=FMath::Min(Typed.Len(),Code.Len()-1);Len>=2;--Len)
 				{
-					const FString Sequence=Phrase(P,Commands[I]);
-					if (!Typed.EndsWith(Sequence)) continue;
-					switch(I)
-					{
-					case 0: P->RecoveryHours=0;break;
-					case 1: P->RepairBike(GetVehicle()->GetVehicleId());break;
-					case 2: Env->SetWeather(EMRWeather::HeavyRain,true);break;
-					case 3: ChangeClock(TuneTime==1?.4f:1.f);break;
-					case 4: P->TrafficPercent=P->TrafficPercent?0:45;break;
-					case 5: Env->SetWeather(EMRWeather::Clear,true);break;
-					case 6: Env->SetTimeOfDay(0);break;
-					}
-					bTrainerDirty=true; Typed.Reset(); SaveProfile();
-					LocalNotice(FString(Commands[I])+((I==3 && TuneTime==1)||(I==4 && P->TrafficPercent)?TEXT(" off"):TEXT(" applied")));
+					if (!Typed.EndsWith(Code.Left(Len))) continue;
+					// The key belongs to a code. Don't also open the map, change camera or send media.
+					ShortcutDue=0; PendingShortcut=NAME_None;
 					return true;
 				}
 			}
 		}
-	}
-#endif
-	#if SINGLE_PLAYER_OFFLINE
-	// Prefer multi-letter cheat prefixes over media hotkeys.
-	if (CanPlaySolo() && (Is("MediaPause") || Is("MediaNext")))
-	{
-		for (const TCHAR* Code:{TEXT("HEALME"),TEXT("MANNYRAIN"),TEXT("SLOWTIME"),TEXT("SUNSHINE"),TEXT("MIDNIGHT")})
+		if (ShortcutDue>0)
 		{
-			const FString TextCode(Code);
-			for (int Len=2;Len<TextCode.Len();++Len)
-				if (Typed.EndsWith(TextCode.Left(Len))) return true;
+			InvokeSoloShortcut();
+			if (IsMenuOpen() || bMapOpen) return true;
+			if (Alpha) Typed=Letter;
+		}
+		if (StartsCode)
+		{
+			for (const FName Action : {FName("Map"),FName("MediaNext"),FName("MediaPause"),FName("Phone")})
+			{
+				if (!Is(Action)) continue;
+				PendingShortcut=Action;
+				ShortcutDue=Now+.35;
+				return true;
+			}
 		}
 	}
 #endif
-	if (Is("MediaNext") && Key==EKeys::N && CanPlaySolo())
-	{
-		DeferredMedia=FPlatformTime::Seconds()+.45;
-		return true;
-	}
 	if (Is("Phone"))
 	{
 		if (FMath::Abs(GetVehicle()->GetSpeedMps())>.5f || bSoloDrive) LocalNotice(TEXT("Park in free roam to open phone"));
@@ -293,6 +329,13 @@ void AMRPlayerController::BuildLocalMenu()
 	}
 #if SINGLE_PLAYER_OFFLINE
 	Row(TEXT("Edit cheat codes"),TEXT("Keyboard"),[this](){OpenMenu(EMRMenuScreen::Codes);});
+	Row(TEXT("Enter a code"),TEXT("Type and press Enter"),[this](){
+		if (CodeDraft.IsEmpty()) return;
+		if (RunCode(CodeDraft.TrimStartAndEnd().ToUpper(),true)) CloseMenu();
+		else LocalNotice(TEXT("Unknown code. Check Edit cheat codes."));
+	});
+	Items.Last().EditText=&CodeDraft;
+	Items.Last().MaxLen=16;
 	Row(TEXT("Reset trainer modifiers"),TEXT("Default handling"),[this](){ResetTrainer();});
 	Row(TEXT("Player"),TEXT("Reset condition"),Heal);
 	Switch(TEXT("Ignore new injuries"),bInvincible);
@@ -334,7 +377,9 @@ void AMRPlayerController::BuildLocalMenu()
 		Travel(TEXT("Manchester Town Hall"),{0,0});
 	}
 	Row(TEXT("World & damage"),TEXT("Density / recovery"),[this](){OpenMenu(EMRMenuScreen::Condition);});
-	Footer=FText::FromString(TEXT("Offline   /   HEALME  FIXBIKE  MANNYRAIN  SLOWTIME  NOTRAFFIC  SUNSHINE  MIDNIGHT"));
+	FString Hints=TEXT("Solo");
+	for (auto* Default:Commands) Hints+=TEXT("   ")+Phrase(P,Default);
+	Footer=FText::FromString(Hints.Left(85));
 #endif
 }
 
@@ -412,12 +457,37 @@ void AMRPlayerController::CheckOfflineSystems()
 {
 	auto* P=GetProfile();
 	auto* V=GetVehicle();
-	if(!P || !V || CheckPhase>=590) return;
+	if(!P || !V || CheckPhase>=591) return;
 	auto Check=[](bool Passed,const TCHAR* Test)
 	{
 		if(Passed) { UE_LOG(LogTemp,Display,TEXT("OfflineCheck PASS %s"),Test); }
 		else { UE_LOG(LogTemp,Error,TEXT("OfflineCheck FAIL %s"),Test); }
 	};
+	if (CheckPhase==590)
+	{
+		++CheckPhase;
+		const int Original=P->TrafficPercent;
+		for (auto Key:{EKeys::N,EKeys::O,EKeys::T,EKeys::R,EKeys::A,EKeys::F,EKeys::F,EKeys::I,EKeys::C}) LocalKey(Key);
+		Check(TrafficHidden() && P->TrafficPercent==Original && ShortcutDue==0,TEXT("traffic override preserves settings"));
+		ResetTrainer();
+		Check(!TrafficHidden(),TEXT("traffic override reset"));
+		const int32 OriginalStation=Station;
+		Station=1;
+		P->SoloCodes.Add(TEXT("HEALME"),TEXT("NLMED"));
+		P->RecoveryHours=3;
+		for (auto Key:{EKeys::N,EKeys::L,EKeys::M,EKeys::E,EKeys::D}) LocalKey(Key);
+		Check(P->RecoveryHours==0 && Station==1 && !bMapOpen && !bRadioPause && ShortcutDue==0,TEXT("rebound code avoids map and media"));
+		Station=OriginalStation; P->SoloCodes.Remove(TEXT("HEALME"));
+		ResetTrainer(); LocalKey(EKeys::F5);
+		Selected=Items.IndexOfByPredicate([this](const FMRMenuItem& Item){return Item.EditText==&CodeDraft;});
+		if (Selected!=INDEX_NONE)
+		{
+			CodeDraft=TEXT("slowtime"); OnMenuConfirm(FInputActionValue());
+		}
+		Check(!IsMenuOpen() && TuneTime==.4f,TEXT("trainer code field activates"));
+		ResetTrainer();
+		return;
+	}
 	if (CheckPhase>=433)
 	{
 		const int32 Phase=CheckPhase++;

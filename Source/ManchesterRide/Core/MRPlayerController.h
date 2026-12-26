@@ -63,6 +63,7 @@ public:
 	// ---- Menu model for the HUD ----
 	EMRMenuScreen GetMenuScreen() const { return Screen; }
 	bool CanPlaySolo() const;
+	bool TrafficHidden() const { return bHideTraffic && CanPlaySolo(); }
 	bool IsSoloDrive() const { return bSoloDrive && CanPlaySolo(); }
 	bool IsMenuOpen() const { return Screen != EMRMenuScreen::None; }
 	const TArray<FMRMenuItem>& GetMenuItems() const { return Items; }
@@ -194,9 +195,14 @@ private:
 	void LocalNotice(FString Message);
 	void ResetTrainer();
 	void Media(bool Skip);
+	bool RunCode(const FString& Text,bool Exact);
+	void InvokeSoloShortcut();
+	FName PendingShortcut;
+	FString CodeDraft;
+	bool bHideTraffic=false;
 	void SetSoloDrive(bool Enable);
 	FString NoticeText, Typed;
-	double NoticeUntil=0, LastTyped=0, DeferredMedia=0;
+	double NoticeUntil=0, LastTyped=0, ShortcutDue=0;
 	float SaveElapsed=0, SavedClockRate=1;
 	float TuneGrip=1, TuneMass=1, TuneSpring=1, TuneJump=1, TuneWalk=1, TuneFov=0, TuneTime=1;
 	bool bFreezeClock=false,bInvincible=false,bIndestructible=false,bInstant=false,bNoFall=false,bWideRing=false;

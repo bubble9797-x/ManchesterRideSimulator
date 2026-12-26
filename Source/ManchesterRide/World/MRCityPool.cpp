@@ -312,7 +312,7 @@ void AMRGeoWorld::TickCity(float Dt)
 	if (City->Elapsed<.05f) return;
 	const FVector View=GetViewLocation();
 	const bool Solo=PC->CanPlaySolo();
-	City->Update(this,*Graph,View,Solo?FMath::Clamp(Profile->TrafficPercent,0,100)*24/100:0,false);
+	City->Update(this,*Graph,View,Solo && !PC->TrafficHidden()?FMath::Clamp(Profile->TrafficPercent,0,100)*24/100:0,false);
 	City->Update(this,*Graph,View,Solo?FMath::Clamp(Profile->PedestrianPercent,0,100)*40/100:0,true);
 	City->Flush();
 	City->Report+=City->Elapsed;

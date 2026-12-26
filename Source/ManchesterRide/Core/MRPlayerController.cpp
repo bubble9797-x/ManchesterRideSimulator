@@ -965,7 +965,7 @@ void AMRPlayerController::OpenMenu(EMRMenuScreen NewScreen)
 		SetSoloDrive(false);
 		ResetTrainer();
 	}
-	Typed.Reset(); DeferredMedia=0;
+	Typed.Reset(); ShortcutDue=0; PendingShortcut=NAME_None;
 	if (NewScreen == EMRMenuScreen::None) { CloseMenu(); return; }
 	if (Screen != EMRMenuScreen::None && Screen != NewScreen) ScreenStack.Push(Screen);
 	if (NewScreen == EMRMenuScreen::Garage && GetProfile()) { GarageVehicle = GetProfile()->VehicleId; GarageQuery.Reset(); }
@@ -991,6 +991,7 @@ void AMRPlayerController::CloseMenu()
 {
 	// A failed handshake closed the transport. Dismiss its error on returning to play.
 	if (auto* Relay=GetServer(); Relay && Relay->GetState()==EMRServerState::Failed) Relay->Disconnect();
+	CodeDraft.Reset();
 	Screen = EMRMenuScreen::None;
 	ScreenStack.Reset();
 	Items.Reset();
@@ -1694,6 +1695,8 @@ void AMRPlayerController::RebuildMenu()
 		for (const UMRInputConfig::FBindable& B : C->GetBindables())
 		{
 			if(B.Action==C->Trainer && !CanPlaySolo()) continue;
+			if(B.Action==C->Trainer) Info(FText::FromString(TEXT("Solo only. Type a code while riding or use Enter a code in trainer.")));
+			if(B.Action==C->Handset) Info(FText::FromString(TEXT("Park to open your phone. Media keys also work with the phone closed.")));
 			if(B.Action==C->StuntWheel) Info(FText::FromString(TEXT("TRICKS & STUNTS  /  Select a binding to change it")));
 			const FName Name = B.Name;
 			const FText Value = (bAwaitingKey && RebindAction == Name) ? LOCTEXT("PressKey", "press a key or button... (Esc cancels)")
