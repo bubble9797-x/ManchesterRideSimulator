@@ -165,6 +165,7 @@ static bool Finite(const FRideState& S)
 #include "RideCondition.h"
 #include "TrafficRules.h"
 #include "TramSchedule.h"
+#include "SignalPlan.h"
 static void TestRest()
 {
 	std::printf("[rest] e-bike settles on its suspension\n");
@@ -646,6 +647,55 @@ int main(int Argc, char** Argv)
 		CHECK(Enter.YieldsTo(Circle) && !Circle.YieldsTo(Enter),"give way to circulating traffic");
 		CHECK(Equal.YieldsTo(Enter) && !Enter.YieldsTo(Equal),"stable merge order");
 		CHECK(!Enter.YieldsTo(Remote) && ApproachSpeed(-10,800)==0 && ApproachSpeed(200,800)<800,"junction distance and stop");
+	}
+	{
+		using namespace MRCity;
+		for (const bool Two : {false,true}) for (int Junction : {0,7,2041})
+		{
+			const FSignalPlan Plan{Junction,Two};
+			bool Safe=true,Order=true,Walked=false;
+			int Greens[2]={0,0};
+			for (int i=0;i<int(Plan.Cycle()*20);++i)
+			{
+				const double T=1000+i*.05;
+				for (int Phase=0;Phase<2;++Phase)
+				{
+					const auto Now=Plan.Light(Phase,T),Next=Plan.Light(Phase,T+.05);
+					Greens[Phase]+=Now==ELight::Green;
+					if (Now!=Next) Order=Order && (int(Now)+1)%4==int(Next);
+					// Nobody else may move, on foot or on wheels, unless this approach is on red.
+					if (Now!=ELight::Red) Safe=Safe && Plan.Light(1-Phase,T)==ELight::Red && Plan.WalkTime(T)==0;
+				}
+				Walked=Walked || Plan.WalkTime(T)>0;
+				// Anyone who set off with enough time is across before a green.
+				if (const float Left=Plan.WalkTime(T); Left>0) for (float D=0;D<Left;D+=.5f)
+					Safe=Safe && Plan.Light(0,T+D)!=ELight::Green && Plan.Light(1,T+D)!=ELight::Green;
+			}
+			CHECK(Safe,"junction %d conflicting signals",Junction);
+			CHECK(Order,"junction %d light sequence",Junction);
+			CHECK(Walked && Greens[0]>0 && (Greens[1]>0)==Two,"junction %d serves every movement",Junction);
+		}
+		CHECK(MustStop(ELight::Red,500,900) && MustStop(ELight::RedAmber,10,0) && !MustStop(ELight::Green,10,900),"stop on red");
+		CHECK(MustStop(ELight::Amber,2000,900) && !MustStop(ELight::Amber,300,900),"amber stopping distance");
+		CHECK(!MustStop(ELight::Red,-200,300),"clear the junction once past the line");
+		// Drive at every speed and distance into an amber. Nobody may cross the line after it turns red.
+		bool Obeyed=true;
+		const FSignalPlan Site{0,false};
+		const double AmberAt=FSignalPlan::Ready+Site.GreenFor(0);
+		for (float Step : {.05f,.1f}) for (float Cruise=100;Cruise<=1200;Cruise+=50) for (float Gap=0;Gap<4000;Gap+=35)
+		{
+			float D=Gap,Speed=Cruise;
+			for (double T=AmberAt;T<AmberAt+12 && D>0;T+=Step)
+			{
+				const auto Light=Site.Light(0,T);
+				const float Want=MustStop(Light,D,Speed)?ApproachSpeed(D-40,Cruise):Cruise;
+				const float Rate=Want==0?1500.f:Want<Speed?900.f:265.f;
+				Speed+=std::clamp(Want-Speed,-Rate*Step,Rate*Step);
+				D-=Speed*Step;
+				if (D<=0 && Light==ELight::Red) Obeyed=false;
+			}
+		}
+		CHECK(Obeyed,"crossed the line on red after an amber");
 	}
 	{
 		using namespace MRCity;

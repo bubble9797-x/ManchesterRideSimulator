@@ -4,6 +4,7 @@
 #include "RideSimTypes.h"
 #include "GeoProjection.h"
 #include "Vehicles/MRVehicleMeshBuilder.h"
+#include "World/MRSignals.h"
 #include "World/MRWorldEnvironment.h"
 #include "Core/MRSaveGame.h"
 #include "Core/MRPlayerController.h"
@@ -979,6 +980,33 @@ namespace GeoBuild
 			Disc(Secs[LampHead], H + FVector(ToRoad, 0.f) * 12.5f + FVector(0, 0, (k - 1) * 30.f), FVector(ToRoad, 0.f), 0.f, 10.f, 1.f, 12);
 	}
 
+	/** Signal post at the stop line facing oncoming traffic. Lenses are dark; UpdateSignals lights them. */
+	AMRGeoWorld::FSignalHead SignalPost(FSec* Secs, const FMRTerrain* T, const FVector2D& P, const FMRSignals::FStop& Stop)
+	{
+		using namespace MRMeshKit;
+		const FVector Face(-Stop.Dir, 0.f);
+		const FVector Base = At3(T, P, -20.f);
+		Tube(Secs[PropMetal], Base, Base + FVector(0, 0, 300.f), 6.f, 6.f, 8, true);
+		const FQuat Q = FRotationMatrix::MakeFromX(Face).ToQuat();
+		const FVector H = Base + FVector(0, 0, 300.f);
+		Box(Secs[PropMetal], H, Q, FVector(12.f, 17.f, 50.f));
+		for (int32 k = -1; k <= 1; ++k) // hoods over each lens
+			Box(Secs[PropMetal], H + Face * 19.f + FVector(0, 0, k * 30.f + 13.f), Q, FVector(8.f, 11.f, 1.f));
+		AMRGeoWorld::FSignalHead Head;
+		Head.Lens = H + Face * 13.5f; Head.Facing = Face;
+		Head.Junction = Stop.Junction; Head.Phase = Stop.Phase; Head.bTwoPhase = Stop.bTwoPhase;
+		return Head;
+	}
+
+	/** Signal-controlled crossing: two rows of studs, no zebra stripes or beacons. */
+	void CrossingStuds(FSec* Secs, const FMRTerrain* T, const FVector2D& Closest, const FVector2D& Along, float HalfW, float RoadZ)
+	{
+		const FVector2D Across(-Along.Y, Along.X);
+		for (const float Row : { -130.f, 130.f })
+			for (float S = -HalfW + 30.f; S <= HalfW - 30.f; S += 55.f)
+				Ribbon(Secs[MarkWhite], { Closest + Across * (S - 6.f) + Along * Row, Closest + Across * (S + 6.f) + Along * Row }, TArray<float>(), 0.12f, RoadZ + 3.f, T);
+	}
+
 	/** Bus shelter aligned with the kerb: glass back and ends, roof, bench, flag. */
 	void BusShelter(FSec* Secs, const FMRTerrain* T, const FVector2D& P, const FVector2D& Along, const FVector2D& ToRoad)
 	{
@@ -1631,6 +1659,51 @@ namespace GeoBuild
 		TArray<FVector> LampLights;
 		for (const TPair<FVector2D, FVector2D>& L : LampSpots)
 			if (Carriage.Clearance(L.Key) >= 40.0) LampLights.Add(StreetLamp(Secs, T, L.Key, L.Value)); // never in a side street's mouth
+		// Signals stand at the stop lines worked out by the pipeline, on the driver's left. One-way
+		// roads get a second post on the right.
+		TArray<AMRGeoWorld::FSignalHead> SignalHeads;
+		const TSharedPtr<const FMRSignals> Signals = FMRSignals::Get();
+		if (Signals)
+		{
+			TArray<int32> Here;
+			Signals->StopsIn.MultiFind(Cell, Here);
+			Here.Sort(); // the map's order is not stable between runs
+			for (const int32 Index : Here)
+			{
+				const FMRSignals::FStop& Stop = Signals->Stops[Index];
+				FVector2D Along(1, 0), Closest = Stop.P;
+				const FRoadSeg* Seg = nullptr;
+				if (!NearestRoad(RoadSegs, Stop.P, 400.0, Along, Closest, Seg)) continue;
+				const FVector2D Left(Stop.Dir.Y, -Stop.Dir.X);
+				const FVector2D LineEnd = Stop.P + Left * (Seg->HalfW - 20.f), LineStart = Stop.P - Left * (Stop.bOneWay ? Seg->HalfW - 20.f : -15.f);
+				Ribbon(Secs[MarkWhite], { LineStart, LineEnd }, TArray<float>(), 0.3f, Seg->Z + 3.f, T);
+				// Where the kerb line is inside another carriageway, slide back from the junction or further out.
+				auto Place = [&](float Side)
+				{
+					for (const FVector2D& Spot : { FVector2D(0, 60), FVector2D(200, 60), FVector2D(450, 60), FVector2D(0, 180), FVector2D(200, 180), FVector2D(0, 320) })
+					{
+						const FVector2D Q = Stop.P - Stop.Dir * Spot.X + Left * (Side * (Seg->HalfW + Spot.Y));
+						if (Carriage.Clearance(Q) < 30.0) continue;
+						SignalHeads.Add(SignalPost(Secs, T, Q, Stop));
+						return true;
+					}
+					return false;
+				};
+				const bool bLeft = Place(1.f);
+				if ((Stop.bOneWay || !bLeft) && !Place(-1.f) && !bLeft)
+					UE_LOG(LogManchesterRide, Verbose, TEXT("No room for a signal post at %.0f,%.0f"), Stop.P.X, Stop.P.Y);
+			}
+		}
+		auto SignalControlled = [&](const FVector2D& P)
+		{
+			if (!Signals) return false;
+			for (auto It = Signals->CrossingsIn.CreateConstKeyIterator(FMRSignals::CellOf(P)); It; ++It)
+			{
+				const FMRSignals::FCrossing& C = Signals->Crossings[It.Value()];
+				if (C.Junction != INDEX_NONE && FVector2D::DistSquared(C.P, P) < 100.0) return true;
+			}
+			return false;
+		};
 		const TArray<TSharedPtr<FJsonValue>>* PropsArr;
 		if (Root->TryGetArrayField(TEXT("props"), PropsArr))
 		{
@@ -1653,14 +1726,19 @@ namespace GeoBuild
 				if (Type == TEXT("street_lamp")) { if (Clear(Kerb, 40.0)) LampLights.Add(StreetLamp(Secs, T, Kerb, ToRoad)); }
 				else if (Type == TEXT("traffic_signals"))
 				{
-					if (bNear) for (const float S : { -1.f, 1.f })
+					if (bNear && !Signals) for (const float S : { -1.f, 1.f })
 					{
 						const FVector2D Q = Closest + FVector2D(-Along.Y, Along.X) * (S * (Seg->HalfW + 60.f));
 						if (Clear(Q, 30.0)) TrafficSignal(Secs, T, Q, FVector2D(Along.Y, -Along.X) * S);
 					}
 				}
 				else if (Type == TEXT("bus_stop")) { const FVector2D Q = Closest - ToRoad * ((bNear ? Seg->HalfW : 0.f) + 170.f); if (Clear(Q, 90.0)) BusShelter(Secs, T, Q, Along, ToRoad); }
-				else if (Type == TEXT("crossing")) { if (bNear && Seg->HalfW >= 250.f && Seg->HalfW <= 900.f) Zebra(Secs, T, Closest, Along, Seg->HalfW, Seg->Z); }
+				else if (Type == TEXT("crossing")) 
+				{
+					if (!bNear || Seg->HalfW < 250.f || Seg->HalfW > 900.f) continue;
+					if (SignalControlled(P)) CrossingStuds(Secs, T, Closest, Along, Seg->HalfW, Seg->Z);
+					else Zebra(Secs, T, Closest, Along, Seg->HalfW, Seg->Z);
+				}
 				else if (Type == TEXT("bench")) { if (Clear(P, 100.0)) Bench(Secs, T, P, Along); }
 				else if (Type == TEXT("post_box")) { if (Clear(P, 40.0)) PostBox(Secs, T, P); }
 				else if (Type == TEXT("telephone")) { if (Clear(P, 60.0)) PhoneBox(Secs, T, P, Along); }
@@ -1701,6 +1779,7 @@ namespace GeoBuild
 		Out->Cell = Cell;
 		Out->MapLines = MoveTemp(MapLines);
 		Out->LampLights = MoveTemp(LampLights);
+		Out->Signals = MoveTemp(SignalHeads);
 		const FVector2D CellMid((Cell.X + 0.5) * CellSizeCm, (Cell.Y + 0.5) * CellSizeCm);
 		for (int32 G = 0; G < Count; ++G)
 		{
@@ -2016,6 +2095,8 @@ void AMRGeoWorld::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
 	TickCity(DeltaSeconds);
+	SignalTimer += DeltaSeconds;
+	if (SignalTimer > 0.1f) { SignalTimer = 0.f; UpdateSignals(); }
 	StatTimer += DeltaSeconds; ++StatFrames;
 	if (StatTimer > 5.f)
 	{
@@ -2110,6 +2191,7 @@ bool AMRGeoWorld::BeginFinish(const TSharedPtr<FCellBuild>& Build)
 	L.Places = MoveTemp(Build->Places);
 	L.MapLines = MoveTemp(Build->MapLines);
 	L.LampLights = MoveTemp(Build->LampLights);
+	L.Signals = MoveTemp(Build->Signals);
 	return true;
 }
 
@@ -2270,6 +2352,56 @@ void AMRGeoWorld::UpdateNightLighting()
 	for (UMaterialInstanceDynamic* M : NightFacades) if (M) M->SetScalarParameterValue(TEXT("Night"), Night);
 	for (UMaterialInstanceDynamic* M : NightLamps) if (M) M->SetScalarParameterValue(TEXT("Emissive"), 0.15f + Night * 12.f);
 	CurrentNight = Night;
+}
+
+void AMRGeoWorld::UpdateSignals()
+{
+	if (IsRunningDedicatedServer()) return;
+	const FVector View = GetViewLocation();
+	const double Now = GetWorld()->GetTimeSeconds();
+	struct FLit { const FSignalHead* Head; MRCity::ELight Light; };
+	TArray<FLit> Lit;
+	uint32 Hash = bPhotoMode ? 1u : 0u;
+	if (!bPhotoMode) for (const TPair<FIntPoint, FLoadedCell>& C : Loaded)
+		for (const FSignalHead& H : C.Value.Signals)
+		{
+			if (FVector::DistSquared2D(H.Lens, View) > FMath::Square(25000.0)) continue;
+			const MRCity::ELight Light = MRCity::FSignalPlan{ H.Junction, H.bTwoPhase }.Light(H.Phase, Now);
+			Lit.Add({ &H, Light });
+			Hash += HashCombineFast(GetTypeHash(H.Lens), static_cast<uint32>(Light) + 1u); // independent of map order
+		}
+	LitHeads = Lit.Num();
+	if (Hash == SignalHash && SignalLenses) return;
+	SignalHash = Hash;
+	if (!SignalLenses)
+	{
+		SignalLenses = NewObject<UProceduralMeshComponent>(this);
+		SignalLenses->SetupAttachment(Root);
+		SignalLenses->SetCastShadow(false);
+		SignalLenses->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		SignalLenses->RegisterComponent();
+		const FLinearColor Colours[] = { { 1.f, 0.02f, 0.01f }, { 1.f, 0.3f, 0.f }, { 0.f, 0.9f, 0.35f } };
+		for (int32 k = 0; k < 3; ++k)
+		{
+			UMaterialInstanceDynamic* M = UMaterialInstanceDynamic::Create(SurfaceMaterial, this);
+			M->SetVectorParameterValue(TEXT("Color"), Colours[k]);
+			M->SetScalarParameterValue(TEXT("Emissive"), 9.f);
+			SignalLenses->SetMaterial(k, M);
+		}
+	}
+	FMRMeshSection Lens[3];
+	for (const FLit& L : Lit)
+	{
+		using MRCity::ELight;
+		const bool bOn[3] = { L.Light == ELight::Red || L.Light == ELight::RedAmber, L.Light == ELight::Amber || L.Light == ELight::RedAmber, L.Light == ELight::Green };
+		for (int32 k = 0; k < 3; ++k)
+			if (bOn[k]) MRMeshKit::Disc(Lens[k], L.Head->Lens + FVector(0, 0, (1 - k) * 30.f), L.Head->Facing, 0.f, 10.f, 1.5f, 12);
+	}
+	for (int32 k = 0; k < 3; ++k)
+	{
+		if (!Lens[k].V.Num()) { SignalLenses->ClearMeshSection(k); continue; }
+		SignalLenses->CreateMeshSection_LinearColor(k, Lens[k].V, Lens[k].T, Lens[k].N, TArray<FVector2D>(), TArray<FLinearColor>(), TArray<FProcMeshTangent>(), false);
+	}
 }
 
 void AMRGeoWorld::UpdateLampPool()

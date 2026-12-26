@@ -193,6 +193,7 @@ private:
 	bool TryRoadTravel(FVector2D Point, bool bMapMarker);
 	void CheckOfflineSystems();
 	void CheckLocalRelay();
+	void CheckCityTraffic();
 	int32 CheckPhase=0;
 	void TickLocalSystems(float Dt);
 	void BuildLocalMenu();

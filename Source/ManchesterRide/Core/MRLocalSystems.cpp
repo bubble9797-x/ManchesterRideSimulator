@@ -507,6 +507,42 @@ void AMRPlayerController::CheckLocalRelay()
 	CheckPhase=-1;
 }
 
+// Watches full-density traffic for two complete signal cycles. Isolated -UserDir only.
+void AMRPlayerController::CheckCityTraffic()
+{
+	auto* P=GetProfile();
+	const auto* Geo=AMRGeoWorld::Find(this);
+	if (!P || !Geo || CheckPhase<0) return;
+	P->TrafficPercent=P->PedestrianPercent=100;
+	if (FParse::Param(FCommandLine::Get(),TEXT("MRCityShot")))
+	{
+		// Pictures only, for checking by eye. Combine with -ViewCam.
+		const int32 Shot=int32(GetWorld()->GetTimeSeconds())/12;
+		if (Shot>CheckPhase)
+		{
+			CheckPhase=Shot;
+			FScreenshotRequest::RequestScreenshot(FPaths::Combine(FPaths::ProjectSavedDir(),FString::Printf(TEXT("City%d.png"),Shot*12)),false,false);
+		}
+		return;
+	}
+	if (GetWorld()->GetTimeSeconds()<128) return;
+	CheckPhase=-1;
+	auto Check=[](bool Passed,const TCHAR* Test)
+	{
+		if(Passed) { UE_LOG(LogTemp,Display,TEXT("CityCheck PASS %s"),Test); }
+		else { UE_LOG(LogTemp,Error,TEXT("CityCheck FAIL %s"),Test); }
+	};
+	const auto S=Geo->GetCityStats();
+	const auto Counts=Geo->ActiveCityCounts();
+	Check(Geo->LitSignals()>0,TEXT("signal heads lit"));
+	Check(S.StopsAtRed>0,TEXT("cars stop at red"));
+	Check(S.RedLightsRun==0,TEXT("no red lights run"));
+	Check(S.Crossed>0,TEXT("pedestrians use crossings"));
+	Check(S.UnsafeCrossings==0,TEXT("nobody crossing against a green light"));
+	Check(Counts.X>=8 && Counts.Y>=15,TEXT("streets still populated"));
+	Check(S.PassedOnGreen>=10,TEXT("traffic flows on green"));
+}
+
 // Run only against an isolated -UserDir. No browser, account or networking actions.
 void AMRPlayerController::CheckOfflineSystems()
 {

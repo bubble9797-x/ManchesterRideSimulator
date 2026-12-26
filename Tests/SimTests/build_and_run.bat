@@ -17,7 +17,7 @@ if not exist "%HERE%out" mkdir "%HERE%out"
 pushd "%HERE%out"
 cl /nologo /std:c++17 /O2 /EHsc /W4 /wd4100 /I "%SIM%" "%HERE%SimTests.cpp" "%SIM%\RideSim.cpp" "%SIM%\TrickTracker.cpp" "%SIM%\VehicleCatalog.cpp" "%SIM%\GeoProjection.cpp" /Fe:SimTests.exe
 if errorlevel 1 ( popd & exit /b 1 )
-SimTests.exe
+.\SimTests.exe
 set RC=%ERRORLEVEL%
 popd
 exit /b %RC%

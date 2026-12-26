@@ -61,6 +61,10 @@ public:
 	float AppliedRoadWetness() const;
 	FIntPoint ActiveCityCounts() const;
 	int32 VisibleTramSections() const;
+	/** Running totals since the city pool started (see FMRCityPool::FStats). */
+	struct FCityStats { int32 StopsAtRed = 0, RedLightsRun = 0, PassedOnGreen = 0, Crossed = 0, UnsafeCrossings = 0, MaxQueue = 0; };
+	FCityStats GetCityStats() const;
+	int32 LitSignals() const { return LitHeads; }
 	bool CanArriveAt(FVector2D Point, const AActor* Ignore);
 	bool IsGroundReadyAt(const FVector& Location) const;
 	static AMRGeoWorld* Find(const UObject* WorldContext);
@@ -96,6 +100,13 @@ public:
 		FBox2f Bounds;
 		EMapLine Kind = EMapLine::MinorRoad;
 	};
+	/** One traffic light: the middle lens, which way it faces, and its place in the junction's sequence. */
+	struct FSignalHead
+	{
+		FVector Lens, Facing;
+		int32 Junction = 0, Phase = 0;
+		bool bTwoPhase = false;
+	};
 	struct FCellBuild
 	{
 		FIntPoint Cell;
@@ -103,6 +114,7 @@ public:
 		TArray<TPair<FString, FVector>> Places;
 		TArray<FMapLine> MapLines;
 		TArray<FVector> LampLights; // street lamp heads (night light pool candidates)
+		TArray<FSignalHead> Signals;
 	};
 
 	/** Calls Fn for every minimap line in the loaded cells that overlaps Area (Unreal X/Y, cm). */
@@ -132,8 +144,14 @@ private:
 	FVector GetViewLocation() const;
 	TSharedPtr<struct FMRCityPool> City;
 	void TickCity(float DeltaSeconds);
+	// Lit lenses near the rider, rebuilt only when a light changes or the set of heads does.
+	UPROPERTY(Transient) TObjectPtr<UProceduralMeshComponent> SignalLenses;
+	uint32 SignalHash = 0;
+	int32 LitHeads = 0;
+	float SignalTimer = 0.f;
+	void UpdateSignals();
 
-	struct FLoadedCell { TArray<TPair<FString, FVector>> Places; TArray<TObjectPtr<UProceduralMeshComponent>> Components; TArray<FMapLine> MapLines; TArray<FVector> LampLights; bool bGroundReady = false; };
+	struct FLoadedCell { TArray<TPair<FString, FVector>> Places; TArray<TObjectPtr<UProceduralMeshComponent>> Components; TArray<FMapLine> MapLines; TArray<FVector> LampLights; TArray<FSignalHead> Signals; bool bGroundReady = false; };
 	// Real lights for the nearest street lamps at night (a fixed pool moved to the closest lamp heads).
 	UPROPERTY(Transient) TArray<TObjectPtr<class UPointLightComponent>> LampPool;
 	float CurrentNight = 0.f;

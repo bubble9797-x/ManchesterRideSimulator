@@ -43,3 +43,31 @@ Visual QA of all rider and camera combinations, physical controller testing, loa
 ## 26 December 2026 | Local overhaul preview
 
 Source 922dcb04. Win64 Shipping staged and launched with an isolated profile. Passed 5,305 simulation, 51 offline and nine relay checks. Changes span Source/ManchesterRide, Content, Tools, tests and docs. See docs/OVERHAUL.md for implementation, docs/OVERHAUL-TESTS.md for evidence and docs/OVERHAUL-NEXT.md for remaining work. Next test packaged phone and browser focus and native host isolation. Production unchanged.
+
+### Packaged browser companion check
+
+Used the existing 922dcb04 Shipping stage with disposable user directories. No source changes or rebuild. The harness started RideBrowser.exe with the game's window handle and process ID, the same arguments MRPhone::OpenBrowser passes. It did not go through the in-game phone.
+
+- Passed: companion self-test from the stage, rejection of a mismatched process ID, three opens owned by and centred on the game window, focus taken on open, focus returned to the game after two closes, and the companion exiting when the game closed. Game exit code 0. Owner save hash unchanged.
+- Not tested: opening the phone with P, the Web menu click, typing and key leakage, the Return button, the system-browser fallback, controller use, display scaling other than 100%, and other window sizes. These need desktop input.
+- Launching with -windowed -ResX=1280 -ResY=720 on a new profile gave a 1920x1080 window. GameUserSettings.ini recorded 1280x720 with FullscreenMode=1 (borderless). Cause not investigated. Confirm the real window size before any benchmark.
+- Without -unattended, the packaged game stops at an Unreal warning that AMD driver 22.20.27.09 has known D3D12 issues (24.3.1 or later recommended).
+- The companion ignores -UserDir and always stores its profile in LocalAppData/ManchesterRide/Browser.
+
+### Overhaul phase 1: baseline
+
+Before any source change: 5,305 simulation checks, test_traffic.mjs, make_trams.mjs --check, test_geo.mjs, Go vet and Go tests (cached result) passed. Tests/SimTests/build_and_run.bat failed where NoDefaultCurrentDirectoryInExePath is set, so it now runs .\SimTests.exe.
+
+### Overhaul phase 2, part 1: signals, crossings and traffic
+
+Status: implemented with stated limitation. Phase 2 as a whole is not finished.
+
+- Data: Tools/geo_pipeline/make_signals.mjs writes Content/GeoData/signals.bin. 6,628 stop lines, 2,765 junctions (1,132 two-phase), 13,589 crossings (5,759 controlled).
+- Code: Sim/SignalPlan.h (timing and the stop decision), World/MRSignals (loader), World/MRGeoWorld (posts, lit lenses, stop lines, studs), World/MRCityPool (cars, pedestrians), Tools/city_material.py (M_MRCity).
+- Faults found by testing and fixed: cars braked too weakly for the planned stop; amber decisions reversed part-way through braking; short roads hid a red light; distant cars re-checked too rarely and could skip the braking window; cars could appear at speed in front of a red light. Traffic, pedestrians and trams were drawn nearly black in the editor build because the engine shape material ignores colours when instanced.
+- Test: UnrealEditor-Cmd ManchesterRide.uproject -game -NoMenu -MRCityCheck -nullrhi -benchmark -benchmarkseconds=131 -fps=20 -StartLatLon=lat,lon -UserDir=(disposable). Use a start point with stop lines within 185 m. Add -MRCityShot and -ViewCam for pictures.
+- Final build, four central locations: 28 of 28 checks passed. 203 stops at red, 172 passes on green, 0 red lights run, 118 pedestrian crossings, 0 against a green light. Traffic is random, so this is a sample, not proof.
+- Regression: 5,327 simulation, 51 offline and 9 local relay checks, test_signals, test_traffic, test_geo and the tram check passed. Owner save hash unchanged.
+- Seen in screenshots at two junctions: red and green lenses, stop line, crossing studs, vehicle colours. Night, rain and other districts not viewed.
+- Limits: phases, timings and junction grouping are inferred, not real Manchester timings. A crossing without a signal nearby is drawn as a zebra, because the map data here has no crossing type. No red or green man lamps. Some posts are left out where there is no room (20 in one two-location run). At busy junctions up to 21 of 24 cars were held at once. Pedestrians still jump between pavements at road junctions.
+- Not done: Shipping build, frame time measurement, and any check in a packaged game.

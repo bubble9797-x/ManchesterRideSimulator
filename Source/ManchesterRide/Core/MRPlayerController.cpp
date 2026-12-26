@@ -571,6 +571,9 @@ void AMRPlayerController::PlayerTick(float DeltaTime)
 	else if (FParse::Param(FCommandLine::Get(),TEXT("MRRelayCheck")) && FParse::Param(FCommandLine::Get(),TEXT("NoMenu"))
 		&& V && GetWorld()->GetTimeSeconds()>3.f)
 		CheckLocalRelay();
+	else if (FParse::Param(FCommandLine::Get(),TEXT("MRCityCheck")) && FParse::Param(FCommandLine::Get(),TEXT("NoMenu")) &&
+		FString(FCommandLine::Get()).Contains(TEXT("-UserDir=")) && V && GetWorld()->GetTimeSeconds()>3.f)
+		CheckCityTraffic();
 #endif
 
 	if (UMRServerClient* SC = GetServer())

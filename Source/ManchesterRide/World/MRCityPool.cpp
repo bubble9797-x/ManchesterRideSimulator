@@ -1,7 +1,9 @@
 #include "World/MRGeoWorld.h"
 #include "World/MRRouter.h"
 #include "Sim/TrafficRules.h"
+#include "Vehicles/MRRideVehicle.h"
 #include "World/MRTramRoute.h"
+#include "World/MRSignals.h"
 #include "Core/MRPlayerController.h"
 #include "Core/MRSaveGame.h"
 #include "Components/InstancedStaticMeshComponent.h"
@@ -16,12 +18,20 @@ struct FMRCityPool
 		int32 Code=-1, Segment=0, Model=0;
 		float Along=0, Clock=0, Speed=0, Waiting=0, Think=0, Desired=0;
 		bool Far=false;
+		float Age=0;
+		int32 Next[3]={-1,-1,-1}; // roads already chosen beyond this one, so short pieces cannot hide a red light
+		bool Held=false;          // cars: waiting for a light, or queueing behind someone who is
+		int32 Cross=-1, LastCross=-1; // walkers: crossing in use, and the last one considered
+		bool OnRoad=false;
+		float Along2=0;           // walkers: distance walked across the road
+		float Side=1, Lateral=0;  // walkers: pavement (1 = left of travel) and position across the road
 		MRCity::FApproach Junction;
 		FVector Pos=FVector::ZeroVector, Forward=FVector::ForwardVector;
 	};
 	struct FBatch
 	{
 		TWeakObjectPtr<UInstancedStaticMeshComponent> Mesh;
+		TWeakObjectPtr<UMaterialInstanceDynamic> Material;
 		TArray<FTransform> Transforms;
 	};
 	TArray<FAgent> Cars, Walkers;
@@ -30,6 +40,10 @@ struct FMRCityPool
 	float ServiceSeconds=0;
 	FBatch Batches[11];
 	float Elapsed=0, Report=0;
+	TSharedPtr<const FMRSignals> Signals;
+	double Now=0;
+	FVector Rider=FVector::ZeroVector, RiderVelocity=FVector::ZeroVector;
+	AMRGeoWorld::FCityStats Stats;
 	FRandomStream Random{583};
 	bool Init(AMRGeoWorld* World)
 	{
@@ -38,6 +52,9 @@ struct FMRCityPool
 		auto* Cylinder=LoadObject<UStaticMesh>(nullptr,TEXT("/Engine/BasicShapes/Cylinder.Cylinder"));
 		auto* Sphere=LoadObject<UStaticMesh>(nullptr,TEXT("/Engine/BasicShapes/Sphere.Sphere"));
 		if (!Cube || !Cylinder || !Sphere) return false;
+		// Tools/city_material.py. The engine shape material ignores the colours when instanced.
+		auto* Paint=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/MR/Materials/M_MRCity.M_MRCity"));
+		if (!Paint) UE_LOG(LogTemp,Warning,TEXT("M_MRCity missing: run Tools/make_materials.bat"));
 		const FLinearColor Colours[]={{.017f,.023f,.03f},{.08f,.17f,.22f},{.72f,.75f,.73f},{.52f,.05f,.03f},{.06f,.15f,.39f},{.85f,.57f,.07f},{.42f,.23f,.14f},
 			{.013f,.017f,.021f},{.34f,.37f,.4f},{.42f,.23f,.14f},{.9f,.82f,.35f}};
 		for (int I=0;I<11;++I)
@@ -50,7 +67,15 @@ struct FMRCityPool
 			C->SetCastShadow(false);
 			C->SetCullDistances(16500,20000);
 			C->RegisterComponent();
-			if(auto* Mat=C->CreateDynamicMaterialInstance(0)) Mat->SetVectorParameterValue(TEXT("Color"),Colours[I]);
+			// Paint and glass are glossy; clothing, tyres and skin are not.
+			static const float Rough[]={.75f,.08f,.35f,.35f,.35f,.4f,.8f,.9f,.3f,.7f,.3f};
+			if(auto* Mat=C->CreateDynamicMaterialInstance(0,Paint))
+			{
+				Mat->SetVectorParameterValue(TEXT("Color"),Colours[I]);
+				Mat->SetScalarParameterValue(TEXT("Roughness"),Rough[I]);
+				Mat->SetScalarParameterValue(TEXT("Metallic"),I==8?.8f:0.f);
+				Batches[I].Material=Mat;
+			}
 			Batches[I].Mesh=C;
 		}
 		return true;
@@ -187,6 +212,115 @@ struct FMRCityPool
 		const uint32 Kind=(E.Flags>>8)&255;
 		return E.Num>=2 && (Walk?(Kind==1 || Kind==2 || Kind==6 || Kind==7):Kind<=2);
 	}
+	static float Length(const FMRRouteGraph& G,int32 Point)
+	{
+		return FVector2f::Distance(G.Points[Point],G.Points[Point+1]);
+	}
+	/** Distance of an agent from the A end of its road. */
+	static float AlongRoad(const FMRRouteGraph& G,const FAgent& A)
+	{
+		const auto& E=G.Edges[A.Code/2];
+		float S=0;
+		for (int32 I=0;I<A.Segment && I<E.Num-1;++I) S+=Length(G,E.First+I);
+		return (A.Code&1)?S+A.Along:S-A.Along;
+	}
+	int32 PickNext(const FMRRouteGraph& G,int32 Code,bool Walk)
+	{
+		const auto& E=G.Edges[Code/2];
+		const int Node=(Code&1)?E.B:E.A;
+		const int Begin=G.AdjStart[Node], N=G.AdjStart[Node+1]-Begin;
+		if (!N) return -1;
+		const int Start=Random.RandRange(0,N-1);
+		for (int I=0;I<N;++I)
+		{
+			const int C=G.Adj[Begin+(Start+I)%N];
+			if (C/2!=Code/2 && Allowed(G.Edges[C/2],Walk)) return C;
+		}
+		return -1;
+	}
+	/** Move on to the first planned road, or (Entered false) plan from scratch. */
+	void PlanAhead(const FMRRouteGraph& G,FAgent& A,bool Walk,bool Entered)
+	{
+		for (int I=0;I<3;++I)
+		{
+			const int32 From=I?A.Next[I-1]:A.Code;
+			A.Next[I]=Entered && I<2?A.Next[I+1]:From<0?-1:PickNext(G,From,Walk);
+		}
+	}
+	static float Nose(const FAgent& A) { return A.Model==3?460.f:235.f; }
+	/** Red lights and occupied crossings on this road and the next one. */
+	void ObeySignals(const FMRRouteGraph& G,FAgent& A)
+	{
+		if (!Signals) return;
+		float Base=0;
+		int32 Code=A.Code;
+		float S=AlongRoad(G,A);
+		for (int Road=0;Road<4 && Code>=0;++Road)
+		{
+			const auto& E=G.Edges[Code/2];
+			const bool Forward=(Code&1)!=0;
+			auto Gap=[&](float At) { return Base+(Forward?At-S:S-At)-Nose(A); };
+			for (auto It=Signals->StopsOn.CreateConstKeyIterator(Code/2);It;++It)
+			{
+				const auto& Stop=Signals->Stops[It.Value()];
+				if (Stop.bForward!=Forward) continue;
+				const float D=Gap(Stop.S);
+				if (D>3500 || !MRCity::MustStop(Stop.Plan().Light(Stop.Phase,Now),D,A.Speed)) continue;
+				// Watch the light every tick. At the slower distant rate a car can pass the whole
+				// stretch between "start braking" and "too late to stop" without looking.
+				A.Think=.05f;
+				const float Limit=MRCity::ApproachSpeed(D-40,A.Desired);
+				if (Limit<A.Desired) { A.Desired=Limit; A.Held=true; }
+			}
+			for (auto It=Signals->CrossingsOn.CreateConstKeyIterator(Code/2);It;++It)
+			{
+				const float D=Gap(Signals->Crossings[It.Value()].S)-230;
+				if (D<-60 || D>3500) continue;
+				if (!Walkers.ContainsByPredicate([&](const FAgent& W){return W.Code>=0 && W.Cross==It.Value();})) continue;
+				// Give way unless it is too late to stop comfortably.
+				if (D<A.Speed*A.Speed/1300.f-50) continue;
+				A.Desired=MRCity::ApproachSpeed(D,A.Desired);
+			}
+			Base+=Forward?E.Len-S:S;
+			Code=Road<3?A.Next[Road]:-1;
+			if (Code>=0) S=(Code&1)?0:G.Edges[Code/2].Len;
+		}
+	}
+	/** Safe to step out: the green man with enough time, or a zebra with nobody bearing down on it. */
+	bool MayCross(const FMRSignals::FCrossing& C,const FAgent& A,float Distance) const
+	{
+		if (C.Junction!=INDEX_NONE && C.Plan().WalkTime(Now)*128.f<Distance+60) return false;
+		auto Bearing=[&](const FVector& P,const FVector2D& Dir,float Speed,float Front)
+		{
+			if (Speed<60 || FMath::Abs(P.Z-A.Pos.Z)>300) return false;
+			const FVector2D D=C.P-FVector2D(P);
+			const double Ahead=D|Dir;
+			return Ahead>-Front && Ahead<Front+Speed*Speed/1300.f+Speed && FMath::Abs(D.X*Dir.Y-D.Y*Dir.X)<700;
+		};
+		for (const auto& Car:Cars) if (Car.Code>=0 && Bearing(Car.Pos,FVector2D(Car.Forward),Car.Speed,Nose(Car))) return false;
+		const FVector2D V(RiderVelocity);
+		return !Bearing(Rider,V.GetSafeNormal(),V.Size(),100);
+	}
+	/** Compare the light each car faced with where it went, so tests measure behaviour, not intent. */
+	void AuditStops(const FMRRouteGraph& G,const FAgent& A,int32 WasCode,float WasS)
+	{
+		if (!Signals || A.Code!=WasCode) return;
+		const bool Forward=(A.Code&1)!=0;
+		const float S=AlongRoad(G,A), Front=Forward?Nose(A):-Nose(A);
+		for (auto It=Signals->StopsOn.CreateConstKeyIterator(A.Code/2);It;++It)
+		{
+			const auto& Stop=Signals->Stops[It.Value()];
+			if (Stop.bForward!=Forward) continue;
+			const bool Passed=Forward?(WasS+Front<=Stop.S && S+Front>Stop.S):(WasS+Front>=Stop.S && S+Front<Stop.S);
+			const auto Light=Stop.Plan().Light(Stop.Phase,Now);
+			if (!Passed) continue;
+			if (Light!=MRCity::ELight::Red && Light!=MRCity::ELight::RedAmber) {++Stats.PassedOnGreen;continue;}
+			++Stats.RedLightsRun;
+			UE_LOG(LogTemp,Verbose,TEXT("Red light run: age %.2f s, speed %.0f, wanted %.0f, step %.0f, past line %.0f, line at %.0f of %.0f, light %d for %.2f s, far %d, held %d"),
+				A.Age,A.Speed,A.Desired,FMath::Abs(S-WasS),FMath::Abs(S+Front-Stop.S),Stop.S,G.Edges[A.Code/2].Len,int(Light),
+				Stop.Plan().Clock(Now),A.Far,A.Held);
+		}
+	}
 	// Compute priorities from last tick before moving anyone. Incoming lanes share the same node id.
 	void PlanJunctions(const FMRRouteGraph& G)
 	{
@@ -194,7 +328,7 @@ struct FMRCityPool
 		{
 			auto& A=Cars[I];
 			A.Junction={};
-			if (A.Code<0) continue;
+			if (A.Code<0 || A.Held) continue; // a queue at a red light has no claim on the junction
 			const auto& Edge=G.Edges[A.Code/2];
 			const int Node=(A.Code&1)?Edge.B:Edge.A;
 			if (G.AdjStart[Node+1]-G.AdjStart[Node]<2) continue;
@@ -202,6 +336,46 @@ struct FMRCityPool
 			const float Distance=FVector2D::Distance(FVector2D(A.Pos),FVector2D(G.Nodes[Node]));
 			if (Distance<1650.f) A.Junction={Node,Road.Roundabout()?0:1+int(Road.Kind()),Distance,I};
 		}
+	}
+	void ConsiderCrossing(const FMRRouteGraph& G,FAgent& A)
+	{
+		if (!Signals || ((G.Edges[A.Code/2].Flags>>8)&255)>2) return;
+		const float S=AlongRoad(G,A);
+		for (auto It=Signals->CrossingsOn.CreateConstKeyIterator(A.Code/2);It;++It)
+		{
+			if (It.Value()==A.LastCross || FMath::Abs(Signals->Crossings[It.Value()].S-S)>30) continue;
+			A.LastCross=It.Value();
+			if (Random.FRand()<.6f) {A.Cross=It.Value();A.OnRoad=false;}
+			return;
+		}
+	}
+	void WalkAcross(AMRGeoWorld* World,FAgent& A)
+	{
+		const auto& C=Signals->Crossings[A.Cross];
+		const double Reach=FMath::Abs(A.Lateral);
+		// The walker still faces along the road until stepping off, so left is fixed on the first step.
+		if (!A.OnRoad)
+		{
+			A.Speed=0;
+			if (!MayCross(C,A,Reach*2)) return;
+			A.OnRoad=true;
+			A.Forward=FVector(A.Forward.Y,-A.Forward.X,0)*(A.Lateral>0?-1.:1.);
+			A.Clock=0; A.Along2=0;
+		}
+		A.Speed=128;
+		const float Step=FMath::Min(A.Speed*Elapsed,float(Reach*2-A.Along2));
+		A.Along2+=Step; A.Clock+=Step;
+		A.Pos+=A.Forward*Step;
+		float Ground=0;
+		if (World->GetGroundHeight(A.Pos.X,A.Pos.Y,Ground) && FMath::Abs(Ground+5-A.Pos.Z)<200) A.Pos.Z=Ground+5;
+		if (C.Junction!=INDEX_NONE && A.Along2<Reach*2-60)
+		{
+			const auto Plan=C.Plan();
+			if (Plan.Light(0,Now)==MRCity::ELight::Green || Plan.Light(1,Now)==MRCity::ELight::Green) ++Stats.UnsafeCrossings;
+		}
+		if (A.Along2<Reach*2-1) return;
+		A.Side=-A.Side; A.Cross=-1; A.OnRoad=false; A.Waiting=0;
+		++Stats.Crossed;
 	}
 	void Update(AMRGeoWorld* World,const FMRRouteGraph& G,FVector View,int Count,bool Walk)
 	{
@@ -227,14 +401,26 @@ struct FMRCityPool
 				A.Code=Index*2+int(Forward);
 				A.Segment=Random.RandRange(0,E.Num-2)+(Forward?0:1);
 				A.Model=Random.RandRange(0,Walk?3:4);
+				PlanAhead(G,A,Walk,false);
 				if (!Walk && A.Model==3 && ((E.Flags>>8)&255)!=0) A.Model=0;
 			}
 			const MRCity::FRoad Road{G.Edges[A.Code/2].Flags};
 			const float Cruise=Walk?128.f:Road.Cruise(A.Model==3);
 			A.Think-=Elapsed;
+			A.Age+=Elapsed;
+			const int32 WasCode=A.Code;
+			const float WasS=Fresh?0.f:AlongRoad(G,A);
+			if (A.Cross>=0)
+			{
+				WalkAcross(World,A);
+				Draw(A,Walk);
+				continue;
+			}
 			if (Fresh || A.Think<=0.f)
 			{
-				A.Think=A.Far?.18f:.05f;
+				const bool WasHeld=A.Held;
+				A.Held=false;
+				A.Think=A.Far && !WasHeld?.18f:.05f;
 				A.Desired=Cruise;
 				if (!Fresh)
 				{
@@ -244,22 +430,28 @@ struct FMRCityPool
 						const FVector D=B-A.Pos;
 						const double Ahead=D|A.Forward;
 						if (Ahead<=0 || Ahead>2600 || FMath::Abs(D.Z)>200 ||
-							FMath::Abs(D.X*A.Forward.Y-D.Y*A.Forward.X)>(Walk?75:160)) return;
+							FMath::Abs(D.X*A.Forward.Y-D.Y*A.Forward.X)>(Walk?75:160)) return false;
 						const float Gap=Ahead-Radius-(Walk?75.f:A.Model==3?620.f:380.f);
-						A.Desired=MRCity::ApproachSpeed(Gap,A.Desired);
+						const float Limit=MRCity::ApproachSpeed(Gap,A.Desired);
+						const bool Slowed=Limit<A.Desired;
+						A.Desired=Limit;
+						return Slowed;
 					};
 					Avoid(View,150.f);
 					for (const auto& Tram:TramSections) Avoid(Tram,730.f);
 					for (const auto& Other:List)
 					{
 						if (&Other==&A || Other.Code<0) continue;
-						Avoid(Other.Pos,Walk?35.f:Other.Model==3?460.f:245.f);
+						// Join a queue at the lights, but not one whose driver faces the other way.
+						if (Avoid(Other.Pos,Walk?35.f:Other.Model==3?460.f:245.f) && Other.Held && (Other.Forward|A.Forward)>.5) A.Held=true;
 						if (!Walk && A.Junction.YieldsTo(Other.Junction))
 							A.Desired=MRCity::ApproachSpeed(A.Junction.Distance-(A.Model==3?740.f:515.f),A.Desired);
 					}
 					if (!Walk)
 					{
 						for (const auto& Other:Walkers) if(Other.Code>=0) Avoid(Other.Pos+Other.Forward*Other.Speed*.5,65.f);
+						ObeySignals(G,A);
+						if (A.Held && !WasHeld) ++Stats.StopsAtRed;
 					}
 					else
 					{
@@ -276,10 +468,16 @@ struct FMRCityPool
 					}
 				}
 			}
+			if (Fresh && !Walk)
+			{
+				// Cars appear already moving, so never closer to a red light than they could stop.
+				ObeySignals(G,A);
+				if (A.Held) {A.Code=-1;continue;}
+			}
 			const float Speed=FMath::Min(Cruise,A.Desired);
-			A.Waiting=Speed==0?A.Waiting+Elapsed:0;
+			A.Waiting=Speed==0 && !A.Held?A.Waiting+Elapsed:0;
 			if (A.Waiting>9) {A.Code=-1;continue;}
-			A.Speed=Fresh?Speed:FMath::FInterpConstantTo(A.Speed,Speed,Elapsed,Speed>0?265.f:1500.f);
+			A.Speed=Fresh?Speed:FMath::FInterpConstantTo(A.Speed,Speed,Elapsed,Speed==0?1500.f:Speed<A.Speed?900.f:265.f); // brake harder than ApproachSpeed plans for
 			A.Along+=Elapsed*A.Speed;
 			A.Clock+=Elapsed*A.Speed;
 			bool Placed=false;
@@ -290,18 +488,10 @@ struct FMRCityPool
 				const int Next=A.Segment+Step;
 				if (Next<0 || Next>=E.Num)
 				{
-					const int Node=Step>0?E.B:E.A;
-					const int Begin=G.AdjStart[Node], N=G.AdjStart[Node+1]-Begin;
-					if (!N) break;
-					int Pick=-1;
-					const int Start=Random.RandRange(0,N-1);
-					for(int I=0;I<N;++I)
-					{
-						const int C=G.Adj[Begin+(Start+I)%N];
-						if (C/2!=A.Code/2 && Allowed(G.Edges[C/2],Walk)) {Pick=C;break;}
-					}
+					const int32 Pick=A.Next[0];
 					if (Pick<0) break;
 					A.Code=Pick;
+					PlanAhead(G,A,Walk,true);
 					A.Segment=(Pick&1)?0:G.Edges[Pick/2].Num-1;
 					continue;
 				}
@@ -310,7 +500,8 @@ struct FMRCityPool
 				if (A.Along>=Len || Len<1) {A.Along=FMath::Max(0.f,A.Along-Len);A.Segment=Next;continue;}
 				const FVector2D Dir=D/Len;
 				const MRCity::FRoad SegmentRoad{E.Flags};
-				const double Lane=SegmentRoad.Offset(Walk);
+				const double Lane=SegmentRoad.Offset(Walk)*A.Side;
+				A.Lateral=Lane;
 				const FVector2D XY=P+Dir*A.Along+FVector2D(Dir.Y,-Dir.X)*Lane;
 				const double Dist=FVector2D::Distance(XY,FVector2D(View));
 				if (Dist>18500 || (Fresh && Dist<3800)) break;
@@ -339,10 +530,17 @@ struct FMRCityPool
 				Placed=true;break;
 			}
 			if (!Placed) {A.Code=-1;continue;}
+			if (Walk) ConsiderCrossing(G,A);
+			else if (!Fresh) AuditStops(G,A,WasCode,WasS);
 			Draw(A,Walk);
 		}
 	}
 };
+
+AMRGeoWorld::FCityStats AMRGeoWorld::GetCityStats() const
+{
+	return City?City->Stats:FCityStats{};
+}
 
 int32 AMRGeoWorld::VisibleTramSections() const
 {
@@ -375,16 +573,32 @@ void AMRGeoWorld::TickCity(float Dt)
 	City->Elapsed+=Dt;
 	if (City->Elapsed<.05f) return;
 	const FVector View=GetViewLocation();
+	City->Now=GetWorld()->GetTimeSeconds();
+	if (!City->Signals)
+	{
+		// Only use stop lines made for this exact road graph.
+		const auto Loaded_=FMRSignals::Get();
+		if (Loaded_ && Loaded_->GraphPoints==uint32(Graph->Points.Num()) && Loaded_->GraphEdges==uint32(Graph->Edges.Num())) City->Signals=Loaded_;
+	}
+	City->Rider=View;
+	const auto* Ride=PC->GetVehicle();
+	City->RiderVelocity=Ride?Ride->GetActorForwardVector()*Ride->GetSpeedMps()*100.:FVector::ZeroVector;
 	const bool Solo=PC->CanPlaySolo();
 	City->RunTrams(this,View,Solo?FMath::Clamp(Profile->TramFrequency,0,3):0);
 	City->Update(this,*Graph,View,Solo && !PC->TrafficHidden()?FMath::Clamp(Profile->TrafficPercent,0,100)*24/100:0,false);
 	City->Update(this,*Graph,View,Solo?FMath::Clamp(Profile->PedestrianPercent,0,100)*40/100:0,true);
 	City->Flush();
+	int32 Queue=0;
+	for (const auto& A:City->Cars) Queue+=A.Code>=0 && A.Held && A.Speed<30;
+	City->Stats.MaxQueue=FMath::Max(City->Stats.MaxQueue,Queue);
 	City->Report+=City->Elapsed;
 	if (City->Report>=5)
 	{
 		const auto Counts=ActiveCityCounts();
 		UE_LOG(LogTemp,Display,TEXT("City pool: %d cars, %d pedestrians"),Counts.X,Counts.Y);
+		const auto& S=City->Stats;
+		UE_LOG(LogTemp,Display,TEXT("City signals: %d stops at red, %d run, %d passed on green, %d crossed, %d unsafe, most held at once %d, %d heads lit"),
+			S.StopsAtRed,S.RedLightsRun,S.PassedOnGreen,S.Crossed,S.UnsafeCrossings,S.MaxQueue,LitHeads);
 		City->Report=0;
 	}
 	City->Elapsed=0;
