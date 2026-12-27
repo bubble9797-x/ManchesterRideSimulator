@@ -1,3 +1,39 @@
+# Build 15 candidate, 27 December 2026
+
+Branch `ride/menus-friends`, draft pull request 3, game source `4338c3a7`. Production is still Build 14.
+Exact files, release steps and rollback are in `HANDOVER.md`.
+
+## What was tested
+
+| Test | Result |
+|---|---|
+| Simulation, guard off / on | 5,531 / 5,535 checks, 0 failures |
+| Damage, stunts, street, city, phone | 1, 1, 1, 8 and 77 pass |
+| Go tests and vet | pass |
+| Menus with simulated keys, controller buttons and mouse | 45 checks pass |
+| Pictures of every menu page at 1080p | 34 pages, viewed. Map also viewed at 3440 x 1440 |
+| Relay session in Unreal; native host and join | 9 checks pass; pass |
+| Protocol clients: login, stunts, voice, update transfer | pass |
+| Friends with three editor clients | 19 checks pass, including privacy seen by a stranger |
+| Friends with two packaged Shipping clients | request sent and accepted through the menus, stored by the relay |
+| Packaged game: map files, launch, real profile untouched | pass |
+| Offers to builds 1 to 14 by the new relay | pass, right size and SHA-256 |
+| Full download with the Build 3 protocol | pass, SHA-256 matches |
+| Real upgrades from installers 4, 5, 6, 9 to 14 | every game file matches a fresh install, player files kept |
+| Relay swap and rollback on a copy of live data | all 8 accounts kept both ways |
+
+The upgrade test runs the installer's own update code on temporary copies (`Tools/installer/test_upgrade.ps1`).
+The real installer was also run silently into a temporary folder. Two copies of that installed game became friends on a
+throwaway relay, and the uninstaller then removed everything. Medium at 1080p in Piccadilly averages 58.4 fps, the same as before.
+
+## Not tested
+
+- A physical controller, and sound by ear
+- The game from the Build 3 installer: that file is not on this PC. Only its protocol was tested
+- Playit from outside this PC, and the public checksum records. Both need the release
+- Friends with more than three riders
+
+## Earlier notes
 # Build 9 development handoff
 
 ## Completed

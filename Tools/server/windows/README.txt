@@ -28,9 +28,10 @@ a new server, back up its data before replacing anything. An old portable
 server.properties or identity beside the EXE takes priority. To select a
 different data folder explicitly run ManchesterServer.exe -dir "D:\RideData".
 
-Drive By and capacity
-With client build 7, connect and open Multiplayer again. Choose Play Drive By.
-Everyone who joins competes in the same first-to-ten pulse tag round.
+Friends, Drive By and capacity
+Friends and ride-outs need relay 1.3.0 and client build 15. They are kept in
+friends.json beside accounts.json. Back both up together.
+Drive By is solo only and does not run on the server.
 New hosts use max-players=0. Existing hosts can set this in server.properties
 and reload to remove the configured limit. A positive number restores a cap.
 The protocol has 65,535 rider IDs. Bandwidth and host resources limit capacity.

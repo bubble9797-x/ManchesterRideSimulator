@@ -43,7 +43,7 @@ Set a waypoint, open Multiplayer, Ride-outs, and invite your friends. If they ac
 ## Part 3
 
 **How to update**
-Join the Manchester server as usual and accept the update. It is about {SIZE} MB. Your profile, bikes and login are kept. Friends need everyone on Build 15.
+Join the Manchester server as usual and accept the update. It is about 489 MB. Your profile, bikes and login are kept. Friends need everyone on Build 15.
 
 **Good to know**
 - We've only tested the new menus with simulated controller input. Tell us if a button feels wrong

@@ -185,7 +185,7 @@ The mode is fictional: energy tools against drones. No people are targets and no
 - [V] Native host and join: pair
 - [~] Browser interaction: companion self-test only, not driven from the phone by hand
 - [B] Apple Music: see section 5
-- [ ] Update from Build 3 and later to Build 15: needs a Build 15 installer, and its checksum published on main and ride/windows-update, which needs the owner's approval
+- [~] Update from Build 3 and later to Build 15: offers to builds 1 to 14, a full download with the Build 3 protocol and real upgrades from installers 4 to 14 pass on this PC. The public checksum records need the owner's approval
 - [V] Shipping package: commit ba6924a8 compiled, packaged and passed the staged launch check with a disposable profile. A private test package, not an installer
 
 ## 9. Deliverables
@@ -200,6 +200,11 @@ The mode is fictional: energy tools against drones. No people are targets and no
 - [V] 10 Extension notes: `docs/OVERHAUL.md`, `docs/SERVICE.md`
 
 ## Release gate (Build 15)
-- [ ] Shipping client, server and installer built from one commit
-- [ ] Installer, update and checksum tests
+- [V] Shipping client, server and installer built from 4338c3a7
+- [~] Installer, update and checksum tests: all pass except the public records, which are not published yet
 - [ ] Owner's approval to release
+
+## Menus and friends (27 December 2026)
+- [V] All menus redesigned to the V2 designs, every earlier setting kept: 45 checks, 34 pictures (`docs/MENUS.md`)
+- [V] Friends, requests, blocking and ride-outs: Go tests, three editor clients, two packaged clients
+- [B] Physical controller: simulated input only

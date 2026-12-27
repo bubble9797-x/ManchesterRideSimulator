@@ -7,7 +7,7 @@ Updated 27 December 2026. `MASTER_CHECKLIST.md` lists every requirement and its 
 1. **Apple Music**: sign in on the phone's web page with your own account, then check playback with the phone closed.
 2. **A real controller, headphones and a person riding**: sound balance, vibration and feel have not been judged by anyone.
 3. **Target PC**: run `Tools/Measure-Performance.ps1` on the Ryzen 5 5600G / RTX 3060.
-4. **Release**: Build 15 has not been built, numbered or approved.
+4. **Release**: the Build 15 candidate is ready and tested. It needs your approval. See `HANDOVER.md`.
 
 ## Known issues
 
@@ -27,7 +27,7 @@ A corner shop on a terrace, the Tyres row in the condition menu, and the Drive B
 
 ## Next engineering steps
 
-1. Shipping client from the release commit. A private package of ba6924a8 passed the staged check.
-2. Windows and Linux servers, installer, checksum files, and update tests from Build 3 upward.
+1. After approval, the release steps in `HANDOVER.md`.
+2. A Linux build of relay 1.3.0, if anyone hosts on Linux.
 3. Long ride for memory growth, and measurements in rain and at night.
 4. Cooperative use of the bus bays, if wanted.
