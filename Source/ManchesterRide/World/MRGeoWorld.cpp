@@ -8,6 +8,7 @@
 #include "World/MRSignals.h"
 #include "World/MRSigns.h"
 #include "Components/TextRenderComponent.h"
+#include "World/MRCitySpots.h"
 #include "World/MRWorldEnvironment.h"
 #include "Core/MRSaveGame.h"
 #include "Core/MRPlayerController.h"
@@ -1581,6 +1582,8 @@ namespace GeoBuild
 		for (const FVector2D& P : Pts) { const FVector2f F(P); L.Pts.Add(F); L.Bounds += F; }
 	}
 
+#include "World/MRDirtTrails.inl"
+
 	struct FStreetDetails
 	{
 		enum EKind { Hump, Bump, Cushion, Cover, Drain, Bollard };
@@ -1805,7 +1808,7 @@ namespace GeoBuild
 				else if (Kind == TEXT("quarry")) { Ar.Group = Gravel; Ar.Priority = 3; }
 				else if (Kind == TEXT("farmland")) { Ar.Group = Grass; Ar.Priority = 2; }
 				else if (Kind == TEXT("industrial") || Kind == TEXT("retail")) { Ar.Group = Paving; Ar.Priority = 1; }
-				else continue; // residential etc. keep the ground colour
+				else continue; // residential etc. keep the default ground
 				Ar.Ring = ReadPts(A->GetArrayField(TEXT("ring")));
 				if (Ar.Ring.Num() < 3) continue;
 				Ar.Bounds = FBox2D(Ar.Ring);
@@ -1832,7 +1835,8 @@ namespace GeoBuild
 			auto GroupAt = [&](const FVector& Q)
 			{
 				for (const FArea& Ar : AreaList) if (InRing(Ar.Ring, Ar.Bounds, FVector2D(Q))) return Ar.Group;
-				return static_cast<int32>(Ground);
+				// Flagstones belong to the city centre. Everywhere else open ground is gardens, verges and moor.
+				return static_cast<int32>(FVector2D(Q).SizeSquared() < FMath::Square(190000.0) ? Ground : Grass);
 			};
 			// Squares an outline passes through are cut along it. New points stay on the original flat
 			// triangle, so the surface keeps its shape and still meets the next cell.
@@ -1902,7 +1906,8 @@ namespace GeoBuild
 		// First pass: where every carriageway is, so kerbs can drop at junctions and nothing solid
 		// (bridge piers, lamp posts, street furniture) is ever built in a road.
 		FSegGrid Carriage;
-		TArray<TPair<FVector2D,FVector2D>> Lots;
+		struct FLot { FVector2D Edge, Along, Out; bool bHomes; }; // a point on the kerb line, and the way a house there would face
+		TArray<FLot> Lots;
 		TArray<FBox2D> Occupied;
 		TArray<FVector2D> ThroughSamples; // every 3 m along public streets (not service roads): buildings on these get a passage
 		if (Root->TryGetArrayField(TEXT("roads"), Roads))
@@ -1925,18 +1930,25 @@ namespace GeoBuild
 				const TArray<TSharedPtr<FJsonValue>>& PtsJson = R->GetArrayField(TEXT("pts"));
 				if (ReadDeckZ(PtsJson).Num() > 0) continue; // bridge decks are above all this
 				const TArray<FVector2D> Pts = ReadPts(PtsJson);
+				if (Kind == TEXT("residential") || Kind == TEXT("minor"))
+				{
+					// Every 1.5 m along the whole street, bends included. The builder below picks the spacing.
+					double Left = 600.0;
+					for (int32 i = 0; i + 1 < Pts.Num(); ++i)
+					{
+						const double Length = FVector2D::Distance(Pts[i], Pts[i + 1]);
+						const FVector2D Axis = (Pts[i + 1] - Pts[i]).GetSafeNormal(), Side(-Axis.Y, Axis.X);
+						for (; Left < Length; Left += 150.0)
+							for (const double Sign : { -1.0, 1.0 })
+								Lots.Add({ Pts[i] + Axis * Left + Side * (Sign * Width * 50.0), Axis, Side * Sign, Kind == TEXT("residential") });
+						Left -= Length;
+					}
+				}
 				const bool bThrough = Kind == TEXT("major") || Kind == TEXT("minor") || Kind == TEXT("residential") || Kind == TEXT("cycleway");
 				for (int32 i = 0; i + 1 < Pts.Num(); ++i)
 				{
 					Carriage.Add({ Pts[i], Pts[i + 1], static_cast<float>(Width) * 50.f, 0.f });
-					if (Kind == TEXT("residential"))
-					{
-						const FVector2D Axis = (Pts[i+1]-Pts[i]).GetSafeNormal();
-						const FVector2D Side(-Axis.Y,Axis.X);
-						for (double Along=600; Along<FVector2D::Distance(Pts[i],Pts[i+1]); Along+=1450)
-							for (double Sign : {-1.,1.})
-								Lots.Emplace(Pts[i]+Axis*Along+Side*(Sign*(Width*50+920)),Axis);
-					}
+
 					if (!bThrough) continue;
 					const int32 N = FMath::Max(1, FMath::CeilToInt(FVector2D::Distance(Pts[i], Pts[i + 1]) / 300.0));
 					for (int32 k = 0; k < N; ++k) ThroughSamples.Add(FMath::Lerp(Pts[i], Pts[i + 1], static_cast<double>(k) / N));
@@ -2067,7 +2079,8 @@ namespace GeoBuild
 					R->TryGetBoolField(TEXT("oneway"), bOneway);
 					const float MZ = Z + 3.f;
 					double Way=0;
-					if (BusLanes && Pts.Num()>=2 && Width>=6 && R->TryGetNumberField(TEXT("id"),Way))
+					const bool bWay=R->TryGetNumberField(TEXT("id"),Way);
+					if (BusLanes && Pts.Num()>=2 && Width>=6 && bWay)
 					{
 						const int32 Side=BusLanes->FindRef(int64(Way));
 						if (Side)
@@ -2077,6 +2090,27 @@ namespace GeoBuild
 							Ribbon(Secs[MarkWhite],OffsetLine(Pts,Side*(HalfW-W)),Deck,.24f,MZ,T);
 							++LaneCount;
 						}
+					}
+					// Unmapped lanes follow the road's size, so every district has them: bus lanes on wide town
+					// roads, advisory cycle lanes on ordinary main roads. A whole road gets the same answer in every cell.
+					if (!BusLanes || !BusLanes->Contains(int64(Way)))
+					{
+						const float Turn = Hash01(double(int64(Way) % 100003), double(int64(Way) % 7919), 91);
+						const bool bTown = Kind == TEXT("major") && Cls != TEXT("motorway") && Cls != TEXT("motorway_link") && Pts.Num() >= 2 && !NoPavement(Pts[0]);
+						if (bTown && Width >= 13.0 && Turn < 0.55f)
+						{
+							Ribbon(Secs[MarkBus], OffsetLine(Pts, -(HalfW - 150.0)), Deck, 3.f, Z + 1.f, T);
+							Ribbon(Secs[MarkWhite], OffsetLine(Pts, -(HalfW - 300.0)), Deck, .24f, MZ, T);
+							++LaneCount;
+						}
+						else if ((bTown || Kind == TEXT("minor")) && Width >= 7.0 && Width < 13.0 && Turn < 0.6f)
+							for (const double Side : { -1.0, 1.0 })
+							{
+								if (bOneway && Side > 0.0) continue;
+								Ribbon(Secs[CycleLane], OffsetLine(Pts, Side * (HalfW - 75.0)), Deck, 1.4f, Z + 1.f, T);
+								Dashes(OffsetLine(Pts, Side * (HalfW - 150.0)), Deck, 300.0, 200.0, [&](const TArray<FVector2D>& Sub, const TArray<float>& SubZ) { Ribbon(Secs[MarkWhite], Sub, SubZ, .1f, MZ, T); });
+								++LaneCount;
+							}
 					}
 					if (!bOneway && Lanes >= 2.0)
 						Dashes(Pts, Deck, G == MajorRoad ? 600.0 : 400.0, G == MajorRoad ? 900.0 : 500.0,
@@ -2138,6 +2172,7 @@ namespace GeoBuild
 				// Street lighting along roads OSM tags as lit (the lamp nodes themselves are sparse).
 				bool bLit = false;
 				R->TryGetBoolField(TEXT("lit"), bLit);
+				bLit |= Kind == TEXT("residential") || ((Kind == TEXT("major") || Kind == TEXT("minor")) && Pts.Num() && !NoPavement(Pts[Pts.Num() / 2]) && Cls != TEXT("motorway") && Cls != TEXT("trunk")); // untagged streets
 				if (bLit && (G == MajorRoad || G == MinorRoad) && Deck.Num() == 0)
 				{
 					int32 k = 0;
@@ -2320,28 +2355,76 @@ namespace GeoBuild
 			}
 		}
 
-		for (const auto& Lot : Lots)
+		// Streets whose houses nobody has mapped get plausible ones: a third of the county's home streets.
+		// Mapped estates are left alone, so real gaps between real houses stay gaps.
 		{
-			const FVector2D C = Lot.Key;
-			const FVector2D Local = C-FVector2D(Cell.X,Cell.Y)*CellSizeCm;
-			if (Local.X<700 || Local.Y<700 || Local.X>CellSizeCm-700 || Local.Y>CellSizeCm-700 ||
-				NoPavement(C) || Carriage.Clearance(C)<650) continue;
-			const FBox2D Bounds(C-FVector2D(615,615),C+FVector2D(615,615));
-			if (Occupied.ContainsByPredicate([&](const FBox2D& B){return Bounds.Intersect(B);})) continue;
-			const FVector2D A=Lot.Value*370., B=FVector2D(-Lot.Value.Y,Lot.Value.X)*440.;
-			TArray<FVector2D> Outline{C-A-B,C+A-B,C+A+B,C-A+B};
-			const float Z=GroundAt(T,C.X,C.Y);
-			if (Outline.ContainsByPredicate([&](const FVector2D& Q){return NoPavement(Q) || FMath::Abs(GroundAt(T,Q.X,Q.Y)-Z)>95;})) continue;
-			Occupied.Add(Bounds);
-			const float Shade=Hash01(C.X,C.Y,23);
-			const float Top=Z+540+Shade*70;
-			Extrude(Secs[Brick],Outline,Z-120,Top);
-			PitchedRoof(Secs[Brick],Outline,Top,Shade<0.35f);
-			PaintNewVerts(Secs[Brick],BuildingColour(Brick,TEXT("semi"),Shade),false);
-			Outline.Add(C-A-B);
-			AddMapLine(MapLines,Outline,AMRGeoWorld::EMapLine::Building);
+			TArray<FVector2D> Mapped;
+			for (const FBox2D& B : Occupied) Mapped.Add(B.GetCenter());
+			auto Open = [&](const FVector2D& P) // ground a house could stand on
+			{
+				for (const FArea& Ar : AreaList) if (InRing(Ar.Ring, Ar.Bounds, P)) return false;
+				return !InStadium(P);
+			};
+			const FVector2D Corner = FVector2D(Cell.X, Cell.Y) * CellSizeCm;
+			int32 Homes = 0;
+			for (const FLot& Lot : Lots)
+			{
+				if (Homes >= 260) break;
+				if (Lot.Edge.SizeSquared() < FMath::Square(200000.0)) continue; // the city centre is fully mapped: its gaps are real
+				// One kind of house per 120 m block, the way an estate is built.
+				const double Bx = FMath::FloorToDouble(Lot.Edge.X / 12000.0), By = FMath::FloorToDouble(Lot.Edge.Y / 12000.0);
+				const float Pick = Hash01(Bx, By, 81), Far = FMath::Clamp(float(Lot.Edge.Size() / 1200000.0), 0.f, 1.f);
+				const int32 Type = Pick < 0.42f - 0.3f * Far ? 0 : Pick < 0.82f - 0.12f * Far ? 1 : Pick < 0.95f ? 2 : 3; // terrace, semi, detached, bungalow
+				if (!Lot.bHomes && Pick > 0.6f) continue; // through roads are built up only in part
+				static const double HalfX[4] = { 1080.0, 640.0, 470.0, 560.0 }, HalfY[4] = { 420.0, 440.0, 450.0, 430.0 }, Set[4] = { 430.0, 760.0, 900.0, 820.0 }, Gap[4] = { 60.0, 190.0, 260.0, 300.0 }, High[4] = { 580.0, 560.0, 570.0, 290.0 };
+				const double Hx = HalfX[Type], Hy = HalfY[Type];
+				const FVector2D C = Lot.Edge + Lot.Out * (Set[Type] + Hy), Local = C - Corner;
+				const double Rim = Hx + 120.0;
+				if (Local.X < Rim || Local.Y < Rim || Local.X > CellSizeCm - Rim || Local.Y > CellSizeCm - Rim) continue;
+				const FVector2D A = Lot.Along * Hx, B = Lot.Out * Hy;
+				TArray<FVector2D> Outline{ C - A - B, C + A - B, C + A + B, C - A + B };
+				// Clearance is capped at FSegGrid::Reach (4 m), so every limit here has to stay below that.
+				if (Carriage.Clearance(C) < 380.0 || Outline.ContainsByPredicate([&](const FVector2D& Q) { return Carriage.Clearance(Q) < 230.0 || !Open(Q); }) || !Open(C)) continue;
+				FBox2D Bounds(Outline);
+				Bounds = Bounds.ExpandBy(Gap[Type]);
+				if (Occupied.ContainsByPredicate([&](const FBox2D& O) { return Bounds.Intersect(O); })) continue;
+				int32 Near = 0;
+				for (const FVector2D& M : Mapped) if (FVector2D::DistSquared(M, C) < FMath::Square(4500.0) && ++Near >= 5) break;
+				if (Near >= 5) continue;
+				float Low = TNumericLimits<float>::Max(), Up = -Low;
+				for (const FVector2D& Q : Outline) { const float Z = GroundAt(T, Q.X, Q.Y); Low = FMath::Min(Low, Z); Up = FMath::Max(Up, Z); }
+				if (Up - Low > 190.f) continue; // too steep
+				Occupied.Add(Bounds);
+				Footprints.Emplace(FBox2D(Outline), Outline);
+				const float Shade = Hash01(Bx, By, 23) * 0.7f + Hash01(C.X, C.Y, 23) * 0.3f, Top = Up + High[Type] + 40.f * Shade;
+				const TCHAR* Style = Type == 0 ? TEXT("terraced") : Type == 1 ? TEXT("semi") : Type == 2 ? TEXT("detached") : TEXT("bungalow");
+				Extrude(Secs[Brick], Outline, Low - 100.f, Top);
+				PitchedRoof(Secs[Brick], Outline, Top, Type != 0 && Hash01(Bx, By, 24) < 0.45f);
+				PaintNewVerts(Secs[Brick], BuildingColour(Brick, Style, Shade), Hash01(Bx, By, 25) < (Type ? 0.5f : 0.2f));
+				if (Type != 3 && FrontBoxes < MaxFrontBoxes)
+					FrontBoxes += StreetFront(Secs, T, Outline, Type == 0 ? EFront::Terrace : EFront::Semi, Top, Carriage, MaxFrontBoxes - FrontBoxes, FMath::Min(Rich, 0.6f), FloorHeight(Brick));
+				// A drive or front path, and a fence round the back garden where nothing is in its way.
+				const double PathAt = Type == 0 ? 0.0 : Hx + (Type == 1 ? 20.0 : 90.0);
+				const FVector2D FrontP = C - B + Lot.Along * PathAt, Kerb = Lot.Edge + Lot.Along * PathAt + Lot.Out * 40.0;
+				if (Type != 0) Ribbon(Secs[Paving], { Kerb, FrontP + Lot.Out * (Hy * 1.2) }, {}, 2.7f, 3.f, T);
+				const FVector2D Yard = Lot.Out * (Type == 0 ? 620.0 : 1050.0), Wide = Lot.Along * (Hx + (Type == 0 ? 0.0 : Gap[Type] * 0.5));
+				const FVector2D Garden[4] = { C + B - Wide, C + B - Wide + Yard, C + B + Wide + Yard, C + B + Wide };
+				bool bYard = true;
+				for (const FVector2D& Q : Garden) bYard &= Carriage.Clearance(Q) > 260.0 && Open(Q);
+				for (int32 k = 0; k < Occupied.Num() && bYard; ++k) bYard = Occupied[k] == Bounds || !Occupied[k].Intersect(FBox2D({ Garden[1], Garden[2], (Garden[0] + Garden[1]) * 0.5, (Garden[2] + Garden[3]) * 0.5 }));
+				if (bYard)
+					for (int32 k = 0; k < 3; ++k)
+					{
+						const FVector U = At3(T, Garden[k], 0.f), W = At3(T, Garden[k + 1], 0.f);
+						MRMeshKit::Bar(Secs[Type == 0 ? PropBrick : Bark], U + FVector(0, 0, 72), W + FVector(0, 0, 72), Type == 0 ? 11.f : 4.f, 165.f);
+					}
+				const FVector2D First = Outline[0];
+				Outline.Add(First);
+				AddMapLine(MapLines, Outline, AMRGeoWorld::EMapLine::Building);
+				++Homes;
+			}
+			if (Homes) UE_LOG(LogManchesterRide, Log, TEXT("Filled cell %d,%d: %d homes beside %d mapped buildings"), Cell.X, Cell.Y, Homes, Mapped.Num());
 		}
-
 		const bool Race = Cell==FIntPoint(-120,-11);
 		if (Race || Cell==FIntPoint(84,-30))
 		{
@@ -2435,6 +2518,7 @@ namespace GeoBuild
 					}
 					Trail(Line,Heights,Flat,1100.);
 				}
+				FDirtTrails{ Secs, T, Hub, MapLines }.Build();
 				// Gravel staging area and return paths around the retained skate plaza.
 				for(double X : {-26600.,3600.})
 					Ribbon(Secs[Gravel],{Hub+FVector2D(X,-8850),Hub+FVector2D(X,8850)}, {},14.f,6.f,T);
@@ -2876,6 +2960,7 @@ bool AMRGeoWorld::HasGeoData()
 void AMRGeoWorld::BeginPlay()
 {
 	Super::BeginPlay();
+	if (!IsRunningDedicatedServer()) GetWorld()->SpawnActor<AMRCitySpots>();
 	bAlive = MakeShared<TAtomic<bool>>(true);
 	Ready = MakeShared<FReadyQueue>();
 	GConfig->GetBool(TEXT("/Script/ManchesterRide.MRGeoWorld"), TEXT("bFlipWinding"), GeoBuild::GFlipWinding, GGameIni);
