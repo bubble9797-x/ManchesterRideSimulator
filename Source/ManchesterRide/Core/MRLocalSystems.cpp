@@ -551,9 +551,50 @@ void AMRPlayerController::CheckLocalRelay()
 void AMRPlayerController::CheckCityTraffic()
 {
 	auto* P=GetProfile();
-	const auto* Geo=AMRGeoWorld::Find(this);
+	auto* Geo=AMRGeoWorld::Find(this);
 	if (!P || !Geo || CheckPhase<0) return;
 	P->TrafficPercent=P->PedestrianPercent=100;
+	// The simulated clock runs many times faster than disk and worker threads. Without this the
+	// observation window can pass before any road is loaded.
+	if (!bCheckSettled)
+	{
+		if (!Geo->SettleStreaming(120))
+		{
+			UE_LOG(LogTemp,Error,TEXT("CityCheck FAIL streaming did not settle"));
+			CheckPhase=-1;
+			return;
+		}
+		bCheckSettled=true;
+	}
+	if(FParse::Param(FCommandLine::Get(),TEXT("MRStreetCheck")))
+	{
+		if(GetWorld()->GetTimeSeconds()<22) return;
+		CheckPhase=-1;
+		// Sherratt Street. Check the actual cooked road collision against bare terrain.
+		const auto Terrain=AMRGeoWorld::GetTerrain();
+		const FVector2D Centre(100449,-73237);
+		const FVector2D Along=FVector2D(401,842).GetSafeNormal();
+		auto Sample=[&](double Distance)
+		{
+			const FVector2D XY=Centre+Along*Distance;
+			const FVector Base(XY,Terrain?Terrain->GroundZ(XY.X,XY.Y):0.f);
+			FHitResult Hit;
+			FCollisionQueryParams Query(SCENE_QUERY_STAT(MRStreetCheck),true,GetVehicle());
+			if(!GetWorld()->LineTraceSingleByChannel(Hit,Base+FVector(0,0,65),Base-FVector(0,0,15),ECC_Visibility,Query)
+				|| !Hit.GetComponent() || !Hit.GetComponent()->ComponentHasTag(TEXT("MRGroundLayer"))) return -1000.;
+			return Hit.ImpactPoint.Z-Base.Z;
+		};
+		const double Crest=Sample(0),Shoulder=Sample(90),Flat=Sample(230);
+		if(Flat>5 && Crest-Flat>4 && Crest-Flat<10 && Shoulder>Flat && Shoulder<Crest)
+		{
+			UE_LOG(LogTemp,Display,TEXT("StreetCheck PASS Sherratt heights %.2f %.2f %.2f cm"),Flat,Shoulder,Crest);
+		}
+		else
+		{
+			UE_LOG(LogTemp,Error,TEXT("StreetCheck FAIL Sherratt heights %.2f %.2f %.2f cm"),Flat,Shoulder,Crest);
+		}
+		return;
+	}
 	if (FParse::Param(FCommandLine::Get(),TEXT("MRCityShot")))
 	{
 		// Pictures only, for checking by eye. Combine with -ViewCam.

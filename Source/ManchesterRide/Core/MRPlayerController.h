@@ -202,6 +202,7 @@ private:
 	void CheckLocalRelay();
 	void CheckCityTraffic();
 	int32 CheckPhase=0;
+	bool bCheckSettled=false;
 	void TickLocalSystems(float Dt);
 	void BuildLocalMenu();
 	bool LocalKey(const FKey& Key);

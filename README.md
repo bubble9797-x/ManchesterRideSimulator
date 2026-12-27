@@ -1,5 +1,23 @@
 # Manchester Riding Simulator
 
+## Offline city development branch
+
+This is work in progress based on Build 14. Do not distribute the QA package as an update.
+See [the service guide](docs/SERVICE.md), [street data import](Tools/geo_pipeline/README.md)
+and [outstanding work](docs/OVERHAUL-NEXT.md).
+
+On Windows with UE 5.5.4 installed, run `Tools\build_editor.bat` from the repository root.
+Open ManchesterRide.uproject and play in standalone mode. For regression testing,
+run `.\Tools\Test-OfflineOverhaul.ps1` in PowerShell. It needs MSVC, Unreal and Go
+and creates disposable local profiles. Use `-SkipRelay` to omit the loopback server.
+Use `Tools\package_game.bat` for Shipping and
+`.\Tools\Test-StagedCity.ps1 -Archive Saved\Package\Windows -Launch` to verify that build.
+
+Park and press **P** for the phone. **N** and **L** control the selected radio or send
+system media commands. Apple Music opens externally. **F5** opens the offline trainer
+with drift, balance and landing options. **Rider condition & repairs** shows side wear
+and routes to a service stop. Repairs restore the original mesh and handling.
+
 ## Build 9 · Tricks & Stunts
 
 Hold **B** or the controller **View / Back** button. Point with the mouse or right stick and release to select. Pick **Next page** and reopen to browse the next ten poses. Tap the wheel binding with the stick centred to cancel. Hold **1–6** for one hand, no hands, knee knock, seat stand, bar stand or Superman. Release the key to return to riding.

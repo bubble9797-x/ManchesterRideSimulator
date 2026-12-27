@@ -90,3 +90,27 @@ Regenerate transit.json after changing routes.bin or the road cells. The importe
 matches directed segments and reserves a side only for fully matched edges.
 MRCityPool checks geometry before using edge IDs. Mixed or ambiguous edges
 can retain markings without routing restrictions. No time-of-day rules are inferred.
+
+### Street furniture and traffic calming
+
+Use the same Greater Manchester OSM PBF as the other layers. From the project root,
+choose an unused intermediate filename. The transport export refuses to overwrite it.
+
+~~~powershell
+node Tools/geo_pipeline/pbf_to_tiles.mjs Saved/greater-manchester-latest.osm.pbf --transport Saved/roadsQA.geojson
+node Tools/geo_pipeline/make_street_details.mjs Saved/roadsQA.geojson
+node Tools/geo_pipeline/make_street_details.mjs Saved/roadsQA.geojson --check
+~~~
+
+The final file stores only projected centimetre coordinates and numeric classes
+for point features in available cells. Keep the version and class order in sync
+with FStreetDetails in MRGeoWorld.cpp. The source is © OpenStreetMap contributors
+under ODbL 1.0. Preserve the attribution and provide the derived data on distribution.
+
+At stream time each 256 m cell selects its own points. Posts need 35 cm road
+clearance. Ironwork needs space inside the road and has no collision. Raised
+asphalt uses the existing ground collision layer, skips bridges and tunnels and
+requires a centreline within 80 cm. Shapes and heights are game approximations.
+The imported point count is an upper bound, not the number visible in game.
+Use -MRCityCheck -MRStreetCheck -NoMenu -StartLatLon=53.485864,-2.229647
+with a fresh -UserDir and run at least 25 game seconds for the Sherratt Street probe.

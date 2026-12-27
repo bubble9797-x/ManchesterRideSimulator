@@ -2,6 +2,11 @@
 
 ## Unreleased — offline city branch
 
+- Added directional motorcycle wear, deforming body panels and fittings, and a repair path that restores original geometry. Heavy damage can show mist and fluid drops. Effect intensity also controls these visuals.
+- Added offline drift under power and stunt balance and landing assistance to the trainer. Overrides clear on multiplayer entry.
+- Added a phone case, camera blend and right-hand pose. Phone notifications share the footer. The screen still uses the HUD and the browser runs in its own window.
+- Added a streamed street detail layer for speed humps, bumps, cushions, bollards, drain grates and manhole covers.
+
 - Added four raised platform footprints along the central tram shuttle and two scheduled stops per direction. Existing one-stop data remains readable.
 - Added red bus lanes with white boundaries. On 471 matched route edges, traffic accounts for lane reservations at spawn and when choosing its next road. Pedestrians now approach corners before crossing.
 - Added separate recovery timers for five estimated impact regions. Jacket dirt persists until washed, independently of healing. Fixed repeated application of the walking penalty when trainer support is compiled out.

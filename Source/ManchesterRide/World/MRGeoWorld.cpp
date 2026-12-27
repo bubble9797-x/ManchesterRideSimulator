@@ -4,6 +4,7 @@
 #include "RideSimTypes.h"
 #include "GeoProjection.h"
 #include "Vehicles/MRVehicleMeshBuilder.h"
+#include "World/MRRouter.h"
 #include "World/MRSignals.h"
 #include "World/MRSigns.h"
 #include "Components/TextRenderComponent.h"
@@ -38,7 +39,7 @@ namespace GeoBuild
 	enum EGroup : int32
 	{
 		Ground, MajorRoad, MinorRoad, Paving, CycleLane, Cobbles, Gravel, DirtPath, Grass, Woodland, Water, Rail,
-		MarkWhite, MarkBus, MarkYellow,                         // road markings (no collision, no shadow)
+		Ironwork, MarkWhite, MarkBus, MarkYellow,               // road details (no collision, no shadow)
 		Foliage, Bark, PropMetal, PropRed, PropGlass, LampHead, // trees and street furniture (cast shadows)
 		PropBrick, PropConcrete, PropBlue, PropWhite,            // viaduct piers, bridge piers, landmark/stadium parts
 		Brick, Stone, Glass, Industrial, Count
@@ -58,6 +59,7 @@ namespace GeoBuild
 		{ FLinearColor(0.05f, 0.065f, 0.03f), ESurface::ForestTrail, true },// Woodland floor (leaf litter)
 		{ FLinearColor(0.02f, 0.06f, 0.09f), ESurface::Mud, true },        // Water (painted ground / river ribbons; solid + low grip, never a hole)
 		{ FLinearColor(0.12f, 0.10f, 0.09f), ESurface::Gravel, true },     // Rail / tram ballast
+		{ FLinearColor(0.065f,0.07f,0.078f), ESurface::Asphalt, false }, // Ironwork
 		{ FLinearColor(0.75f, 0.75f, 0.72f), ESurface::Asphalt, false },   // MarkWhite (centre/edge lines, zebra)
 		{ FLinearColor(0.32f, 0.055f, 0.035f), ESurface::Asphalt, false }, // MarkBus
 		{ FLinearColor(0.75f, 0.55f, 0.05f), ESurface::Asphalt, false },   // MarkYellow (double yellows)
@@ -1197,6 +1199,117 @@ namespace GeoBuild
 		for (const FVector2D& P : Pts) { const FVector2f F(P); L.Pts.Add(F); L.Bounds += F; }
 	}
 
+	struct FStreetDetails
+	{
+		enum EKind { Hump, Bump, Cushion, Cover, Drain, Bollard };
+		struct FPoint { FVector2D P; EKind Type; };
+		TMap<FIntPoint,TArray<FPoint>> Cells;
+		FStreetDetails()
+		{
+			FString Text;
+			TSharedPtr<FJsonObject> Data;
+			const TArray<TSharedPtr<FJsonValue>>* Points=nullptr;
+			double Version=0;
+			if(!FFileHelper::LoadFileToString(Text,*FPaths::Combine(AMRGeoWorld::GeoDataDir(),TEXT("street_details.json"))) ||
+				!FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Text),Data) || !Data ||
+				!Data->TryGetNumberField(TEXT("version"),Version) || Version!=1 ||
+				!Data->TryGetArrayField(TEXT("points"),Points)) return;
+			for(const auto& Item:*Points)
+			{
+				const TArray<TSharedPtr<FJsonValue>>* Fields=nullptr;
+				double X,Y,K;
+				if(!Item->TryGetArray(Fields) || Fields->Num()!=3 || !(*Fields)[0]->TryGetNumber(X) ||
+					!(*Fields)[1]->TryGetNumber(Y) || !(*Fields)[2]->TryGetNumber(K) ||
+					K<0 || K>double(Bollard) || K!=int32(K) || FMath::Abs(X)>1.e7 || FMath::Abs(Y)>1.e7) continue;
+				Cells.FindOrAdd(FIntPoint(FMath::FloorToInt(X/25600.),FMath::FloorToInt(Y/25600.))).Add(FPoint{{X,Y},EKind(int32(K))});
+			}
+		}
+
+		// Taper end and side slopes to the road, with no vertical collision faces.
+		static void Raise(FSec* Secs,const FMRTerrain* T,FVector2D C,FVector2D Along,float Z,double Half,EKind Kind)
+		{
+			const FVector2D Across(-Along.Y,Along.X);
+			const double Run=Kind==Bump?85.:Kind==Hump?185.:140.;
+			const double Rise=Kind==Bump?5.:7.;
+			auto Point=[&](double U,double V,float Lift)
+			{
+				const double Side=FMath::Clamp((Half-FMath::Abs(V))/FMath::Min(30.,Half*.4),0.,1.);
+				return At3(T,C+Along*(Run*U)+Across*V,Z+Lift+float(Rise*.5*(1+FMath::Cos(UE_DOUBLE_PI*U))*Side));
+			};
+			const double Inner=Half-FMath::Min(30.,Half*.4);
+			const double Offsets[]={-Half,-Inner,Inner,Half};
+			for(int I=0;I<12;++I)
+			{
+				const double U=I/6.-1, V=(I+1)/6.-1;
+				for(int J=0;J<3;++J)
+				{
+					const FVector A=Point(U,Offsets[J],0), B=Point(V,Offsets[J],0);
+					const FVector D=Point(U,Offsets[J+1],0), E=Point(V,Offsets[J+1],0);
+					Tri(Secs[MinorRoad],A,B,E,FVector::UpVector);
+					Tri(Secs[MinorRoad],A,E,D,FVector::UpVector);
+				}
+			}
+			for(double Direction:{-1.,1.})
+			for(double Side:{-1.,1.})
+			for(int I=0;I<4;++I)
+			{
+				auto Stripe=[&](double F,double Width){return Point(Direction*(.14+.62*F),Side*(F*FMath::Min(Inner-8.,46.)+Width),1.8f);};
+				const double U=I*.25,V=U+.25;
+				Tri(Secs[MarkWhite],Stripe(U,-4),Stripe(U,4),Stripe(V,4),FVector::UpVector);
+				Tri(Secs[MarkWhite],Stripe(U,-4),Stripe(V,4),Stripe(V,-4),FVector::UpVector);
+			}
+		}
+
+		void Build(FIntPoint Cell,FSec* Secs,const FMRTerrain* T,const TArray<FRoadSeg>& Streets,const FSegGrid& Carriage) const
+		{
+			const auto* Entries=Cells.Find(Cell);
+			if(!Entries) return;
+			using namespace MRMeshKit;
+			int32 Raised=0,Posts=0,Metal=0;
+			for(const auto& Item:*Entries)
+			{
+				const FVector2D P=Item.P;
+				if(Item.Type==Bollard)
+				{
+					if(Carriage.Clearance(P)<35) continue;
+					const FVector Base=At3(T,P,-5);
+					Tube(Secs[PropMetal],Base,Base+FVector(0,0,112),9,7,8,true);
+					Tube(Secs[PropWhite],Base+FVector(0,0,89),Base+FVector(0,0,101),8,8,8,false);
+					++Posts;
+					continue;
+				}
+				FVector2D Along,C;
+				const FRoadSeg* S=nullptr;
+				if(!NearestRoad(Streets,P,900.,Along,C,S) || Along.IsNearlyZero()) continue;
+				const double Distance=FVector2D::Distance(P,C);
+				const FVector2D Across(-Along.Y,Along.X);
+				if(Item.Type==Drain || Item.Type==Cover)
+				{
+					if(Distance>S->HalfW-25.) continue;
+					const FVector Centre=At3(T,P,S->Z+1.7f);
+					if(Item.Type==Cover)
+					{
+						Disc(Secs[Ironwork],Centre,FVector::UpVector,0,31,1,18);
+						Disc(Secs[Ironwork],Centre+FVector(0,0,1),FVector::UpVector,26,30,1,18);
+					}
+					const FQuat Q=FVector(Along,0).Rotation().Quaternion();
+					for(int J=-3;J<=3;++J)
+						Box(Secs[Ironwork],Centre+FVector(Along,0)*(J*5.)+FVector(0,0,1),Q,FVector(1.5,18,.75));
+					++Metal;
+					continue;
+				}
+				if(Distance>80 || S->HalfW<140 || S->HalfW>630) continue;
+				if(Item.Type==Cushion && S->HalfW>=210)
+				{
+					for(double Side:{-1.,1.}) Raise(Secs,T,C+Across*(Side*S->HalfW*.5),Along,S->Z,FMath::Min(90.,S->HalfW*.4),Item.Type);
+				}
+				else Raise(Secs,T,C,Along,S->Z,S->HalfW-25.,Item.Type);
+				++Raised;
+			}
+			if(Raised+Posts+Metal) UE_LOG(LogManchesterRide,Verbose,TEXT("Road detail %d,%d raised=%d posts=%d iron=%d"),Cell.X,Cell.Y,Raised,Posts,Metal);
+		}
+	};
+
 	struct FTransitOverlay
 	{
 		TMap<FIntPoint,TMap<int64,int32>> Lanes;
@@ -1335,6 +1448,7 @@ namespace GeoBuild
 				}
 		}
 		TArray<FRoadSeg> RoadSegs;
+		TArray<FRoadSeg> StreetDecks;
 		TArray<TPair<FVector2D, FVector2D>> LampSpots; // position, direction towards the road
 		const TArray<TSharedPtr<FJsonValue>>* Roads;
 		// First pass: where every carriageway is, so kerbs can drop at junctions and nothing solid
@@ -1443,6 +1557,10 @@ namespace GeoBuild
 				}
 				if (G == MajorRoad || G == MinorRoad || G == Paving || G == CycleLane || G == Cobbles)
 					for (int32 i = 0; i + 1 < Pts.Num(); ++i) RoadSegs.Add({ Pts[i], Pts[i + 1], HalfW, Z });
+				bool bBridge=false;
+				R->TryGetBoolField(TEXT("bridge"),bBridge);
+				if((G==MajorRoad || G==MinorRoad || G==Cobbles) && Deck.IsEmpty() && !bBridge)
+					for(int32 I=1;I<Pts.Num();++I) StreetDecks.Add({Pts[I-1],Pts[I],HalfW,Z});
 				// Streets get raised pavements with kerbs on both sides.
 				if ((G == MajorRoad || G == MinorRoad) && Deck.Num() == 0 && Width >= 4.5
 					&& (Kind == TEXT("major") || Kind == TEXT("minor") || Kind == TEXT("residential")))
@@ -1872,6 +1990,8 @@ namespace GeoBuild
 				}
 			}
 		}
+		static const FStreetDetails Details;
+		Details.Build(Cell,Secs,T,StreetDecks,Carriage);
 		auto SignalControlled = [&](const FVector2D& P)
 		{
 			if (!Signals) return false;
@@ -2198,7 +2318,7 @@ void AMRGeoWorld::BeginPlay()
 		}
 		else
 		{
-			const bool bMetal = G == PropMetal;
+			const bool bMetal = G == PropMetal || G == Ironwork;
 			MID->SetScalarParameterValue(TEXT("Metallic"), bMetal ? 0.6f : 0.f);
 			MID->SetScalarParameterValue(TEXT("Roughness"), G == PropGlass ? 0.05f : G == PropRed ? 0.35f : bMetal ? 0.45f : G <= MarkYellow ? 0.6f : 0.85f);
 			if (G == LampHead) NightLamps.Add(MID);
@@ -2223,6 +2343,7 @@ void AMRGeoWorld::BeginPlay()
 	// never spawns over a cell whose collision doesn't exist yet.
 	if (!IsRunningDedicatedServer())
 	{
+		FMRRouteGraph::Get(); // starts loading alongside the first cells
 		const FVector S = GetSpawnTransform(0).GetLocation();
 		const FIntPoint C(FMath::FloorToInt(S.X / CellSizeCm), FMath::FloorToInt(S.Y / CellSizeCm));
 		for (int32 DY = -1; DY <= 1; ++DY)
@@ -2341,6 +2462,22 @@ void AMRGeoWorld::UpdateStreaming()
 	}
 	for (const FIntPoint& C : ToUnload) UnloadCell(C);
 }
+
+#if WITH_EDITOR
+bool AMRGeoWorld::SettleStreaming(double TimeoutSeconds)
+{
+	const double Start = FPlatformTime::Seconds();
+	UpdateStreaming();
+	while (Pending.Num() || Finishing.IsValid() || !Ready->IsEmpty() || !FMRRouteGraph::Get())
+	{
+		if (FPlatformTime::Seconds() - Start > TimeoutSeconds) return false;
+		FinishPending(FPlatformTime::Seconds() + 0.05);
+		FPlatformProcess::Sleep(0.005f);
+	}
+	UE_LOG(LogManchesterRide, Display, TEXT("Streaming settled: %d cells in %.1f s"), Loaded.Num(), FPlatformTime::Seconds() - Start);
+	return true;
+}
+#endif
 
 void AMRGeoWorld::RequestCell(const FIntPoint& Cell, bool bSynchronous)
 {

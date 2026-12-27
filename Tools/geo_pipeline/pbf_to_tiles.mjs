@@ -208,6 +208,10 @@ if (process.argv[3] === '--transport') {
     counts[type] = (counts[type] || 0) + 1;
   }
   function classify(t) {
+    if (t.traffic_calming==='bump' || t.traffic_calming==='hump' || t.traffic_calming==='cushion') return t.traffic_calming;
+    if (t.man_made==='manhole') return t.manhole==='drain'?'drain':'cover';
+    if (t.man_made==='storm_drain' || t.amenity==='drain' || t.waterway==='drain' && t.covered==='grate') return 'drain';
+    if (t.barrier==='bollard') return 'bollard';
     if (t.junction === 'box' || t.marking === 'box_junction') return 'box';
     if (t.railway === 'tram_stop') return 'tram_stop';
     if ((t.railway === 'platform' || t.public_transport === 'platform') && t.tram === 'yes') return 'tram_platform';

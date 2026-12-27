@@ -70,6 +70,10 @@ public:
 	int32 ReadableSigns() const { return SignPoolUsed; }
 	bool CanArriveAt(FVector2D Point, const AActor* Ignore);
 	bool IsGroundReadyAt(const FVector& Location) const;
+#if WITH_EDITOR
+	/** Scripted checks only. Blocks until nearby cells and the road graph are in, so a fixed-step clock cannot outrun loading. */
+	bool SettleStreaming(double TimeoutSeconds);
+#endif
 	static AMRGeoWorld* Find(const UObject* WorldContext);
 
 	virtual void BeginPlay() override;

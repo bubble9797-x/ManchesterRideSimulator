@@ -30,7 +30,8 @@ TSharedPtr<const FMRRouteGraph> FMRRouteGraph::Get()
 	{
 		GRoutesRequested = true;
 		const FString Path = FPaths::Combine(AMRGeoWorld::GeoDataDir(), TEXT("routes.bin"));
-		Async(EAsyncExecution::ThreadPool, [Path]()
+		// Own thread: the pool may hold dozens of cell builds, which delayed traffic and sat-nav on busy PCs.
+		Async(EAsyncExecution::Thread, [Path]()
 		{
 			TSharedPtr<FMRRouteGraph> G = MakeShared<FMRRouteGraph>();
 			const double T0 = FPlatformTime::Seconds();
