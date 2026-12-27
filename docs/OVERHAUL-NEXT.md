@@ -27,7 +27,7 @@ A corner shop on a terrace, the Tyres row in the condition menu, and the Drive B
 
 ## Next engineering steps
 
-1. Shipping client from the release commit. A private package of 36b74ae4 passed the staged check.
+1. Shipping client from the release commit. A private package of ba6924a8 passed the staged check.
 2. Windows and Linux servers, installer, checksum files, and update tests from Build 3 upward.
 3. Long ride for memory growth, and measurements in rain and at night.
 4. Cooperative use of the bus bays, if wanted.

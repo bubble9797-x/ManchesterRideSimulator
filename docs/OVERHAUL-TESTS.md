@@ -28,7 +28,7 @@ All use disposable profiles and loopback addresses.
 | Loopback relay login, blocking and return to solo | pass |
 | Go tests and vet; Windows relay with real protocol clients | pass |
 | Native Unreal host and one joining client | pass |
-| Private Shipping package of 36b74ae4: map files, checksums, 30 s launch, profile untouched | pass |
+| Private Shipping package of ba6924a8: map files, checksums, 30 s launch, profile untouched | pass |
 | Pedestrian probe (scripted rider) | 29 stepped aside, 0 unsafe crossings |
 | Crowd probe, 70 s in heavy rain (scripted crash) | 16 stopped to look, 177 waits for a clear exit, walking 1.56 m/s (1.28 dry), 0 unsafe crossings |
 
