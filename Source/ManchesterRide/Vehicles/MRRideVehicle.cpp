@@ -292,6 +292,7 @@ void AMRRideVehicle::ClearVisuals()
 	RimMaterials.Reset();
 	PlasticMaterials.Reset();
 	JacketMaterials.Reset();
+	LastDirt=-1;
 	HelmetMaterials.Reset();
 	for (UProceduralMeshComponent* C : VehicleMeshes)
 	{
@@ -702,6 +703,13 @@ void AMRRideVehicle::UpdateRiderPose(float DeltaSeconds)
 	using MRSim::EVehicleCategory;
 	const float Dt = DeltaSeconds;
 	const bool bLocal = IsLocallyControlled();
+	const int32 Dirt=bLocal?FMath::RoundToInt(100.f*FMath::Clamp(LocalRide.Dirt*LocalRide.Fx,0.f,1.f)):0;
+	if(LastDirt!=Dirt)
+	{
+		LastDirt=Dirt;
+		const FLinearColor Tint=FMath::Lerp(JacketColor,FLinearColor(.115f,.074f,.042f),Dirt*.0075f);
+		for(UMaterialInstanceDynamic* M:JacketMaterials) if(M) M->SetVectorParameterValue(TEXT("Color"),Tint);
+	}
 	const uint8 NetFlags = LatestRemote.Flags;
 	const bool bCrashedNow = bKnockedOut || (bLocal ? Sim.bCrashed : (NetFlags & EMRNetFlags::Crashed) != 0);
 	if (bCrashedNow || bOnFoot || bReplayPlaying || bRagdoll)
@@ -1089,6 +1097,7 @@ void AMRRideVehicle::UpdateMaterials()
 	for (UMaterialInstanceDynamic* M : RimMaterials) if (M) M->SetVectorParameterValue(TEXT("Color"), BikeRimColor);
 	for (UMaterialInstanceDynamic* M : PlasticMaterials) if (M) M->SetVectorParameterValue(TEXT("Color"), BikePlasticColor);
 	for (UMaterialInstanceDynamic* M : JacketMaterials) if (M) M->SetVectorParameterValue(TEXT("Color"), JacketColor);
+	LastDirt=-1;
 	for (UMaterialInstanceDynamic* M : HelmetMaterials) if (M) M->SetVectorParameterValue(TEXT("Color"), HelmetColor);
 }
 

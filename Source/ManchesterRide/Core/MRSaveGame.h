@@ -152,6 +152,29 @@ public:
 		BikeAlignment.Remove(Id);
 	}
 	UPROPERTY() float RecoveryHours=0;
+	// Indexed by FRideImpact::Region. Legacy saves retain their overall timer.
+	UPROPERTY() TArray<float> RegionHours;
+	UPROPERTY() float ClothingDirt=0;
+	void RecordCondition(const MRSim::FRideImpact& Hit)
+	{
+		RegionHours.SetNum(5);
+		const float Severity=Hit.Severity();
+		float& Hours=RegionHours[Hit.Region()];
+		Hours=FMath::Min(72.f,Hours+Severity*36.f);
+		RecoveryHours=FMath::Min(72.f,RecoveryHours+Severity*36.f);
+		ClothingDirt=FMath::Clamp(ClothingDirt+Severity,0.f,1.f);
+	}
+	void AdvanceRecovery(float Minutes)
+	{
+		RecoveryHours=MRSim::Recover(RecoveryHours,Minutes,RecoveryRate);
+		for(float& Hours:RegionHours)
+			Hours=FMath::Min(RecoveryHours,MRSim::Recover(Hours,Minutes,RecoveryRate));
+	}
+	void ResetCondition()
+	{
+		RecoveryHours=0;
+		RegionHours.Reset();
+	}
 	UPROPERTY() float RecoveryRate=1;
 	UPROPERTY() float LastImpactSpeed=0;
 	UPROPERTY() float LastImpactVertical=0;

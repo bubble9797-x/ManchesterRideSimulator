@@ -53,6 +53,7 @@ struct FPartWear
 struct FLocalRide
 {
 	FPartWear Parts;
+	float Dirt=0;
 	float Fx=0, GravityScale=1, Alignment=0, Grip=1, Spring=1, Mass=1, Jump=1, Walk=1, FovOffset=0;
 	bool NoFall=false, Instant=false, SuppressRecords=false, TrackImpacts=false;
 	void Apply(FVehicleParams& bike, FRiderInput& input) const

@@ -85,3 +85,8 @@ near the pilot tracks are adjusted for the game tram width, sampled at most 25 c
 apart, and rejected below 135 cm clearance. Inspect the resulting mesh and both
 stop positions visually when changing route geometry. Stops are measured along
 each directed track in cm and the service timings are fictional.
+
+Regenerate transit.json after changing routes.bin or the road cells. The importer
+matches directed segments and reserves a side only for fully matched edges.
+MRCityPool checks geometry before using edge IDs. Mixed or ambiguous edges
+can retain markings without routing restrictions. No time-of-day rules are inferred.

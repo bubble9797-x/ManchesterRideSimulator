@@ -3,7 +3,9 @@
 ## Unreleased — offline city branch
 
 - Added four raised platform footprints along the central tram shuttle and two scheduled stops per direction. Existing one-stop data remains readable.
-- Added red bus lane surfaces with white boundaries to matched roads. These are visual markings only.
+- Added red bus lanes with white boundaries. On 471 matched route edges, traffic accounts for lane reservations at spawn and when choosing its next road. Pedestrians now approach corners before crossing.
+- Added separate recovery timers for five estimated impact regions. Jacket dirt persists until washed, independently of healing. Fixed repeated application of the walking penalty when trainer support is compiled out.
+- Added four fictional solo service stops. Use Rider condition & repairs to route to the nearest green G, then park within 35 metres for a repair and wash. Mobile repair remains available.
 
 - Restored 674 closed road sections to the routing and traffic graph, including Bollin Square. All existing road edge IDs are preserved.
 

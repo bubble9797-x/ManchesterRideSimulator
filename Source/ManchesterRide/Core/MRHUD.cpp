@@ -1,4 +1,5 @@
 #include "Core/MRHUD.h"
+#include "World/MRServiceStops.h"
 
 #include "Core/MRGameInstance.h"
 #include "Core/MRGameState.h"
@@ -896,6 +897,16 @@ void AMRHUD::DrawFullMap(AMRPlayerController* PC)
 		DrawLine(Wp.X, Wp.Y, Wp.X, Wp.Y - 22.f * S, FLinearColor(0.05f, 0.1f, 0.25f), 3.f * S);
 		DrawRect(FLinearColor(1, 1, 1), Wp.X - 10.f * S, Wp.Y - 34.f * S, 20.f * S, 20.f * S);
 		DrawRect(UI::Route, Wp.X - 8.f * S, Wp.Y - 32.f * S, 16.f * S, 16.f * S);
+	}
+	if(PC->CanPlaySolo())
+	{
+		for(const auto& Stop:MRService::Stops)
+		{
+			const FVector2D Pin=ToScreen(FVector2f(Stop.Location));
+			if(Pin.X<14*S || Pin.X>W-14*S || Pin.Y<45*S || Pin.Y>H-55*S) continue;
+			DrawRect(FLinearColor(.02f,.24f,.19f),Pin.X-10*S,Pin.Y-10*S,20*S,20*S);
+			Text(TEXT("G"),Pin.X,Pin.Y-9*S,FLinearColor::White,.8f,false,true);
+		}
 	}
 	// Crosshair: Enter / X drops the waypoint here.
 	DrawLine(W * 0.5f - 10.f * S, H * 0.5f, W * 0.5f + 10.f * S, H * 0.5f, FLinearColor(0.1f, 0.1f, 0.1f, 0.7f), 1.5f);

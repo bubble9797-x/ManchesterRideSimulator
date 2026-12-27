@@ -211,6 +211,7 @@ protected:
 	UPROPERTY(Transient) TArray<TObjectPtr<UMaterialInstanceDynamic>> RimMaterials;
 	UPROPERTY(Transient) TArray<TObjectPtr<UMaterialInstanceDynamic>> PlasticMaterials;
 	UPROPERTY(Transient) TArray<TObjectPtr<UMaterialInstanceDynamic>> JacketMaterials;
+	int32 LastDirt=-1;
 	UPROPERTY(Transient) TArray<TObjectPtr<UMaterialInstanceDynamic>> HelmetMaterials;
 
 	UPROPERTY() TObjectPtr<UStaticMesh> CubeMesh;
