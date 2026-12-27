@@ -40,8 +40,8 @@ feature looks good on every machine. "Verified" never means tested by a second p
 - [V] Red-brick warehouses and mills: loading bays, hoists, stone bands; picture
 - [V] Independent shops and cafés: fascias, glazing, awnings; picture. No real business names
 - [V] Cobbled streets: picture
-- [~] Rooftop chimneys, balconies (picture) and fire escapes (built, not yet seen in a picture)
-- [I] Street art and urban decoration: abstract panels of our own on side walls
+- [V] Rooftop chimneys, balconies and fire escapes: picture
+- [V] Street art and urban decoration: abstract panels of our own on side walls; picture. They are raised flat shapes, and cover the windows behind them
 
 ### Deansgate, Spinningfields and Castlefield
 - [V] Glass towers: picture
@@ -88,10 +88,10 @@ feature looks good on every machine. "Verified" never means tested by a second p
 
 ### Pedestrians
 - [V] On pavements and squares: city
-- [I] At tram stops: waiting passengers on platforms; not yet seen in a picture
+- [V] At tram stops: waiting passengers on platforms; picture
 - [V] Wait at crossings: city
 - [V] React to nearby vehicles: probe run, 29 people stepped aside
-- [I] Respond to events: stop and look at a crash, umbrellas and brisk walking in rain; not yet viewed
+- [~] Respond to events: umbrellas in rain (picture). Stopping to look at a crash and walking faster in rain are built but not viewed
 - [V] Pooling, distant level of detail, distance-based updates: phone (pool limits)
 
 ## 2. Drive By
@@ -117,7 +117,7 @@ The mode is fictional: energy tools against drones. No people are targets and no
 ### Rider
 - [V] Impact strength, direction, relative velocity, region, recovery progress: sim, phone
 - [V] Dirt and scuffs on clothing: phone. A tint, not torn cloth
-- [I] Injury animation: hunched torso, nursed arm, limp; rules tested in sim, not viewed
+- [~] Injury animation: hunched torso and nursed arm (sim, picture). The limp on foot is built but not viewed
 - [V] Visual-effect intensity and accessibility settings: phone
 - [V] Recovery over in-game hours, longer for worse injuries, saved between sessions: phone
 - [V] Clinics: phone. Map pins without buildings
@@ -126,7 +126,7 @@ The mode is fictional: energy tools against drones. No people are targets and no
 ### Motorcycle
 - [V] Deforming fairings, tank, guards, exhaust, screen, levers: automation across the catalogue, phone
 - [V] Mirrors, plate, indicators and screen come off: sim, phone (loose parts appear and are restored)
-- [I] The loose part falling to the road: not seen in a real crash
+- [V] The loose part thrown clear: picture and log, two scripted 25 m/s wall impacts through the normal crash code. It is a plain block, not the real part shape
 - [~] Handlebars and wheels: steering and wheel wear affect handling; their meshes do not bend
 - [V] Suspension, steering, alignment, grip, brakes, engine wear: sim
 - [~] Tyre condition: part of front and rear wear, not a separate value
@@ -186,7 +186,7 @@ The mode is fictional: energy tools against drones. No people are targets and no
 - [~] Browser interaction: companion self-test only, not driven from the phone by hand
 - [B] Apple Music: see section 5
 - [ ] Update from Build 3 and later to Build 15: needs the Build 15 installer
-- [ ] Shipping package of this source
+- [~] Shipping package: commit d38f9d61 compiled, packaged (890 MB) and passed the staged launch check with a disposable profile. Not repeated for later commits, and not an installer
 
 ## 9. Deliverables
 - [V] 1 Architecture document: `docs/ARCHITECTURE.md`, `docs/OVERHAUL.md`

@@ -797,6 +797,7 @@ void AMRPlayerController::CheckCityTraffic()
 		int32 ShotWeather=0;
 		if (FParse::Value(FCommandLine::Get(),TEXT("ShotWeather="),ShotWeather))
 			if (auto* Env=AMRWorldEnvironment::Get(this); Env && int32(Env->GetWeather())!=ShotWeather) Env->SetWeather(EMRWeather(ShotWeather),true);
+		if (FParse::Param(FCommandLine::Get(),TEXT("MRShotHurt"))) if (auto* Rider=GetProfile()) Rider->RegionHours={48,48,0,48,0};
 		const int32 Shot=int32(GetWorld()->GetTimeSeconds())/12;
 		if (FParse::Param(FCommandLine::Get(),TEXT("MRDriveShot"))) { if (!bSoloDrive) SetSoloDrive(true); bDriveDemo=true; }
 		if (Shot>CheckPhase)

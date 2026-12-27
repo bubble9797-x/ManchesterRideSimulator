@@ -22,12 +22,12 @@ Updated 27 December 2026. `MASTER_CHECKLIST.md` lists every requirement and its 
 
 ## Not yet checked by eye
 
-Fire escapes, murals, corner shops, umbrellas, people on tram platforms, a part falling off in a real
-crash, injured posture, Drive By in first person, and wet cobbles.
+Corner shops, the limp on foot, people stopping to look at a crash, the headlight failing, Drive By in
+first person, and wet cobbles.
 
 ## Next engineering steps
 
-1. Shipping client from this commit, then a staged check with a disposable profile.
+1. Shipping client from the release commit. A private package of d38f9d61 passed the staged check.
 2. Windows and Linux servers, installer, checksum files, and update tests from Build 3 upward.
 3. Long ride for memory growth, and measurements in rain and at night.
 4. Smooth water edges in BuildCell.

@@ -947,6 +947,19 @@ namespace GeoBuild
 			++Used;
 		};
 		auto Ground = [&](const FFace& F, double Along, double Off) { const FVector2D P = F.A + F.U * Along + F.Out * Off; return double(GroundAt(T, P.X, P.Y)); };
+#if WITH_EDITOR
+		// -MRLogKits prints a camera position facing each rarer feature, for checking by eye.
+		auto Report = [&](const TCHAR* What, const FFace& F, double Along, double Up)
+		{
+			static const bool bLog = FParse::Param(FCommandLine::Get(), TEXT("MRLogKits"));
+			if (!bLog || F.Set < 700.0) return;
+			const FVector2D P = F.A + F.U * Along + F.Out * 1100.0;
+			UE_LOG(LogTemp, Display, TEXT("Kit %s: -ViewCam=%.6f,%.6f,%.1f,%.0f,8"), What, 53.47936 - P.Y / 11125000.0, -2.24484 + P.X / 6625000.0,
+				Up, FMath::RadiansToDegrees(FMath::Atan2(-F.Out.Y, -F.Out.X)) + 90.0); // compass bearing
+		};
+#else
+		auto Report = [](const TCHAR*, const FFace&, double, double) {};
+#endif
 		// The facade shader repeats windows every storey of world height; this is the bare wall between rows.
 		auto Band = [Storey](double Z) { return (FMath::CeilToDouble(Z / Storey) + 0.07) * Storey; };
 		constexpr int32 Paint[4] = { PropRed, PropBlue, PropWhite, PropMetal };
@@ -1019,11 +1032,13 @@ namespace GeoBuild
 					if (High < 700.0 || F.Len < 900.0) break;
 					for (double Up = 0.0; Up + 260.0 < High - 90.0 && Up < 2200.0; Up += 380.0) Put(R1 < 0.5f ? PropMetal : PropBlue, F, C, 4.0, Z + Up + 125.0, 85.0, 7.0, 120.0);
 					Put(PropMetal, F, C, 75.0, Top - 45.0, 9.0, 80.0, 12.0);
-					if (R2 < 0.5f && F.Len > 1300.0 && F.Set > 260.0)
+					const bool bEscape = R2 < 0.5f && F.Len > 1300.0 && F.Set > 260.0;
+					if (bEscape)
 					{
 						// Iron fire escape: a landing per storey joined by flights that alternate direction.
 						const double X0 = F.Len * 0.22;
 						auto At = [&](double Along, double Off, double Up) { const FVector2D P = F.A + F.U * Along + F.Out * Off; return FVector(P.X, P.Y, Z + Up); };
+						Report(TEXT("fire escape"), F, X0, 3.0);
 						double Low = 300.0;
 						for (int32 i = 0; Low + 200.0 < High && i < 6; ++i, Low += Storey)
 						{
@@ -1035,9 +1050,10 @@ namespace GeoBuild
 							Used += 4;
 						}
 					}
-					if (!bMain && F.Len > 700.0 && R3 < 0.45f)
+					if (!bMain && !bEscape && F.Len > 700.0 && R3 < 0.45f)
 					{
 						// Street art: an abstract painted panel of our own on a side wall.
+						Report(TEXT("mural"), F, C, 3.0);
 						const double Hw = FMath::Min(F.Len * 0.36, 420.0), Hh = FMath::Min(High * 0.32, 300.0), Cz = Z + 60.0 + Hh;
 						Put(Paint[int32(R1 * 2.99f)], F, C, 2.0, Cz, Hw, 3.0, Hh);
 						for (int32 i = 0; i < 7; ++i)

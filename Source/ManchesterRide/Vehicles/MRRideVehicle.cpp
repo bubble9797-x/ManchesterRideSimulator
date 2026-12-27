@@ -404,6 +404,7 @@ void AMRRideVehicle::ThrowPart(const FTransform& Frame,const FBox& Bounds)
 	C->SetPhysicsLinearVelocity(GetActorForwardVector()*GetSpeedMps()*60+FMath::VRand()*160+FVector(0,0,220));
 	C->SetPhysicsAngularVelocityInDegrees(FMath::VRand()*540);
 	Part->SetLifeSpan(25);
+	UE_LOG(LogTemp,Display,TEXT("Part came off: %.0f x %.0f x %.0f cm"),Size.X,Size.Y,Size.Z);
 }
 
 int32 AMRRideVehicle::LooseParts() const
@@ -1120,7 +1121,9 @@ void AMRRideVehicle::UpdateRiderPose(float DeltaSeconds)
 		{
 			const float Goal = Raise > 0.f || StuntBlend > 0.f ? 0.f : MRSim::NurseArm(Hurt[1 + s] * Show, Spd, Brakes);
 			ArmNurse[s] = FMath::FInterpTo(ArmNurse[s], Goal, Dt, 3.f);
-			T.Grip[s] = FMath::Lerp(T.Grip[s], Hip + FVector(17.f, s ? -3.f : 3.f, RiderDims.Torso * 0.42f), FMath::SmoothStep(0.f, 1.f, ArmNurse[s]));
+			// Against the front of the ribs, wherever the torso leans (its frame from the last pose: X forward, Z up the spine).
+			const FVector Ribs = LastRiderPose.Seg[static_cast<int32>(EMRRiderSeg::Torso)].TransformPosition(FVector(RiderDims.Torso * 0.4f, s ? 2.f : -2.f, RiderDims.Torso * 0.45f));
+			T.Grip[s] = FMath::Lerp(T.Grip[s], Ribs, FMath::SmoothStep(0.f, 1.f, ArmNurse[s]));
 		}
 	}
 	T.Hip = Hip;
@@ -1338,6 +1341,17 @@ void AMRRideVehicle::Tick(float DeltaSeconds)
 		{
 			bParkStarted=true;
 			TeleportRider(FVector2D(2138200,-755200),0);
+		}
+		// -WallCrashTest=<seconds>: ride into an imaginary wall at 25 m/s every 10 s, through the real crash code.
+		static float WallCrashAt=0.f;
+		static const bool bWallCrashDue=FParse::Value(FCommandLine::Get(),TEXT("WallCrashTest="),WallCrashAt);
+		if (bWallCrashDue && GetWorld()->GetTimeSeconds()>WallCrashAt)
+		{
+			WallCrashAt+=10;
+			FHitResult Wall;
+			Wall.ImpactNormal=(-GetActorForwardVector()+GetActorRightVector()*.35f).GetSafeNormal2D();
+			Sim.Speed=25.f;
+			HandleWallHit(Wall);
 		}
 #endif
 		SimulateLocal(DeltaSeconds);

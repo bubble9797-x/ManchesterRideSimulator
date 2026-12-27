@@ -17,6 +17,9 @@ and has not been touched. No Build 15 exists.
 - Close the game before building; it locks the DLL.
 - Screenshots: `-MRCityCheck -MRCityShot` with `-ViewCam=lat,lon,height,yaw,pitch`, `-StartLatLon=`, `-ShotWeather=0..6`,
   and always a fresh `-UserDir`. Add `-MRDriveShot` for Drive By.
+- `-MRLogKits` logs a `-ViewCam` for fire escapes and murals. `-MRShotHurt` injures the rider. `-WallCrashTest=13` crashes at
+  25 m/s from 13 s, then every 10 s. `-ViewCam` uses compass bearings and moves the bike to 2 m below the camera.
+- Other sessions may run the editor from this folder. If linking fails on a locked DLL, find out whose process it is and wait.
 - `-MRPedestrianProbe` sends an imaginary rider at pedestrians. `-MRNoFronts` leaves out street-level building detail.
 - Left uncommitted on purpose: `Build/Windows/FileOpenOrder/*.log` (written by the engine), `CLAUDE_MASTER_PROMPT.md`, `work/`.
 - A backup of the starting state is in the sibling folder `Ride-backup-20261227-claude`.

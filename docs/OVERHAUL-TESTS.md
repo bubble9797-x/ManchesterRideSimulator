@@ -28,6 +28,7 @@ All use disposable profiles and loopback addresses.
 | Loopback relay login, blocking and return to solo | pass |
 | Go tests and vet; Windows relay with real protocol clients | pass |
 | Native Unreal host and one joining client | pass |
+| Private Shipping package of d38f9d61: map files, checksums, 30 s launch, profile untouched | pass |
 | Pedestrian probe (scripted rider) | 29 stepped aside, 0 unsafe crossings |
 
 The native test used to join with a bare address, which the host refuses by design. It now sends the
