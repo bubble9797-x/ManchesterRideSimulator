@@ -1,4 +1,5 @@
 #include "Core/MRPlayerController.h"
+#include "Core/MRGameInstance.h"
 #include "Camera/CameraActor.h"
 #include "Camera/CameraComponent.h"
 #include "ProfilingDebugging/CsvProfiler.h"

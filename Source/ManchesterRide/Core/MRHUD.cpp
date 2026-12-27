@@ -222,7 +222,7 @@ void AMRHUD::DrawServerPlayerList()
 	{
 		FMRVehicleInfo VI;
 		UMRVehicleLibrary::GetVehicleInfo(Vehicle, VI);
-		Text(Name + (bOp ? TEXT("  [op]") : TEXT("")) + (bTalking ? TEXT("  ((talking))") : TEXT("")), X + 20.f * S, RY, bMe ? UI::Accent : UI::White, 0.85f);
+		Text(Name + (bOp ? TEXT("  [op]") : TEXT("")) + (SC->RelationWith(Name) == EMRRelation::Friend ? TEXT("  (friend)") : TEXT("")) + (bTalking ? TEXT("  ((talking))") : TEXT("")), X + 20.f * S, RY, bMe ? UI::Accent : UI::White, 0.85f);
 		Text(VI.DisplayName.ToString(), X + 340.f * S, RY, UI::Dim, 0.85f);
 		Text(FString::Printf(TEXT("%d"), Ping), X + W - 20.f * S, RY, UI::Dim, 0.85f, true);
 		RY += RowH;
@@ -835,6 +835,17 @@ void AMRHUD::DrawMapArea(AMRPlayerController* PC, const FBox2D& Area, const FVec
 			if(Pin.X<O.X+14*S || Pin.X>O.X+W-14*S || Pin.Y<O.Y+45*S || Pin.Y>O.Y+H-55*S) continue;
 			DrawRect(FLinearColor(.02f,.24f,.19f),Pin.X-10*S,Pin.Y-10*S,20*S,20*S);
 			Text(TEXT("G"),Pin.X,Pin.Y-9*S,FLinearColor::White,.8f,false,true);
+		}
+	}
+	// The ride-out you are on: its meeting point, never anyone's position.
+	if (const UMRServerClient* Relay = UMRServerClient::Get(this); Relay && Relay->GetRideOut().Id)
+	{
+		const FVector2D Pin = ToScreen(FVector2f(Relay->GetRideOut().Point));
+		if (Pin.X > O.X + 14 * S && Pin.X < O.X + W - 14 * S && Pin.Y > O.Y + 45 * S && Pin.Y < O.Y + H - 55 * S)
+		{
+			DrawRect(FLinearColor(0.02f, 0.02f, 0.03f), Pin.X - 13 * S, Pin.Y - 13 * S, 26 * S, 26 * S);
+			DrawRect(FLinearColor(0.75f, 1.f, 0.03f), Pin.X - 9 * S, Pin.Y - 9 * S, 18 * S, 18 * S);
+			Text(Relay->GetRideOut().Label, Pin.X, Pin.Y + 14 * S, FLinearColor(0.02f, 0.02f, 0.03f), 0.85f, false, true);
 		}
 	}
 	// Crosshair: Enter / X drops the waypoint here.

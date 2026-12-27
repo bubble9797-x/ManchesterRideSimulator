@@ -10,6 +10,7 @@
 #include "Input/MRInputConfig.h"
 #include "Vehicles/MRRideVehicle.h"
 #include "World/MRGeoWorld.h"
+#include "GameFramework/PlayerInput.h"
 #include "InputActionValue.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Paths.h"
@@ -29,7 +30,7 @@ namespace
 		{ EMRMenuScreen::Settings, 6, 0, TEXT("Settings-Profile") }, { EMRMenuScreen::Controls, 1, 9, TEXT("Controls-Tricks") }, { EMRMenuScreen::Controls, 5, 0, TEXT("Controls-Wheel") },
 		{ EMRMenuScreen::Server, 0, 0, TEXT("Server") }, { EMRMenuScreen::ServerLogin, 0, 0, TEXT("Login") }, { EMRMenuScreen::ServerRegister, 0, 1, TEXT("Register") },
 		{ EMRMenuScreen::Host, 0, 0, TEXT("Host") }, { EMRMenuScreen::Join, 0, 0, TEXT("Join") }, { EMRMenuScreen::Browser, 0, 0, TEXT("Browser") },
-		{ EMRMenuScreen::Voice, 0, 0, TEXT("Voice") }, { EMRMenuScreen::RideOuts, 0, 0, TEXT("RideOuts") }, { EMRMenuScreen::Trainer, 0, 2, TEXT("Trainer") },
+		{ EMRMenuScreen::Voice, 0, 0, TEXT("Voice") }, { EMRMenuScreen::RideOuts, 0, 0, TEXT("RideOuts") }, { EMRMenuScreen::Friends, 0, 0, TEXT("Friends") }, { EMRMenuScreen::Trainer, 0, 2, TEXT("Trainer") },
 		{ EMRMenuScreen::Codes, 0, 0, TEXT("Codes") }, { EMRMenuScreen::Condition, 0, 0, TEXT("Condition") }, { EMRMenuScreen::Mods, 0, 0, TEXT("Mods") },
 		{ EMRMenuScreen::Credits, 0, 0, TEXT("Credits") },
 	};
@@ -204,7 +205,7 @@ void AMRPlayerController::CheckMenus()
 	case 32: Selected = 0; P->PlayerName.Reset(); Type(TEXT("Test Rider")); Report(P->PlayerName == TEXT("Test Rider") && Screen == EMRMenuScreen::Settings, TEXT("player name takes typing with spaces")); break;
 	case 33: CloseMenu(); OpenMenu(EMRMenuScreen::Main); Selected = 1; OnMenuConfirm(FInputActionValue()); break;
 	case 34:
-		for (const TCHAR* Label : { TEXT("Manchester server"), TEXT("Host a session"), TEXT("Join by address"), TEXT("Server browser"), TEXT("Voice chat") })
+		for (const TCHAR* Label : { TEXT("Manchester server"), TEXT("Friends"), TEXT("Host a session"), TEXT("Join by address"), TEXT("Server browser"), TEXT("Voice chat") })
 		{
 			Selected = RowOf(Label);
 			const bool bThere = Selected != INDEX_NONE;

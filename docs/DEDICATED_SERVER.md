@@ -1,10 +1,10 @@
 # Dedicated server
 
-The game's **Multiplayer** screen joins one always-on server (`DedicatedServer` in `Config/DefaultGame.ini`,
+The game's **Multiplayer, Manchester server** page joins one always-on server (`DedicatedServer` in `Config/DefaultGame.ini`,
 default `209.25.141.16:38420`, the previous Playit.gg allocation, which needs verification before use).
 
 The old ways (host a listen session / join by address, Unreal replication) are still under
-*Multiplayer > Other ways to play*.
+*Multiplayer*.
 
 ## Windows 10 and Playit.gg
 
@@ -55,28 +55,33 @@ the listen-server design), and adds accounts, chat, voice and updates.
 
 Build 3 checks the publisher record, asks the player to confirm, downloads the full installer over UDP and checks its SHA-256. The Windows updater stages files, skips identical files, keeps player saves, attempts rollback on file errors and starts the game with `-JoinServer`. Automatic rejoining needs a saved login. Keep enough free space for the download and extracted files. This updater does not prune obsolete files. A release that removes or renames cooked assets needs a migration plan.
 
-## Drive By on the dedicated server
+## Friends and ride-outs
 
-Use relay 1.2.0 and client build 7. Connect, return to Multiplayer and choose **Play Drive By**.
-Friends who choose it on the same server share one public round. Use the full map to meet up.
-Hold the right mouse button to bring up the pulse tagger. Use the left mouse button to send a pulse.
-Cyan names mark participants. A green reticle marks a vehicle in view within 60 metres.
-A tag earns one point. The tagged vehicle gets a 1.5 second shield.
-The first rider to ten wins and the next round starts immediately. Leaving clears your score.
-Choose **Leave Drive By** to resume free ride, walking, replay and first-person camera controls.
+Relay 1.3.0 and game build 15 or later. `Server/social.go` decides everything; the game only asks. Friends belong to
+accounts on this relay and have nothing to do with the named riders list of a hosted session.
 
-Animation notes are based on the [Infinity Ward interview with Mark Grigsby](https://blog.activision.com/au/en/call-of-duty/2019-07/Modern-Warfare-Initial-Intel-Detailing-Advancements-in-Animation-and-Authenticity).
-The original procedural gesture uses a leading head turn, a trailing hand, small idle movements
-and a short response on launch. The normal rider solver continues handling the legs and steering.
-The local effect plays immediately. Points wait for a server reply.
+- **Storage.** `friends.json` in the data directory: friendships, waiting and declined requests, and blocks, by account name.
+  No passwords, tokens, addresses or positions. Written to a temporary file and renamed. Older relays ignore it, so going back
+  loses nothing. A damaged file stops the server with a message instead of being replaced. Back it up with `accounts.json`.
+- **Requests.** Exact account name, any capitals. There is no search or directory. Requests to someone offline wait for them.
+  Two people asking each other become friends. After a decline, the same person must wait a day to ask again.
+- **Privacy.** Only friends see each other's online status in the friends list. Everyone connected still appears in the normal rider list.
+  A blocked rider gets the same answer as for a full inbox. Blocking ends the friendship, requests and shared ride-outs, and
+  stops that rider's chat, private messages and voice from reaching the one who blocked them. Unblocking restores nothing.
+- **Ride-outs.** The host shares a waypoint as the meeting point and invites friends who are online. Nobody joins, moves or
+  gets a waypoint without accepting. The host's own position is never sent. Ride-outs live in memory and end with the host, or
+  three minutes after the host's connection drops.
+- **Limits.** 200 friends, 50 waiting requests each way, 200 blocks, 32 riders or invitations per ride-out, 20 actions a
+  minute and 240 an hour per account. Reconnecting does not reset them.
+- **Compatibility.** Messages 0x10 and 0x91. The relay never sends them to a build below 15. A new game on an old relay says the
+  server does not have friends yet.
 
-The relay accepts mode changes only from signed-in sessions. It checks tag timing, participant
-status, crash flags, recent positions, distance and direction. Clients check visibility against
-local street geometry. Positions and view direction are client-reported, so this is casual play.
-The two new tail fields on player records and the capability byte on successful login are optional.
-Older games can still reach the update check over protocol 1. Legacy Unreal listen servers
-do not run this mode.
+`accounts delete <name>` also removes that name from everyone's lists.
 
+## Drive By and rider limits
+
+Drive By is solo only. The relay ignores the old Drive By messages from build 7 and 8 games and keeps their record layout so
+those games can still log in and update.
 Set `max-players=0` in server.properties and use `reload` on a new relay to remove a previous
 configured limit. New servers default to zero. Positive values restore a limit.
 The protocol reserves ID zero, leaving 65,535 IDs. This is not a capacity estimate.
@@ -98,4 +103,9 @@ older games are then refused at the handshake with a "network protocol" message.
 
 ### Windows relay integration test
 
-With loopback UDP 19071 free, run `Tools\server\build_windows_server.bat`, then `Tools\server\build_linktest.bat` and `pwsh -File Tools/server/test_windows_server.ps1`. Two protocol clients exchange rider states, synthetic voice packets, Drive By mode changes, focus and a confirmed tag. The test checks account and identity persistence, then downloads a disposable fixture through both the online command and the older login path. It never runs the fixture. Test data remains under the ignored `Saved/Server/test` folder.
+With loopback UDP 19071 free, run `Tools\server\build_windows_server.bat`, then `Tools\server\build_linktest.bat` and `pwsh -File Tools/server/test_windows_server.ps1`. Two protocol clients exchange rider states and synthetic voice packets, and the relay must refuse the old Drive By requests. The test checks account and identity persistence, then downloads a disposable fixture through both the online command and the older login path. It never runs the fixture. Test data remains under the ignored `Saved/Server/test` folder.
+
+### Friends test
+
+`Tools\server\test_friends.ps1` builds a relay, starts three game clients on loopback and works through the menus: request, accept, ride-out,
+reconnect, block and unblock, with a stranger watching for leaks. `-Pictures <folder>` keeps screenshots.

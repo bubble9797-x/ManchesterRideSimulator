@@ -2,6 +2,9 @@
 
 ## Unreleased — offline city branch
 
+- Redesigned every menu: new home, garage, rider, map, controls, multiplayer, more and settings pages with icons, live previews, sections, search and colour swatches. Mouse, keyboard and controller all work everywhere.
+- Added a zoomable county map to the menus, menu text size, a menu movement switch, and key rebinding that swaps clashing keys.
+- Added friends on the Manchester server: requests by name or from the rider list, online status, notices, blocking, and ride-outs with a shared meeting point. Needs relay 1.3.0. See docs/DEDICATED_SERVER.md.
 - Rebuilt Drive By as its own solo mode: drones, six energy tools with unlocks, a tool wheel, optional slow motion and separate progress, controls and trainer options. Nothing from it stays loaded in other modes.
 - Added four radio stations with three tracks each and news bulletins, helmet and bike-speaker sound, and N to skip.
 - Added thunderstorms with lightning (can be turned off), steam from street covers, clearer storm daylight and brighter street lights.

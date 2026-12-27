@@ -513,6 +513,9 @@ void AMRPlayerController::PlayerTick(float DeltaTime)
 	else if ((FParse::Param(FCommandLine::Get(),TEXT("MRMenuShot")) || FParse::Param(FCommandLine::Get(),TEXT("MRMenuCheck"))) &&
 		FParse::Param(FCommandLine::Get(),TEXT("NoMenu")) && FString(FCommandLine::Get()).Contains(TEXT("-UserDir=")) && V && GetWorld()->GetTimeSeconds()>3.f)
 		CheckMenus();
+	else if (FCString::Strifind(FCommandLine::Get(),TEXT("-MRFriendsCheck=")) && FParse::Param(FCommandLine::Get(),TEXT("NoMenu")) &&
+		FString(FCommandLine::Get()).Contains(TEXT("-UserDir=")) && V && GetWorld()->GetTimeSeconds()>3.f)
+		CheckFriends();
 #endif
 
 	if (UMRServerClient* SC = GetServer())
@@ -523,6 +526,8 @@ void AMRPlayerController::PlayerTick(float DeltaTime)
 			CloseMenu(); // on the server: ride
 		}
 		if (bChatOpen && !SC->IsOnline()) CloseChat();
+		if (FVector2D Meet; SC->TakeMeetingPoint(Meet)) SetWaypoint(Meet);
+		if (FString Line; FPlatformTime::Seconds() > NoticeUntil && SC->TakeNotice(Line)) { LocalNotice(Line); NoticeUntil += 1.; }
 	}
 }
 
@@ -953,7 +958,7 @@ void AMRPlayerController::OpenMenu(EMRMenuScreen NewScreen)
 		FMRRouteGraph::Get();
 	}
 	if (NewScreen == EMRMenuScreen::More && !bReturning) WorldPick = -1;
-	RebindError.Reset(); ResetArmed = 0;
+	RebindError.Reset(); ResetArmed = 0; Armed.Reset();
 	bPointerHeld = false;
 	Screen = NewScreen;
 	if (Screen==EMRMenuScreen::Phone)

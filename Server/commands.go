@@ -46,7 +46,7 @@ var commandHelp = map[string]cmdInfo{
 	"version":   {"version", "server and game versions", false},
 }
 
-const serverVersion = "1.2.0"
+const serverVersion = "1.3.0"
 
 func (s *Server) reply(p *Player, text string) {
 	if p == nil {
@@ -188,8 +188,10 @@ func (s *Server) runCommand(p *Player, line string) {
 			s.fail(p, "That player is not online.")
 			return
 		}
-		s.tell(to, ChatPrivate, senderName(p)+" -> you", text)
-		to.replyTo = senderName(p)
+		if !s.muted(p, to) {
+			s.tell(to, ChatPrivate, senderName(p)+" -> you", text)
+			to.replyTo = senderName(p)
+		}
 		if p != nil {
 			s.tell(p, ChatPrivate, "you -> "+to.name, text)
 		} else {
@@ -202,7 +204,7 @@ func (s *Server) runCommand(p *Player, line string) {
 			return
 		}
 		Info("* %s %s", senderName(p), rest(0))
-		s.broadcastChat(ChatAction, senderName(p), rest(0))
+		s.chatFrom(p, ChatAction, rest(0))
 
 	case "say":
 		if len(args) == 0 {
@@ -686,6 +688,7 @@ func (s *Server) cmdAccounts(args []string, usage func()) {
 			}
 		}
 		delete(s.store.Accounts, k)
+		s.socialForget(k)
 		s.store.SaveAccounts()
 		Info("Deleted account %s.", args[1])
 	case "password":

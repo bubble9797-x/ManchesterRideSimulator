@@ -65,6 +65,7 @@ type Server struct {
 	dir       string
 	cfg       *Config
 	store     *Store
+	social    *Social
 	conn      *net.UDPConn
 	identity  *ecdh.PrivateKey
 	pub       []byte
@@ -374,7 +375,7 @@ func (s *Server) handleMsg(sess *Session, m []byte) {
 			return
 		}
 		Info("<%s> %s", p.name, text)
-		s.broadcastChat(ChatPlayer, p.name, text)
+		s.chatFrom(p, ChatPlayer, text)
 	case CVoice:
 		if p == nil || !s.cfg.Bool("voice-chat") || len(m) < 4 || len(m) > 1100 {
 			return
@@ -391,9 +392,13 @@ func (s *Server) handleMsg(sess *Session, m []byte) {
 		w.U16(p.id)
 		w.Bytes(m[1:])
 		for _, o := range s.players {
-			if o != p {
+			if o != p && !s.muted(p, o) {
 				s.sendPlain(o.sess, o.sess.ch.Immediate(w.b))
 			}
+		}
+	case CSocial:
+		if p != nil {
+			s.handleSocial(p, r, time.Now())
 		}
 	case CPing:
 		t := r.U32()
@@ -548,6 +553,7 @@ func (s *Server) handleLogin(sess *Session, mode uint8, user, secret string, bui
 				}
 				a := &Account{Name: user, Salt: salt, Hash: hash, Iter: pbkdfIterations, Created: time.Now()}
 				s.store.Accounts[k] = a
+				s.socialForget(k) // nothing carries over from an earlier account with this name
 				s.store.SaveAccounts()
 				Info("New account: %s (%s)", user, s.addrOf(sess))
 				s.finishLogin(sess, a, true)
@@ -659,6 +665,7 @@ func (s *Server) finishLogin(sess *Session, a *Account, issueToken bool) {
 	s.broadcastReliable(s.playerMsg(p), p)
 	Info("%s joined the game (%s, game %s)", p.name, s.addrOf(sess), sess.version)
 	s.broadcastChat(ChatSystem, "", p.name+" joined the game")
+	s.socialJoin(p)
 }
 
 func b2u(b bool) uint8 {
@@ -721,6 +728,16 @@ func (s *Server) broadcastChat(kind uint8, from, text string) {
 	s.broadcastReliable(chatMsg(kind, from, text), nil)
 }
 
+// chatFrom is broadcastChat for something a rider wrote: riders who blocked them do not get it.
+func (s *Server) chatFrom(p *Player, kind uint8, text string) {
+	msg := chatMsg(kind, senderName(p), text)
+	for _, o := range s.players {
+		if !s.muted(p, o) {
+			o.sess.ch.Reliable(msg)
+		}
+	}
+}
+
 func (s *Server) tell(p *Player, kind uint8, from, text string) {
 	if p == nil {
 		Info("%s", text)
@@ -741,6 +758,7 @@ func (s *Server) removePlayer(p *Player, why string) {
 	s.broadcastReliable(w.b, nil)
 	Info("%s left the game (%s)", p.name, why)
 	s.broadcastChat(ChatSystem, "", p.name+" left the game")
+	s.socialLeave(p)
 }
 
 func (s *Server) drop(sess *Session, why string) {
@@ -787,6 +805,8 @@ func (s *Server) tick() {
 			s.drop(sess, "not responding")
 		}
 	}
+
+	s.socialTick(now)
 
 	// Ride states: everyone who moved since the last tick, to everyone else.
 	var dirty []*Player

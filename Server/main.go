@@ -56,6 +56,11 @@ func main() {
 		Error("Could not read the account/ban lists: %v", err)
 		os.Exit(1)
 	}
+	social, err := loadSocial(dir + "/friends.json")
+	if err != nil {
+		Error("Could not read friends.json: %v", err)
+		os.Exit(1)
+	}
 	store.SaveLists() // creates empty ops.json etc. so they're easy to find
 	id, created, err := loadOrCreateIdentity(filepath.Join(dir, "server-identity.key"))
 	if err != nil {
@@ -81,7 +86,7 @@ func main() {
 	conn.SetReadBuffer(4 << 20)
 	conn.SetWriteBuffer(4 << 20)
 
-	s := &Server{dir: dir, cfg: cfg, store: store, conn: conn, identity: id, pub: pub,
+	s := &Server{dir: dir, cfg: cfg, store: store, social: social, conn: conn, identity: id, pub: pub,
 		sessions: map[uint32]*Session{}, players: map[uint16]*Player{},
 		inbox: make(chan packet, 8192), events: make(chan func(), 1024), quit: make(chan struct{}),
 		started: time.Now(), weather: -1, hours: -1, fails: map[string][]time.Time{}, port: port}

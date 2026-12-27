@@ -61,6 +61,25 @@ struct FMRServerRider
 	TSharedPtr<IVoiceDecoder> Decoder;
 };
 
+/** How the server says you stand with another account. Values are part of the protocol. */
+enum class EMRRelation : uint8 { None = 0, Friend = 1, Incoming = 2, Outgoing = 3, Blocked = 4 };
+
+struct FMRFriend
+{
+	FString Name;
+	EMRRelation Relation = EMRRelation::None;
+	bool bOnline = false; // only ever known for friends
+};
+
+/** A shared meeting point: the ride-out you are on, or an invitation to one. */
+struct FMRRideOut
+{
+	uint32 Id = 0;
+	FString Host, Label;
+	FVector2D Point = FVector2D::ZeroVector;
+	TArray<TPair<FString, uint8>> Riders; // 0 invited, 1 coming, 2 lost connection
+};
+
 /**
  * The game's connection to the Manchester Ride dedicated server (Server/, Go): account login (remembered,
  * encrypted with Windows DPAPI), other riders as puppets, text chat, voice chat and game updates.
@@ -120,6 +139,24 @@ public:
 	/** True once, right after a successful login (the menu closes itself). */
 	bool ConsumeJustJoined() { const bool b = bJustJoined; bJustJoined = false; return b; }
 
+	// Friends and ride-outs. The server decides everything; these only ask and remember its answers.
+	bool HasFriends() const { return IsOnline() && bSocialReady; }
+	/** Online for a while without a friends list: an older server. */
+	bool LacksFriends() const { return IsOnline() && !bSocialReady && FPlatformTime::Seconds() - OnlineSince > 6.0; }
+	const TArray<FMRFriend>& GetFriends() const { return Friends; }
+	EMRRelation RelationWith(const FString& Name) const;
+	int32 WaitingRequests() const;
+	const FMRRideOut& GetRideOut() const { return RideOut; }
+	const TArray<FMRRideOut>& GetInvites() const { return Invites; }
+	void Social(uint8 Action, const FString& Name);
+	void ShareMeetingPoint(const FVector2D& Point, const FString& Label);
+	void AnswerInvite(uint32 Id, bool bAccept);
+	void LeaveRideOut();
+	/** The next message to show the player, if any. */
+	bool TakeNotice(FString& Out);
+	/** Set once, when you have just accepted an invitation. */
+	bool TakeMeetingPoint(FVector2D& Out);
+
 	// Update download
 	int64 GetUpdateReceived() const { return UpdReceivedBytes; }
 	int64 GetUpdateSize() const { return UpdSize; }
@@ -137,6 +174,8 @@ private:
 	UMRSaveGame* Profile() const;
 	AMRRideVehicle* LocalVehicle() const;
 	void SendLook();
+	void HandleSocial(MRNet::FReader& R);
+	void SetRelation(const FString& Name, EMRRelation Relation, bool bOnline);
 	void UpdateRiders();
 	void DestroyRider(FMRServerRider& R);
 	void TickVoice(double Now);
@@ -182,6 +221,15 @@ private:
 	double LastStateSent = 0.0, LastPing = 0.0;
 	TMap<uint16, FMRServerRider> Riders;
 	TArray<FMRChatLine> Chat;
+
+	// friends (kept sorted by name)
+	TArray<FMRFriend> Friends;
+	TArray<FMRRideOut> Invites;
+	FMRRideOut RideOut;
+	TArray<FString> Notices;
+	TOptional<FVector2D> NewMeetingPoint;
+	bool bSocialReady = false;
+	double OnlineSince = 0.0;
 
 	// voice
 	TSharedPtr<IVoiceCapture> VoiceCapture;

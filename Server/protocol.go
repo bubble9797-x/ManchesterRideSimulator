@@ -41,6 +41,7 @@ const (
 	CPulse   = 0x0B
 	CFocus   = 0x0C
 	CLogout  = 0x09 // forget the remembered-login token
+	CSocial  = 0x10 // u8 action ...  friends and ride-outs, see social.go
 
 	// server -> client
 	SLoginResult = 0x81
@@ -58,6 +59,7 @@ const (
 	SPulse       = 0x8E
 	SFocus       = 0x8F
 	SPings       = 0x8D // u8 n  n x (u16 id, u16 ms)
+	SSocial      = 0x91 // u8 kind ...  only sent to game build 15 and later, see social.go (0x90 is stunts.go)
 
 	StateSize = 35
 	ChunkSize = 1024

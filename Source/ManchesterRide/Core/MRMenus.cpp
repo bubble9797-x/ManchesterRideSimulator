@@ -84,7 +84,7 @@ bool AMRPlayerController::IsPreviewScreen(EMRMenuScreen S)
 	case EMRMenuScreen::Designs: case EMRMenuScreen::Multiplayer: case EMRMenuScreen::Server: case EMRMenuScreen::ServerLogin:
 	case EMRMenuScreen::ServerRegister: case EMRMenuScreen::Voice: case EMRMenuScreen::More: case EMRMenuScreen::Condition:
 	case EMRMenuScreen::Host: case EMRMenuScreen::Join: case EMRMenuScreen::Browser: case EMRMenuScreen::Mods:
-	case EMRMenuScreen::Friends: case EMRMenuScreen::AddFriend: case EMRMenuScreen::Riders:
+	case EMRMenuScreen::Friends: case EMRMenuScreen::AddFriend: case EMRMenuScreen::Riders: case EMRMenuScreen::Person: case EMRMenuScreen::RideOuts:
 		return true;
 	default: return false;
 	}
@@ -96,7 +96,7 @@ bool AMRPlayerController::IsNetworkScreen(EMRMenuScreen S)
 	{
 	case EMRMenuScreen::Multiplayer: case EMRMenuScreen::Server: case EMRMenuScreen::Host: case EMRMenuScreen::Join:
 	case EMRMenuScreen::Browser: case EMRMenuScreen::ServerLogin: case EMRMenuScreen::ServerRegister: case EMRMenuScreen::Voice:
-	case EMRMenuScreen::Friends: case EMRMenuScreen::AddFriend: case EMRMenuScreen::Riders:
+	case EMRMenuScreen::Friends: case EMRMenuScreen::AddFriend: case EMRMenuScreen::Riders: case EMRMenuScreen::Person:
 		return true;
 	default: return false;
 	}
@@ -215,6 +215,14 @@ void AMRPlayerController::RebuildMenu()
 		BuildLocalMenu();
 		break;
 
+	case EMRMenuScreen::Friends:
+	case EMRMenuScreen::AddFriend:
+	case EMRMenuScreen::Riders:
+	case EMRMenuScreen::Person:
+	case EMRMenuScreen::RideOuts:
+		BuildFriendsMenu();
+		break;
+
 	case EMRMenuScreen::Main:
 	{
 		Title = FText::FromString(TEXT("Manchester Ride Simulator"));
@@ -226,7 +234,8 @@ void AMRPlayerController::RebuildMenu()
 		}
 		Add(TEXT("play"), TEXT("Free roam"), FString(), [this]() { SetSoloDrive(false); CloseMenu(); });
 		FMRMenuItem& Net = Open(TEXT("users"), TEXT("Multiplayer"), EMRMenuScreen::Multiplayer);
-		Net.Extra = Presence;
+		const int32 Asks = bOnline ? SC->WaitingRequests() + SC->GetInvites().Num() : 0;
+		Net.Extra = Asks ? FString::Printf(TEXT("%d waiting"), Asks) : Presence;
 		Open(TEXT("map"), TEXT("Map & activities"), EMRMenuScreen::Map);
 		Open(TEXT("garage"), TEXT("Garage"), EMRMenuScreen::Garage);
 		Open(TEXT("helmet"), TEXT("Rider"), EMRMenuScreen::Rider);
@@ -299,25 +308,6 @@ void AMRPlayerController::RebuildMenu()
 		Hint(EKeys::MouseScrollUp, EKeys::Gamepad_RightTriggerAxis, TEXT("Zoom"));
 		break;
 	}
-
-	case EMRMenuScreen::RideOuts:
-		Title = FText::FromString(TEXT("Ride-outs"));
-		if (bOnline)
-		{
-			if (bHasWaypoint)
-				Add(TEXT("chat"), TEXT("Share waypoint in chat"), FString(), [this]()
-				{
-					GetServer()->SendChat(FString::Printf(TEXT("Ride-out waypoint: X %.0f Y %.0f"), Waypoint.X, Waypoint.Y));
-					LocalNotice(TEXT("Waypoint shared with everyone on the server"));
-				});
-			else Info(TEXT("Set a waypoint on the map first, then share it here."));
-		}
-		else
-		{
-			Info(TEXT("Ride-outs are for riders on the Manchester server. Join it to share a meeting point."));
-			Open(TEXT("globe"), TEXT("Manchester server"), EMRMenuScreen::Server);
-		}
-		break;
 
 	case EMRMenuScreen::More:
 	{
@@ -474,6 +464,15 @@ void AMRPlayerController::RebuildMenu()
 	case EMRMenuScreen::Multiplayer:
 	{
 		Title = FText::FromString(TEXT("Multiplayer"));
+		auto Social = [&]()
+		{
+			FMRMenuItem& F = Open(TEXT("star"), TEXT("Friends"), EMRMenuScreen::Friends, bOnline ? TEXT("Friends, requests and blocked riders.") : TEXT("Friends belong to your Manchester server account. Join it to see them."));
+			if (const int32 Waiting = bOnline ? SC->WaitingRequests() : 0) F.Extra = Waiting == 1 ? FString(TEXT("1 request")) : FString::Printf(TEXT("%d requests"), Waiting);
+			if (!bOnline) return;
+			FMRMenuItem& R = Open(TEXT("flag"), TEXT("Ride-outs"), EMRMenuScreen::RideOuts, TEXT("Share a meeting point and invite friends to it."));
+			if (const int32 Invites = SC->GetInvites().Num()) R.Extra = Invites == 1 ? FString(TEXT("1 invitation")) : FString::Printf(TEXT("%d invitations"), Invites);
+			else if (SC->GetRideOut().Id) R.Extra = SC->GetRideOut().Label;
+		};
 		if (bSession)
 		{
 			const AMRGameState* GS = GetWorld()->GetGameState<AMRGameState>();
@@ -490,14 +489,16 @@ void AMRPlayerController::RebuildMenu()
 				Add(TEXT("timer"), TEXT("Wheelie competition"), FString(), [this]() { ServerStartCompetition(EMRCompetition::LongestWheelie, 120.f); CloseMenu(); }).Extra = TEXT("2 min");
 				Add(TEXT("star"), TEXT("Trick competition"), FString(), [this]() { ServerStartCompetition(EMRCompetition::TrickScore, 180.f); CloseMenu(); }).Extra = TEXT("3 min");
 			}
+			Social();
 			Add(TEXT("exit"), TEXT("Leave session"), FString(), [GI]() { GI->LeaveSession(); });
 		}
 		else
 		{
 			Open(TEXT("globe"), TEXT("Manchester server"), EMRMenuScreen::Server, bOnline ? TEXT("You are connected. Chat, voice and leaving are in here.")
 				: SC && SC->HasSavedLogin() ? TEXT("Join with your saved login.") : TEXT("Log in or create an account to ride together."));
-			if (bOnline || (SC && SC->IsBusy())) Info(TEXT("Leave the Manchester server to host or join another session."));
-			else
+			Social();
+			const bool bRelay = bOnline || (SC && SC->IsBusy());
+			if (!bRelay)
 			{
 				Open(TEXT("server"), TEXT("Host a session"), EMRMenuScreen::Host, TEXT("Run a session on this PC and share its address."));
 				Open(TEXT("link"), TEXT("Join by address"), EMRMenuScreen::Join, TEXT("Enter an address a friend gave you."));
@@ -507,6 +508,7 @@ void AMRPlayerController::RebuildMenu()
 					Add(TEXT("play"), TEXT("Reconnect"), FString(), [GI]() { GI->Reconnect(); }).Help = GI->GetLastJoinAddress();
 			}
 			Open(TEXT("mic"), TEXT("Voice chat"), EMRMenuScreen::Voice, TEXT("Microphone, range and volume."));
+			if (bRelay) Info(TEXT("Leave the Manchester server to host or join another session."));
 		}
 		if (!GI->GetStatusText().IsEmpty()) Info(GI->GetStatusText().ToString());
 		break;

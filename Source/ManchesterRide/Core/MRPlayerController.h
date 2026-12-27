@@ -38,7 +38,7 @@ enum class EMRMenuScreen : uint8
 	ServerRegister,
 	Trainer, Phone, Condition, Codes,
 	Map, More, Customise, Designs, Voice, RideOuts,
-	Friends, AddFriend, Riders,
+	Friends, AddFriend, Riders, Person, // friends on the Manchester server
 };
 
 /** One row in the canvas menu (drawn by AMRHUD). Left/Right adjust, Confirm activates. */
@@ -252,6 +252,8 @@ private:
 	void CheckLocalRelay();
 	void CheckCityTraffic();
 	void CheckMenus();
+	void CheckFriends();
+	double CheckSince = 0;
 	int32 CheckPhase=0;
 	bool bCheckSettled=false;
 	void TickLocalSystems(float Dt);
@@ -332,6 +334,8 @@ private:
 	bool MenuPointer(const FKey& K, EInputEvent Event);
 	void TickMenu(float DeltaTime);
 	void LeaveRider(bool bKeep);
+	void BuildFriendsMenu();
+	void OpenPerson(const FString& Name);
 	void BeginRebind(FName Action);
 	bool FinishRebind(const FKey& Key);
 	void ApplyCustomisation(bool bRespawnVehicle);
@@ -348,6 +352,8 @@ private:
 	bool bMenuPad = false, bMenuReturning = false;
 	int32 WorldPick = -1, ServicePick = -1, ClinicPick = 0;
 	double ResetArmed = 0;
+	FString Armed;        // the row waiting for its second press
+	FString PersonName, FriendDraft, MeetDraft;
 	// Map page and preview dragging
 	FVector2D HubCentre = FVector2D::ZeroVector, PointerAt = FVector2D::ZeroVector, PointerFrom = FVector2D::ZeroVector;
 	float HubCmPerPixel = 0.f;

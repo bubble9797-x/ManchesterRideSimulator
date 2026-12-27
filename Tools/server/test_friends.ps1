@@ -1,0 +1,58 @@
+﻿# Friends and ride-outs with three real game clients on a throwaway loopback relay. Uses the menus themselves.
+# Anna and Ben become friends, ride out and fall out. Cat is a stranger who must learn nothing about it.
+param([ValidateRange(1024,65535)][int]$Port=19483,[string]$Pictures='')
+$ErrorActionPreference='Stop'
+$root=(Resolve-Path "$PSScriptRoot\..\..").Path
+$ue=if($env:MR_UE_ROOT){$env:MR_UE_ROOT}else{'C:\Program Files\Epic Games\UE_5.5'}
+$editor=(Resolve-Path "$ue\Engine\Binaries\Win64\UnrealEditor-Cmd.exe").Path
+$project=(Resolve-Path "$root\ManchesterRide.uproject").Path
+$go=if(Get-Command go.exe -ErrorAction SilentlyContinue){'go.exe'}else{"$env:ProgramFiles\Go\bin\go.exe"}
+$dir=(New-Item -ItemType Directory -Path (Join-Path $env:TEMP ('MRQA-Friends-'+[guid]::NewGuid().ToString('N')))).FullName
+$data=(New-Item -ItemType Directory -Path "$dir\data").FullName
+"server-ip=127.0.0.1" | Set-Content -Encoding ASCII "$data\server.properties"
+Push-Location "$root\Server"
+try { & $go build -trimpath -o "$dir\relay.exe" .; if($LASTEXITCODE){throw 'Relay build failed'} } finally { Pop-Location }
+$relay=[Diagnostics.Process]::new()
+$relay.StartInfo.FileName="$dir\relay.exe"
+$relay.StartInfo.Arguments="-port $Port -dir ""$data"""
+$relay.StartInfo.WorkingDirectory=$dir
+$relay.StartInfo.UseShellExecute=$false
+$relay.StartInfo.CreateNoWindow=$true
+$relay.StartInfo.RedirectStandardInput=$true
+$relay.StartInfo.RedirectStandardOutput=$true
+$null=$relay.Start()
+$stdout=$relay.StandardOutput.ReadToEndAsync()
+$clients=@()
+try {
+    Start-Sleep -Milliseconds 950
+    if($relay.HasExited){throw 'Loopback relay failed to start'}
+    if((Get-NetUDPEndpoint -OwningProcess $relay.Id -LocalPort $Port).LocalAddress -ne '127.0.0.1'){throw 'Expected loopback binding'}
+    Write-Host "Disposable test output $dir"
+    foreach($role in 'Cat','Anna','Ben') {
+        # Only Ben draws, for the pictures. The others run the same menus without a screen.
+        $screen=if($role -eq 'Ben'){@('-RenderOffscreen','-ForceRes','-windowed','-ResX=1920','-ResY=1080')}else{@('-nullrhi')}
+        $options=@("`"$project`"",'-game','-NoMenu',"-MRFriendsCheck=$role","-Server=127.0.0.1:$Port","`"-UserDir=$dir\$role`"","`"-abslog=$dir\$role.log`"",
+            '-nosound','-unattended','-nosplash','"-ExecCmds=t.MaxFPS 20"')+$screen
+        $process=Start-Process -FilePath $editor -ArgumentList $options -PassThru -WindowStyle Hidden
+        $null=$process.Handle
+        $clients+=$process
+        Start-Sleep -Seconds 8
+    }
+    $until=(Get-Date).AddSeconds(420)
+    foreach($c in $clients){ if(!$c.WaitForExit([Math]::Max(1000,[int]($until-(Get-Date)).TotalMilliseconds))){throw 'A client did not finish'} }
+} finally {
+    foreach($c in $clients){ if(!$c.HasExited){$c.Kill()} }
+    if(!$relay.HasExited) {
+        $relay.StandardInput.WriteLine('stop')
+        if(!$relay.WaitForExit(8000)){$relay.Kill()}
+    }
+    $stdout.Result | Set-Content "$dir\relay.log"
+}
+$checks=@(Select-String -Path "$dir\Anna.log","$dir\Ben.log","$dir\Cat.log" -Pattern 'FriendsCheck (PASS|FAIL).*' | ForEach-Object {$_.Matches[0].Value})
+$checks | ForEach-Object {Write-Host $_}
+if($Pictures){ New-Item -ItemType Directory -Force $Pictures | Out-Null; Get-ChildItem "$dir\Ben\Saved\Friends-*.png" | Copy-Item -Destination $Pictures }
+$saved=Get-Content -Raw "$data\friends.json"
+if($saved -match 'hash|salt|token|127\.0\.0\.1'){throw 'friends.json holds more than names'}
+if(Select-String -Path "$dir\*.log" -Quiet -Pattern 'Fatal error|Ensure condition failed'){throw "A client reported an engine failure. See $dir"}
+if(@($checks | Where-Object {$_ -match 'FAIL'}).Count -or $checks.Count -ne 19){throw "Friends checks incomplete or failed ($($checks.Count) reported). See $dir"}
+Write-Host "PASS friends, ride-outs, blocking and privacy with three clients ($($checks.Count) checks)"

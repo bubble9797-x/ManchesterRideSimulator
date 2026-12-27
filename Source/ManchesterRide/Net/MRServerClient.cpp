@@ -235,6 +235,9 @@ void UMRServerClient::ResetSession()
 	LastStateSent=LastPing=0;
 
 	SentStyle=0; Freestyle=0; NextStyle=0;
+	Friends.Reset(); Invites.Reset(); Notices.Reset(); NewMeetingPoint.Reset();
+	RideOut = FMRRideOut();
+	bSocialReady = false;
 	StopVoice();
 	MyId = 0;
 	bOp = false;
@@ -398,6 +401,7 @@ void UMRServerClient::HandleMessage(const std::vector<uint8_t>& M)
 			else if (!bRemember && PendingMode != EMRLoginMode::Saved) { SavedUser.Reset(); SavedToken.Reset(); IFileManager::Get().Delete(*LoginFile(), false, true, true); }
 			State = EMRServerState::Online;
 			bJustJoined = true;
+			OnlineSince = FPlatformTime::Seconds();
 			StatusText = FText::Format(LOCTEXT("Online", "Online on {0} as {1}"), FText::FromString(ServerName), FText::FromString(MyName));
 			UE_LOG(LogManchesterRide, Log, TEXT("Server: logged in as %s (id %d%s)"), *MyName, MyId, bOp ? TEXT(", operator") : TEXT(""));
 			AddChat(ChatSystem, FString(), FString::Printf(TEXT("Joined %s. Press T to chat, hold V to talk, Tab for the rider list."), *ServerName));
@@ -478,6 +482,9 @@ void UMRServerClient::HandleMessage(const std::vector<uint8_t>& M)
 		if (!R.bBad) AddChat(Kind, From, Text);
 		break;
 	}
+	case SSocial:
+		if (IsOnline()) HandleSocial(R);
+		break;
 	case SKick:
 		Fail(FText::Format(LOCTEXT("Kicked", "Disconnected by the server: {0}"), T(R.Str())));
 		break;
@@ -550,6 +557,178 @@ void UMRServerClient::HandleMessage(const std::vector<uint8_t>& M)
 	}
 	default:
 		break;
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Friends and ride-outs (Server/social.go)
+// ---------------------------------------------------------------------------
+
+EMRRelation UMRServerClient::RelationWith(const FString& Name) const
+{
+	const FMRFriend* F = Friends.FindByPredicate([&](const FMRFriend& E) { return E.Name.Equals(Name, ESearchCase::IgnoreCase); });
+	return F ? F->Relation : EMRRelation::None;
+}
+
+int32 UMRServerClient::WaitingRequests() const
+{
+	int32 N = 0;
+	for (const FMRFriend& F : Friends) N += F.Relation == EMRRelation::Incoming;
+	return N;
+}
+
+void UMRServerClient::SetRelation(const FString& Name, EMRRelation Relation, bool bOnline)
+{
+	Friends.RemoveAll([&](const FMRFriend& E) { return E.Name.Equals(Name, ESearchCase::IgnoreCase); });
+	if (Relation == EMRRelation::None) return;
+	Friends.Add({ Name, Relation, bOnline });
+	Friends.Sort([](const FMRFriend& A, const FMRFriend& B) { return A.Name.Compare(B.Name, ESearchCase::IgnoreCase) < 0; });
+}
+
+void UMRServerClient::Social(uint8 Action, const FString& Name)
+{
+	if (!HasFriends()) return;
+	FWriter W; W.U8(CSocial); W.U8(Action); W.Str(Utf8(Name.TrimStartAndEnd().Left(32)));
+	Link->SendReliable(W.B);
+}
+
+void UMRServerClient::ShareMeetingPoint(const FVector2D& Point, const FString& Label)
+{
+	if (!HasFriends()) return;
+	FWriter W; W.U8(CSocial); W.U8(ActMeet); W.F64(Point.X); W.F64(Point.Y); W.Str(Utf8(Label.TrimStartAndEnd().Left(40)));
+	Link->SendReliable(W.B);
+}
+
+void UMRServerClient::AnswerInvite(uint32 Id, bool bAccept)
+{
+	if (!HasFriends()) return;
+	FWriter W; W.U8(CSocial); W.U8(ActAnswer); W.U32(Id); W.U8(bAccept ? 1 : 0);
+	Link->SendReliable(W.B);
+}
+
+void UMRServerClient::LeaveRideOut()
+{
+	if (!HasFriends()) return;
+	FWriter W; W.U8(CSocial); W.U8(ActLeave);
+	Link->SendReliable(W.B);
+}
+
+bool UMRServerClient::TakeNotice(FString& Out)
+{
+	if (Notices.IsEmpty()) return false;
+	Out = Notices[0];
+	Notices.RemoveAt(0);
+	return true;
+}
+
+bool UMRServerClient::TakeMeetingPoint(FVector2D& Out)
+{
+	if (!NewMeetingPoint.IsSet()) return false;
+	Out = *NewMeetingPoint;
+	NewMeetingPoint.Reset();
+	return true;
+}
+
+void UMRServerClient::HandleSocial(FReader& R)
+{
+	auto Say = [this](const FString& Text)
+	{
+		UE_LOG(LogManchesterRide, Log, TEXT("Friends: %s"), *Text);
+		if (Notices.Num() < 5) Notices.Add(Text);
+	};
+	auto ReadPlace = [&](FMRRideOut& Out)
+	{
+		Out.Host = FromUtf8(R.Str());
+		const double X = R.F64(), Y = R.F64();
+		Out.Point = FVector2D(X, Y);
+		Out.Label = FromUtf8(R.Str());
+	};
+	switch (R.U8())
+	{
+	case SocList:
+	{
+		const uint8 Page = R.U8();
+		if (Page & 1) Friends.Reset();
+		for (int32 N = R.U8(); N > 0 && !R.bBad; --N)
+		{
+			const FString Name = FromUtf8(R.Str());
+			const uint8 Relation = R.U8();
+			const bool bOnline = R.U8() != 0;
+			if (!R.bBad && Relation <= uint8(EMRRelation::Blocked)) SetRelation(Name, EMRRelation(Relation), bOnline);
+		}
+		if (Page & 2)
+		{
+			bSocialReady = true;
+			if (const int32 Waiting = WaitingRequests()) Say(Waiting == 1 ? FString(TEXT("You have a friend request")) : FString::Printf(TEXT("You have %d friend requests"), Waiting));
+		}
+		break;
+	}
+	case SocSet:
+	{
+		const FString Name = FromUtf8(R.Str());
+		const uint8 Relation = R.U8();
+		const bool bOnline = R.U8() != 0;
+		if (!R.bBad && Relation <= uint8(EMRRelation::Blocked)) SetRelation(Name, EMRRelation(Relation), bOnline);
+		break;
+	}
+	case SocResult:
+	{
+		R.U8();
+		const FString Text = FromUtf8(R.Str());
+		if (!R.bBad) Say(Text);
+		break;
+	}
+	case SocNotice:
+	{
+		const uint8 What = R.U8();
+		const FString Name = FromUtf8(R.Str());
+		if (R.bBad) break;
+		if (What == 1) Say(Name + TEXT(" sent you a friend request"));
+		else if (What == 2) Say(Name + TEXT(" accepted your friend request"));
+		else if (What == 3) Say(Name + TEXT(" is online"));
+		break;
+	}
+	case SocRide:
+	{
+		FMRRideOut New;
+		New.Id = R.U32();
+		if (New.Id)
+		{
+			ReadPlace(New);
+			for (int32 N = R.U8(); N > 0 && !R.bBad; --N)
+			{
+				const FString Name = FromUtf8(R.Str());
+				New.Riders.Emplace(Name, R.U8());
+			}
+		}
+		if (R.bBad) break;
+		if (New.Id && New.Host != MyName)
+		{
+			// Joining is something you chose, so the point becomes your waypoint once. Later moves only tell you.
+			if (RideOut.Id != New.Id) NewMeetingPoint = New.Point;
+			else if (!RideOut.Point.Equals(New.Point, 1.0)) Say(New.Host + TEXT(" moved the meeting point"));
+		}
+		RideOut = MoveTemp(New);
+		break;
+	}
+	case SocInvite:
+	{
+		FMRRideOut New;
+		New.Id = R.U32();
+		ReadPlace(New);
+		if (R.bBad || !New.Id) break;
+		if (Invites.RemoveAll([&](const FMRRideOut& E) { return E.Id == New.Id; }) == 0)
+			Say(FString::Printf(TEXT("%s invites you to a ride-out. Answer in Multiplayer, Ride-outs"), *New.Host));
+		if (Invites.Num() < 32) Invites.Add(MoveTemp(New));
+		break;
+	}
+	case SocGone:
+	{
+		const uint32 Id = R.U32();
+		Invites.RemoveAll([&](const FMRRideOut& E) { return E.Id == Id; });
+		break;
+	}
+	default: break;
 	}
 }
 
