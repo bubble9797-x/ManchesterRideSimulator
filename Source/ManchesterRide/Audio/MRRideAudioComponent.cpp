@@ -55,9 +55,8 @@ int32 UMRRideAudioComponent::OnGenerateAudio(float* OutAudio, int32 NumSamples)
 	const float Smooth = 1.f - FMath::Exp(-1.f / (0.03f * Rate)); // ~30 ms parameter smoothing
 	const float Dt = 1.f / Rate;
 	const float Rain=RainTarget.load();
-	const bool Storm=StormActive.load();
-	const int32 Channel=RadioChannel.load();
-	const float Volume=RadioGain.load();
+	const float Closed=HelmetTarget.load(), Roll=ThunderGain.load();
+	if(const float Delay=ThunderDelay.exchange(-1.f); Delay>=0) ThunderAge=-Delay;
 
 	for (int32 i = 0; i < NumSamples; ++i)
 	{
@@ -114,19 +113,13 @@ int32 UMRRideAudioComponent::OnGenerateAudio(float* OutAudio, int32 NumSamples)
 		if (RainLevel>.0001f)
 		{
 			S+=RainLevel*(.042f*White+.16f*NoiseLP2+.14f*NoiseLP1);
-			// Slow filtered rumble with a long decay. No light flashes.
-			if (Storm)
-			{
-				ThunderTime+=Dt;
-				if (ThunderTime>18.f) ThunderTime-=18.f;
-				ThunderLow+=FMath::Min(1.f,410.f*Dt)*(White-ThunderLow);
-				if (ThunderTime>2.f && ThunderTime<8.f)
-				{
-					const float Age=ThunderTime-2.f;
-					S+=RainLevel*ThunderLow*FMath::Min(1.f,Age*3.f)*FMath::Exp(-Age*.73f)*1.4f;
-				}
-			}
-			else ThunderTime=0;
+		}
+		// Filtered rumble with a long decay, timed from the strike by MRWorldEnvironment.
+		if (ThunderAge<9.f)
+		{
+			ThunderAge+=Dt;
+			ThunderLow+=FMath::Min(1.f,410.f*Dt)*(White-ThunderLow);
+			if (ThunderAge>0) S+=Roll*ThunderLow*FMath::Min(1.f,ThunderAge*3.f)*FMath::Exp(-ThunderAge*.73f)*1.4f;
 		}
 		// Wind rises with the square of speed
 		S += NoiseLP3 * 6.f * SpeedN * SpeedN * 0.12f;
@@ -149,28 +142,8 @@ int32 UMRRideAudioComponent::OnGenerateAudio(float* OutAudio, int32 NumSamples)
 			S += .62f * ShotGain * (.58f*Crack + .39f*Body + .68f*Tail);
 			ShotAge += Dt;
 		}
-		// Two original sequenced instrumentals. Fade to silence before changing patterns.
-		if (Channel || RadioLevel>.0001f)
-		{
-			RadioLevel+=((Channel==AudibleChannel?Volume:0.f)-RadioLevel)*Smooth;
-			if (Channel!=AudibleChannel && RadioLevel<.0001f) {AudibleChannel=Channel; BeatClock=TonePhase=0;}
-			if (AudibleChannel && RadioLevel>.0001f)
-			{
-				static constexpr float Notes[2][16]={
-					{110,165,220,165,131,196,165,147,98,147,196,247,131,165,196,147},
-					{147,220,294,220,349,330,262,220,196,294,392,294,262,330,220,165}};
-				const float Tempo=AudibleChannel==1?4.2f:2.8f;
-				const int Step=int(BeatClock);
-				const float Beat=BeatClock-Step;
-				TonePhase+=Notes[AudibleChannel-1][Step]*Dt;
-				TonePhase-=FMath::FloorToFloat(TonePhase);
-				const float Tone=FMath::Sin(2*PI*TonePhase)*FMath::Sin(PI*Beat);
-				const float Kick=Step%4==0?FMath::Sin(Beat*88.f)*FMath::Exp(-9.f*Beat):0.f;
-				S+=RadioLevel*(.18f*Tone+.16f*Kick);
-				BeatClock+=Dt*Tempo;
-				if (BeatClock>=16) BeatClock-=16;
-			}
-		}
+		Helmet+=(Closed-Helmet)*Smooth;
+		S=Muffle.Next(S,Dt,Helmet);
 		OutAudio[i] = FMath::Clamp(S, -1.f, 1.f);
 	}
 	return NumSamples;

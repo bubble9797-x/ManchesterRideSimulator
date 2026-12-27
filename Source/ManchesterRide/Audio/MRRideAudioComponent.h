@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "Components/SynthComponent.h"
+#include "Sim/RadioSynth.h"
 #include <atomic>
 #include "MRRideAudioComponent.generated.h"
 
@@ -27,8 +28,11 @@ public:
 	void SetVoice(EVoice InVoice, int32 InCylinders);
 	void SetDriveState(float Rpm, float Throttle, float MotorPowerW, float SpeedMps);
 	void SetTyreState(float Roughness, float SkidAmount, bool bGrounded);
-	void SetRain(float Amount,bool Storm) { RainTarget.store(Amount); StormActive.store(Storm); }
-	void SetRadio(int32 Channel,float Volume) { RadioChannel.store(Channel); RadioGain.store(Volume); }
+	void SetRain(float Amount) { RainTarget.store(Amount); }
+	/** One roll of thunder after Delay seconds. */
+	void TriggerThunder(float Delay,float Gain) { ThunderGain.store(Gain); ThunderDelay.store(Delay); }
+	/** 0 open air, 1 inside a closed helmet. */
+	void SetHelmet(float Amount) { HelmetTarget.store(Amount); }
 	void TriggerShot(float Gain) { PendingShot.store(Gain); }
 	void TriggerThump(float Strength);
 
@@ -48,12 +52,9 @@ private:
 	std::atomic<bool> bTargetGrounded{ true };
 	std::atomic<float> PendingShot{ 0.f };
 	std::atomic<float> RainTarget{0};
-	std::atomic<bool> StormActive{false};
-	float RainLevel=0,ThunderTime=0,ThunderLow=0;
-	std::atomic<int32> RadioChannel{0};
-	std::atomic<float> RadioGain{0};
-	int32 AudibleChannel=0;
-	float RadioLevel=0, BeatClock=0, TonePhase=0;
+	std::atomic<float> ThunderDelay{-1.f}, ThunderGain{0}, HelmetTarget{0};
+	float RainLevel=0, ThunderAge=100, ThunderLow=0, Helmet=0;
+	MRRadio::FHelmetMuffle Muffle;
 	float ShotAge = 1.f, ShotGain = 0.f, ShotNoise = 0.f;
 	std::atomic<float> PendingThump{ 0.f };
 

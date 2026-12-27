@@ -67,5 +67,33 @@ bool FMRSignals::Load(const FString& Path)
 		CrossingsIn.Add(CellOf(C.P), i);
 		Crossings.Add(C);
 	}
+	FindBoxes();
 	return true;
+}
+
+// The source data has no box junctions, so they are placed where a real one is likely: signalled
+// crossroads with at least three approaches, in the space between the stop lines.
+void FMRSignals::FindBoxes()
+{
+	TMap<int32, TArray<int32>> Groups;
+	for (int32 i = 0; i < Stops.Num(); ++i) if (Stops[i].bTwoPhase) Groups.FindOrAdd(Stops[i].Junction).Add(i);
+	for (const auto& Group : Groups)
+	{
+		if (Group.Value.Num() < 3) continue;
+		FBox Best{};
+		double BestCost = 6000.0;
+		for (const int32 I : Group.Value) for (const int32 J : Group.Value)
+		{
+			const FStop& A = Stops[I]; const FStop& B = Stops[J];
+			if (A.Phase != 0 || B.Phase != 1) continue;
+			const double Sine = FVector2D::CrossProduct(A.Dir, B.Dir);
+			if (FMath::Abs(Sine) < 0.8) continue;
+			const double Along = FVector2D::CrossProduct(B.P - A.P, B.Dir) / Sine, Other = FVector2D::CrossProduct(B.P - A.P, A.Dir) / Sine;
+			// Both stop lines must face the middle, with room for a box in front of them.
+			if (Along < 500.0 || Other < 500.0 || Along + Other >= BestCost) continue;
+			BestCost = Along + Other;
+			Best = { A.P + A.Dir * Along, A.Dir, B.Dir, float(Along - 150.0), float(Other - 150.0) };
+		}
+		if (BestCost < 6000.0) BoxesIn.Add(CellOf(Best.C), Best);
+	}
 }

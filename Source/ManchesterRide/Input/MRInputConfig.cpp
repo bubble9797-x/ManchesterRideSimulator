@@ -86,6 +86,10 @@ void UMRInputConfig::CreateActions()
 	MediaNext = MakeAction(this,TEXT("IA_Next"),EInputActionValueType::Boolean);
 	MediaPause = MakeAction(this,TEXT("IA_Pause"),EInputActionValueType::Boolean);
 	StuntWheel = MakeAction(this,TEXT("IA_StuntWheel"),EInputActionValueType::Boolean);
+	DriveAim = MakeAction(this,TEXT("IA_DriveAim"),EInputActionValueType::Boolean);
+	DriveFire = MakeAction(this,TEXT("IA_DriveFire"),EInputActionValueType::Boolean);
+	DriveWheel = MakeAction(this,TEXT("IA_DriveWheel"),EInputActionValueType::Boolean);
+	DriveFocus = MakeAction(this,TEXT("IA_DriveFocus"),EInputActionValueType::Boolean);
 	Quick = {OneHand,NoHand,KneeKnock};
 	for(int I=4;I<=6;++I) Quick.Add(MakeAction(this,*FString::Printf(TEXT("IA_Quick%d"),I),EInputActionValueType::Boolean));
 	Bindables = {
@@ -93,7 +97,7 @@ void UMRInputConfig::CreateActions()
 		{ TEXT("FrontBrake"), NSLOCTEXT("MR", "BFront", "Front brake"),             FrontBrake,   EKeys::S,           EKeys::Gamepad_LeftTriggerAxis },
 		{ TEXT("RearBrake"),  NSLOCTEXT("MR", "BRear", "Rear brake"),               RearBrake,    EKeys::X,           EKeys::Gamepad_LeftShoulder },
 		{ TEXT("Wheelie"),    NSLOCTEXT("MR", "BWheelie", "Wheelie"),               Wheelie,      EKeys::LeftShift,   EKeys::Gamepad_RightShoulder },
-		{ TEXT("Stand"), NSLOCTEXT("MR", "BStand", "Stand on pegs"), Stand, EKeys::F, EKeys::Gamepad_LeftThumbstick },
+		{ TEXT("Stand"), NSLOCTEXT("MR", "BStand", "Stand on pegs / sprint on foot"), Stand, EKeys::F, EKeys::Gamepad_LeftThumbstick },
 		{ TEXT("Dismount"), NSLOCTEXT("MR", "BDismount", "Dismount / walk"), Dismount, EKeys::G, EKeys::Gamepad_Special_Right },
 		{ TEXT("Hop"),        NSLOCTEXT("MR", "BHop", "Bunny hop / jump"),          Hop,          EKeys::SpaceBar,    EKeys::Gamepad_FaceButton_Bottom },
 		{ TEXT("Clutch"),     NSLOCTEXT("MR", "BClutch", "Clutch (hold)"),          Clutch,       EKeys::LeftControl, EKeys::Gamepad_FaceButton_Right },
@@ -114,6 +118,10 @@ void UMRInputConfig::CreateActions()
 #endif
 		{ TEXT("StuntWheel"), FText::FromString(TEXT("Trick wheel")), StuntWheel, EKeys::B, EKeys::Gamepad_Special_Left },
 	};
+	Bindables.Add({TEXT("DriveAim"),FText::FromString(TEXT("Drive By: aim")),DriveAim,EKeys::RightMouseButton,EKeys::Gamepad_LeftShoulder,true});
+	Bindables.Add({TEXT("DriveFire"),FText::FromString(TEXT("Drive By: use tool")),DriveFire,EKeys::LeftMouseButton,EKeys::Gamepad_RightShoulder,true});
+	Bindables.Add({TEXT("DriveWheel"),FText::FromString(TEXT("Drive By: tool wheel")),DriveWheel,EKeys::MiddleMouseButton,EKeys::Gamepad_DPad_Right,true});
+	Bindables.Add({TEXT("DriveFocus"),FText::FromString(TEXT("Drive By: slow motion")),DriveFocus,EKeys::V,EKeys::Gamepad_DPad_Down,true});
 	const FKey Keys[]={EKeys::One,EKeys::Two,EKeys::Three,EKeys::Four,EKeys::Five,EKeys::Six};
 	for(int I=0;I<6;++I) Bindables.Add(FBindable{FName(*FString::Printf(TEXT("Favourite%d"),I)),FText::FromString(FString::Printf(TEXT("Hold favourite %d"),I+1)),Quick[I],Keys[I],FKey()});
 }
@@ -134,6 +142,7 @@ void UMRInputConfig::Rebuild(const TArray<FMRKeyBinding>& Overrides, bool bInver
 {
 	RidingContext = NewObject<UInputMappingContext>(this); // unique names: Rebuild() can run many times
 	MenuContext = NewObject<UInputMappingContext>(this);
+	CombatContext = NewObject<UInputMappingContext>(this);
 	UInputMappingContext* R = RidingContext;
 	ActiveKeyboard.Reset();
 	ActiveGamepad.Reset();
@@ -151,6 +160,12 @@ void UMRInputConfig::Rebuild(const TArray<FMRKeyBinding>& Overrides, bool bInver
 		}
 		ActiveKeyboard.Add(B.Name, Kb);
 		ActiveGamepad.Add(B.Name, Pad);
+		if (B.bCombat)
+		{
+			CombatContext->MapKey(B.Action, Kb);
+			if (Pad.IsValid()) CombatContext->MapKey(B.Action, Pad);
+			continue;
+		}
 		R->MapKey(B.Action, Kb);
 		if (!Pad.IsValid()) continue;
 		FEnhancedActionKeyMapping& PadMap = R->MapKey(B.Action, Pad);

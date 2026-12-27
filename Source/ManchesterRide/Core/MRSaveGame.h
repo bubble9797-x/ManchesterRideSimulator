@@ -193,6 +193,14 @@ public:
 	UPROPERTY() int32 WeatherDetail=2;
 	UPROPERTY() bool bRainStreaks=true;
 	UPROPERTY() bool bPhoneLight=false;
+	UPROPERTY() bool bPhoneBlur=true;      // soften the street behind the phone
+	UPROPERTY() int32 LightningFlash=1;    // 0 off, 1 soft, 2 bright
+	UPROPERTY() int32 CameraEffects=2;     // motion blur, grain, fringe, vignette: 0 off, 1 reduced, 2 full
+	UPROPERTY() int32 HelmetAudio=1;       // 0 off, 1 first person, 2 always
+	UPROPERTY() bool bBikeSpeaker=false;   // radio positioned on the vehicle instead of in the helmet
+	UPROPERTY() bool bRadioTalk=true;
+	UPROPERTY() bool bStamina=true;
+	UPROPERTY() TArray<FName> Discovered;  // MRLandmarks names
 	UPROPERTY() TMap<FString,FString> SoloCodes;
 	// Records
 	UPROPERTY() float BestWheelieDistance = 0.f;

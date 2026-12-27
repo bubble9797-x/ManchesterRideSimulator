@@ -12,6 +12,8 @@
 #include "Net/MRNetworkSettings.h"
 #include "Net/MRServerClient.h"
 #include "Vehicles/MRRideVehicle.h"
+#include "Core/MRDriveBySave.h"
+#include "World/MRDriveByArena.h"
 #include "Vehicles/MRStunts.h"
 #include "Vehicles/MRVehicleLibrary.h"
 #include "World/MRGeoWorld.h"
@@ -299,6 +301,8 @@ void AMRPlayerController::ApplyInputContexts()
 	UMRInputConfig* C = UMRInputConfig::Get();
 	// The full map takes the menu context too, so riding keys (W/S/Esc...) don't fire underneath it.
 	Sub->AddMappingContext((IsMenuOpen() || bMapOpen) ? C->MenuContext.Get() : C->RidingContext.Get(), 0);
+	// Only Drive By has combat keys. They sit above the riding keys and go when the mode ends.
+	if (IsSoloDrive() && !IsMenuOpen() && !bMapOpen) Sub->AddMappingContext(C->CombatContext.Get(), 1);
 }
 
 // ---------------------------------------------------------------------------
@@ -355,7 +359,7 @@ void AMRPlayerController::ClearWaypoint()
 bool AMRPlayerController::TryRoadTravel(FVector2D Point, bool bMapMarker)
 {
 	auto* Ride=GetVehicle();
-	if (!CanPlaySolo() || bSoloDrive || !Ride || Ride->IsReplayPlaying() || Ride->IsOnFoot())
+	if (!GetRules().Travel || !Ride || Ride->IsReplayPlaying() || Ride->IsOnFoot())
 	{
 		LocalNotice(TEXT("Fast travel requires solo free roam and a mounted rider"));
 		return false;
@@ -539,7 +543,7 @@ void AMRPlayerController::PlayerTick(float DeltaTime)
 	AMRRideVehicle* V = GetVehicle();
 	if (V != LastVehicle.Get())
 	{
-		if (auto* Old=LastVehicle.Get()) { Old->SetRadio(0,0); Old->LocalRide={}; Old->TakeImpact(); Old->ClearPulse(); }
+		if (auto* Old=LastVehicle.Get()) { Old->SetRadio(0,0,0,false,false); Old->LocalRide={}; Old->TakeImpact(); Old->ClearPulse(); }
 		LastVehicle = V;
 		ApplyProfileToVehicle();
 	}
@@ -656,7 +660,7 @@ void AMRPlayerController::ApplyProfileToVehicle()
 	V->SetAssistSettings(A);
 	V->PreviewBikeColours(P->FrameColor, P->RimColor, P->PlasticColor);
 	V->SetCameraSensitivity(P->CameraSensitivity);
-	V->SetCameraMode((Screen == EMRMenuScreen::Garage || Screen == EMRMenuScreen::Rider) ? EMRCameraMode::GaragePreview : (P->bFirstPerson && !IsSoloDrive() ? EMRCameraMode::FirstPerson : EMRCameraMode::ThirdPerson));
+	V->SetCameraMode((Screen == EMRMenuScreen::Garage || Screen == EMRMenuScreen::Rider) ? EMRCameraMode::GaragePreview : (P->bFirstPerson ? EMRCameraMode::FirstPerson : EMRCameraMode::ThirdPerson));
 	SetViewTarget(V);
 }
 
@@ -765,7 +769,7 @@ void AMRPlayerController::UpdateRidingInput(float DeltaTime)
 		ComboLeft-=DeltaTime;
 		if(ComboLeft<=0 || V->GetSimState().bCrashed) Combo=0;
 		if(V->StuntId!=LastStyle) bStyleAwarded=false;
-		if(V->StuntId!=LastStyle || FMath::Abs(V->GetSpeedMps())<2.f || bTrainerDirty || bSoloDrive || !P->bFreestyle || V->GetSimState().bCrashed)
+		if(V->StuntId!=LastStyle || FMath::Abs(V->GetSpeedMps())<2.f || bTrainerDirty || !GetRules().Records || !P->bFreestyle || V->GetSimState().bCrashed)
 		{
 			StyleTime=0;
 			LastStyle=V->StuntId;
@@ -807,7 +811,7 @@ void AMRPlayerController::OnAssistDown(const FInputActionValue&) { if (UMRSaveGa
 void AMRPlayerController::OnRespawn(const FInputActionValue&) { if (AMRRideVehicle* V = GetVehicle()) V->RequestRespawn(); }
 void AMRPlayerController::OnReplay(const FInputActionValue&) { if (!IsMenuOpen() && !bMapOpen && !IsSoloDrive()) if (AMRRideVehicle* V = GetVehicle()) V->ToggleReplay(); }
 void AMRPlayerController::OnOpenMenu(const FInputActionValue&) { if (!IsMenuOpen()) OpenMenu(EMRMenuScreen::Main); }
-void AMRPlayerController::OnDismount(const FInputActionValue&) { if (!IsSoloDrive()) if (AMRRideVehicle* V = GetVehicle()) V->ToggleOnFoot(); }
+void AMRPlayerController::OnDismount(const FInputActionValue&) { if (GetRules().Dismount) if (AMRRideVehicle* V = GetVehicle()) V->ToggleOnFoot(); }
 
 void AMRPlayerController::MRMap(const FString& MapName)
 {
@@ -821,7 +825,6 @@ void AMRPlayerController::OnCamera(const FInputActionValue&)
 {
 	if (AMRRideVehicle* V = GetVehicle())
 	{
-		if (IsSoloDrive()) return;
 		V->CycleCameraMode();
 		if (UMRSaveGame* P = GetProfile()) P->bFirstPerson = V->GetCameraMode() == EMRCameraMode::FirstPerson;
 	}
@@ -876,7 +879,7 @@ bool AMRPlayerController::InputKey(const FInputKeyParams& Params)
 	if (IsSoloDrive() && !IsMenuOpen() && !bMapOpen && !bChatOpen && !bWheelVisible && !bPlayerListHeld && Params.Event == IE_Pressed &&
 		(K == EKeys::MouseScrollUp || K == EKeys::MouseScrollDown))
 	{
-		PulseSlot=(PulseSlot+(K == EKeys::MouseScrollUp ? 1 : 2))%3; RingCooldown=.25f;
+		if (Arena && DriveSave) DriveTool=Arena->Sim.Cycle(DriveTool,K == EKeys::MouseScrollUp ? 1 : -1,DriveSave->Career);
 		return true;
 	}
 	// The captured mouse controls a virtual pointer. Commit the displayed sector once.
@@ -1368,8 +1371,8 @@ void AMRPlayerController::RebuildMenu()
 		Title = LOCTEXT("TitleMain", "MANCHESTER RIDING SIMULATOR");
 		Add(LOCTEXT("Ride", "Ride (free roam)"), FText::GetEmpty(), [this]() { SetSoloDrive(false); CloseMenu(); });
 		if (CanPlaySolo() && GetVehicle() && !GetVehicle()->IsOnFoot() && !GetVehicle()->IsReplayPlaying())
-			Add(FText::FromString(bSoloDrive ? TEXT("Leave Drive By") : TEXT("Drive By / solo ring challenge")),
-				FText::FromString(FString::Printf(TEXT("Best %d"),P->SoloRingBest)),[this](){SetSoloDrive(!bSoloDrive);CloseMenu();});
+			Add(FText::FromString(bSoloDrive ? TEXT("Leave Drive By") : TEXT("Drive By (solo, clear the drones)")),
+				FText::FromString(DriveSave ? FString::Printf(TEXT("Best %d"),DriveSave->BestScore) : FString(TEXT("Solo only"))),[this](){SetSoloDrive(!bSoloDrive);CloseMenu();});
 		Add(LOCTEXT("WesternCircuit", "Route to western race circuit"), FText::GetEmpty(), [this]()
 		{
 			SetWaypoint(FVector2D(-3059200,-268800)); CloseMenu(); OnOpenMap(FInputActionValue());
@@ -1378,7 +1381,7 @@ void AMRPlayerController::RebuildMenu()
 		{
 			SetWaypoint(FVector2D(2163200,-755200)); CloseMenu(); OnOpenMap(FInputActionValue());
 		});
-		if (CanPlaySolo() && !bSoloDrive && bHasWaypoint)
+		if (GetRules().Travel && bHasWaypoint)
 			Add(LOCTEXT("SoloTravel", "Fast travel to waypoint (solo)"), FText::GetEmpty(), [this]()
 			{
 				TeleportToWaypoint();
@@ -1694,6 +1697,42 @@ void AMRPlayerController::RebuildMenu()
 		Add(FText::FromString(TEXT("Rain streaks and phone drops")),OnOff(P->bRainStreaks),nullptr,[P](int){P->bRainStreaks=!P->bRainStreaks;});
 		Add(FText::FromString(TEXT("Rain and thunder volume")),Num(P->RainVolume,2),nullptr,[P](int D){P->RainVolume=FMath::Clamp(P->RainVolume+D*.05f,0.f,1.f);});
 		Add(FText::FromString(TEXT("Radio volume")),Num(P->RadioVolume,2),nullptr,[P](int D){P->RadioVolume=FMath::Clamp(P->RadioVolume+D*.05f,0.f,1.f);});
+		{
+			auto Choice=[&](const TCHAR* Label,int32* Value,TArray<FString> Names)
+			{
+				const int32 Count=Names.Num();
+				Add(FText::FromString(Label),FText::FromString(Names[FMath::Clamp(*Value,0,Count-1)]),nullptr,
+					[Value,Count](int32 D){*Value=(FMath::Clamp(*Value,0,Count-1)+Count+D)%Count;});
+			};
+			auto Flag=[&](const TCHAR* Label,bool* Value){Add(FText::FromString(Label),OnOff(*Value),nullptr,[Value](int32){*Value=!*Value;});};
+			auto Percent=[&](const TCHAR* Label,int32* Value){Add(FText::FromString(Label),FText::FromString(FString::Printf(TEXT("%d%%"),*Value)),nullptr,
+				[Value](int32 D){*Value=FMath::Clamp(*Value+5*D,0,100);});};
+			auto Ratio=[&](const TCHAR* Label,float* Value,float Low,float High,float Step){Add(FText::FromString(Label),Num(*Value,2),nullptr,
+				[Value,Low,High,Step](int32 D){*Value=FMath::Clamp(*Value+D*Step,Low,High);});};
+			Info(FText::FromString(TEXT("SOUND")));
+			Choice(TEXT("Helmet sound"),&P->HelmetAudio,{TEXT("Off"),TEXT("First person"),TEXT("Always")});
+			Flag(TEXT("Radio from the bike (3D sound)"),&P->bBikeSpeaker);
+			Flag(TEXT("Radio bulletins"),&P->bRadioTalk);
+			Info(FText::FromString(TEXT("ACCESSIBILITY AND CAMERA")));
+			Choice(TEXT("Lightning flashes"),&P->LightningFlash,{TEXT("Off (thunder only)"),TEXT("Soft"),TEXT("Bright")});
+			Choice(TEXT("Camera effects (blur, grain, vignette)"),&P->CameraEffects,{TEXT("Off"),TEXT("Reduced"),TEXT("Full")});
+			Flag(TEXT("Blur the street behind the phone"),&P->bPhoneBlur);
+			Info(FText::FromString(TEXT("SOLO WORLD AND CONDITION")));
+			Percent(TEXT("Traffic density"),&P->TrafficPercent);
+			Percent(TEXT("Pedestrian density"),&P->PedestrianPercent);
+			Choice(TEXT("City trams"),&P->TramFrequency,{TEXT("Off"),TEXT("Every 180 s"),TEXT("Every 120 s"),TEXT("Every 75 s")});
+			Flag(TEXT("Rider stamina"),&P->bStamina);
+			Flag(TEXT("Motorcycle damage affects handling"),&P->bWearEnabled);
+			Ratio(TEXT("Visible damage"),&P->DamageEffects,0.f,1.f,.1f);
+			Ratio(TEXT("Rider recovery speed"),&P->RecoveryRate,.25f,4.f,.25f);
+			if (IsSoloDrive() && DriveSave)
+			{
+				Info(FText::FromString(TEXT("DRIVE BY")));
+				Flag(TEXT("Slow motion while focusing"),&DriveSave->bSlowFocus);
+				Ratio(TEXT("Drive By effects"),&DriveSave->Effects,0.f,1.f,.1f);
+			}
+			Info(FText::FromString(TEXT("INPUT AND PROFILE")));
+		}
 		Add(LOCTEXT("SteeringWheel", "Steering wheel mode"), OnOff(P->bSteeringWheelMode), nullptr, [this, P](int32) { P->bSteeringWheelMode = !P->bSteeringWheelMode; UMRInputConfig::Get()->Rebuild(P->KeyBindings, P->bInvertLookY); });
 		Add(LOCTEXT("Name", "Player name (A: paste)"), FText::FromString(P->PlayerName), [this, P]()
 		{
@@ -1749,11 +1788,12 @@ void AMRPlayerController::RebuildMenu()
 	case EMRMenuScreen::Controls:
 	{
 		Title = LOCTEXT("TitleControls", "CONTROLS");
-		if (IsSoloDrive()) Info(FText::FromString(TEXT("Drive By / RMB focus, LMB pulse, hold middle mouse for wheel or scroll to switch")));
+		if (IsSoloDrive()) Info(FText::FromString(TEXT("Drive By: hold aim, then use. Scroll or hold the tool wheel to switch.")));
 		UMRInputConfig* C = UMRInputConfig::Get();
 		for (const UMRInputConfig::FBindable& B : C->GetBindables())
 		{
 			if(B.Action==C->Trainer && !CanPlaySolo()) continue;
+			if(B.bCombat && !IsSoloDrive()) continue;
 			if(B.Action==C->Trainer)
 			{
 				Info(FText::FromString(TEXT("Solo only. Type a code while riding or use Enter a code in trainer.")));

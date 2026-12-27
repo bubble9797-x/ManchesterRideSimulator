@@ -31,7 +31,7 @@ namespace
 		case EMRWeather::Cloudy:    return { 0.015f, 0.65f, 0.55f, 0.f };
 		case EMRWeather::Overcast:  return { 0.025f, 0.35f, 0.90f, 0.f };
 		case EMRWeather::LightRain: return { 0.040f, 0.25f, 0.95f, 1.f / 150.f };
-		case EMRWeather::Storm:     return { 0.112f, 0.085f, 1.f, 1.f / 22.f };
+		case EMRWeather::Storm:     return { 0.080f, 0.13f, 1.f, 1.f / 22.f };
 		case EMRWeather::HeavyRain: return { 0.070f, 0.15f, 1.00f, 1.f / 45.f };
 		case EMRWeather::Fog:       return { 0.300f, 0.30f, 0.80f, 1.f / 900.f };
 		}
@@ -235,6 +235,7 @@ void AMRWorldEnvironment::Tick(float DeltaSeconds)
 	const float Blend = FMath::Clamp(DeltaSeconds * 0.2f, 0.f, 1.f); // ~5 s weather transitions
 	const float TargetRain=Weather==EMRWeather::Storm?1.f:Weather==EMRWeather::HeavyRain?.76f:Weather==EMRWeather::LightRain?.23f:0.f;
 	Rain=FMath::FInterpTo(Rain,TargetRain,DeltaSeconds,1.1f);
+	TickLightning(DeltaSeconds);
 	FogDensity = FMath::Lerp(FogDensity, L.FogDensity, Blend);
 	SunScale = FMath::Lerp(SunScale, L.SunScale, Blend);
 	CloudCover = FMath::Lerp(CloudCover, L.CloudCover, Blend);
@@ -249,6 +250,55 @@ void AMRWorldEnvironment::Tick(float DeltaSeconds)
 	ApplyLighting(DeltaSeconds);
 }
 
+void AMRWorldEnvironment::TickLightning(float Dt)
+{
+	FlashAge+=Dt;
+	if(Weather!=EMRWeather::Storm || Rain<.6f) { StrikeTimer=2.f; return; }
+	StrikeTimer-=Dt;
+	if(StrikeTimer>0) return;
+	StrikeTimer=FMath::FRandRange(11.f,26.f);
+	StrikeKm=FMath::FRandRange(.6f,2.6f);
+	FlashAge=0;
+	++Strikes;
+}
+
+// Photosensitivity: never more than two brightenings per strike, .4 s apart, and strikes are at
+// least 11 s apart. Soft mode is one gradual glow. Mode 0 leaves the thunder without any light.
+float AMRWorldEnvironment::FlashLevel() const
+{
+	if(!FlashMode || FlashAge>2) return 0;
+	const float Near=1.25f-.3f*StrikeKm;
+	if(FlashMode==1) return .3f*Near*FMath::SmoothStep(0.f,.18f,FlashAge)*FMath::Exp(-3.f*FlashAge);
+	float Level=FMath::Exp(-9.f*FlashAge);
+	if(FlashAge>.4f) Level+=.6f*FMath::Exp(-6.f*(FlashAge-.4f));
+	return Near*Level;
+}
+
+void AMRWorldEnvironment::SetLocalView(int32 Flash,int32 Effects,bool bPhoneFocus)
+{
+	FlashMode=FMath::Clamp(Flash,0,2);
+	Effects=FMath::Clamp(Effects,0,2);
+	FPostProcessSettings& PP=Post->Settings;
+	if(Effects!=EffectsMode)
+	{
+		EffectsMode=Effects;
+		const float Amount=.5f*Effects;
+		PP.VignetteIntensity=.32f*Amount;
+		PP.SceneFringeIntensity=.25f*Amount;
+		PP.FilmGrainIntensity=.08f*Amount;
+		PP.MotionBlurAmount=.35f*Amount;
+	}
+	if(bPhoneFocus!=bPhoneFocused)
+	{
+		// The handset is held 22 cm from the eye (MRHandsetView.cpp). Keep it sharp, soften the street.
+		bPhoneFocused=bPhoneFocus;
+		PP.bOverride_DepthOfFieldFocalDistance=PP.bOverride_DepthOfFieldFstop=PP.bOverride_DepthOfFieldSensorWidth=bPhoneFocus;
+		PP.DepthOfFieldFocalDistance=bPhoneFocus?24.f:0.f;
+		PP.DepthOfFieldFstop=2.2f;
+		PP.DepthOfFieldSensorWidth=24.576f;
+	}
+}
+
 void AMRWorldEnvironment::ApplyLighting(float DeltaSeconds)
 {
 	// Simple solar model for 53.5 N: peak elevation ~60 deg (summer) - use 40 as a year-round average.
@@ -260,11 +310,13 @@ void AMRWorldEnvironment::ApplyLighting(float DeltaSeconds)
 	const float DayFactor = FMath::Clamp((ElevationDeg + 6.f) / 16.f, 0.f, 1.f); // civil twilight fade
 	Sun->SetIntensity(10.f * SunScale * DayFactor);
 	Sun->SetTemperature(FMath::Lerp(3200.f, 5900.f, FMath::Clamp(ElevationDeg / 25.f, 0.f, 1.f)));
-	SkyLight->SetIntensity(FMath::Lerp(0.15f, 1.0f, DayFactor) * FMath::Lerp(0.7f, 1.f, SunScale));
-	Moon->SetIntensity(0.12f * (1.f - DayFactor) * FMath::Lerp(0.6f, 1.f, SunScale));
+	Sun->SetLightSourceAngle(FMath::Lerp(14.f, 0.6f, FMath::Clamp(SunScale, 0.f, 1.f))); // cloud softens shadows
+	const float Lightning=FlashLevel();
+	SkyLight->SetIntensity(FMath::Lerp(0.15f, 1.0f, DayFactor) * FMath::Lerp(FMath::Lerp(0.7f, 2.6f, DayFactor), 1.f, FMath::Min(1.f, SunScale * 1.6f)) * (1.f+1.5f*Lightning));
+	Moon->SetIntensity(0.12f * (1.f - DayFactor) * FMath::Lerp(0.6f, 1.f, SunScale) + 3.5f*Lightning);
 	Fog->SetFogDensity(FogDensity);
 
-	const bool bWantLights = DayFactor < 0.35f || (SunScale < 0.2f && DayFactor < 0.6f);
+	const bool bWantLights = DayFactor < 0.35f || SunScale < 0.18f;
 	if (bWantLights != bLightsOn)
 	{
 		bLightsOn = bWantLights;

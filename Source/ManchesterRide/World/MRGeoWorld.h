@@ -65,6 +65,9 @@ public:
 	struct FCityStats { int32 StopsAtRed = 0, RedLightsRun = 0, PassedOnGreen = 0, Crossed = 0, UnsafeCrossings = 0, MaxQueue = 0; };
 	FCityStats GetCityStats() const;
 	int32 LitSignals() const { return LitHeads; }
+	/** Steaming covers in the loaded cells. */
+	int32 LoadedBoxJunctions() const { int32 N=0; for(const auto& C:Loaded) N+=C.Value.BoxJunctions; return N; }
+	int32 LoadedVents() const { int32 N=0; for(const auto& C:Loaded) N+=C.Value.Vents.Num(); return N; }
 	/** Signs with lettering in the loaded cells, and how many are lettered now (near and facing the rider). */
 	int32 LoadedSigns() const { int32 N = 0; for (const auto& C : Loaded) N += C.Value.SignTexts.Num(); return N; }
 	int32 ReadableSigns() const { return SignPoolUsed; }
@@ -129,6 +132,8 @@ public:
 		TArray<TPair<FString, FVector>> Places;
 		TArray<FMapLine> MapLines;
 		TArray<FVector> LampLights; // street lamp heads (night light pool candidates)
+		TArray<FVector> Vents;      // street covers that steam (MRSteam.cpp)
+		int32 BoxJunctions = 0;
 		TArray<FSignalHead> Signals;
 		TArray<FSignText> SignTexts;
 	};
@@ -160,6 +165,10 @@ private:
 	FVector GetViewLocation() const;
 	TSharedPtr<struct FMRCityPool> City;
 	void TickCity(float DeltaSeconds);
+	UPROPERTY(Transient) TObjectPtr<UProceduralMeshComponent> Steam;
+	TArray<FVector> ActiveVents;
+	float SteamDelay=0;
+	void TickSteam(float Dt);
 	// Lit lenses near the rider, rebuilt only when a light changes or the set of heads does.
 	UPROPERTY(Transient) TObjectPtr<UProceduralMeshComponent> SignalLenses;
 	uint32 SignalHash = 0;
@@ -172,7 +181,7 @@ private:
 	float SignTextTimer = 0.f;
 	void UpdateSignTexts();
 
-	struct FLoadedCell { TArray<TPair<FString, FVector>> Places; TArray<TObjectPtr<UProceduralMeshComponent>> Components; TArray<FMapLine> MapLines; TArray<FVector> LampLights; TArray<FSignalHead> Signals; TArray<FSignText> SignTexts; bool bGroundReady = false; };
+	struct FLoadedCell { TArray<TPair<FString, FVector>> Places; TArray<TObjectPtr<UProceduralMeshComponent>> Components; TArray<FMapLine> MapLines; TArray<FVector> LampLights, Vents; TArray<FSignalHead> Signals; TArray<FSignText> SignTexts; int32 BoxJunctions = 0; bool bGroundReady = false; };
 	// Real lights for the nearest street lamps at night (a fixed pool moved to the closest lamp heads).
 	UPROPERTY(Transient) TArray<TObjectPtr<class UPointLightComponent>> LampPool;
 	float CurrentNight = 0.f;

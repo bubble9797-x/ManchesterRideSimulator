@@ -8,6 +8,12 @@
 #include "World/MRGeoWorld.h"
 #include "World/MRRouter.h"
 #include "World/MRServiceStops.h"
+#include "World/MRLandmarks.h"
+#include "World/MRSignals.h"
+#include "World/MRDriveByArena.h"
+#include "EnhancedInputSubsystems.h"
+#include "Core/MRDriveBySave.h"
+#include "Sim/RadioSynth.h"
 #include "Kismet/GameplayStatics.h"
 #include "InputActionValue.h"
 #include "UnrealClient.h"
@@ -51,8 +57,9 @@ void AMRPlayerController::ResetTrainer()
 	if (TuneTime!=1) UGameplayStatics::SetGlobalTimeDilation(this,1);
 	TuneGravity=TuneGrip=TuneSpring=TuneMass=TuneTime=TuneJump=TuneWalk=1;
 	TuneFov=0;
-	bFreezeClock=bInvincible=bIndestructible=bInstant=bNoFall=bWideRing=bHideTraffic=bTrainerDirty=false;
-	bDriftMode=bStuntHelp=false;
+	bFreezeClock=bInvincible=bIndestructible=bInstant=bNoFall=bHideTraffic=bTrainerDirty=false;
+	bDriftMode=bStuntHelp=bInfiniteStamina=false;
+	DriveAssist={};
 	ShortcutDue=0; PendingShortcut=NAME_None;
 	if (auto* V=GetVehicle()) V->LocalRide={};
 	Typed.Reset();
@@ -71,7 +78,9 @@ void AMRPlayerController::TickLocalSystems(float Dt)
 		}
 		else if (FPlatformTime::Seconds()>=ShortcutDue) InvokeSoloShortcut();
 	}
-	if (V && P) V->SetRadio(Station,bRadioPause?0:P->RadioVolume);
+	TickRadio(Dt);
+	if (auto* Env=AMRWorldEnvironment::Get(this); Env && P)
+		Env->SetLocalView(P->LightningFlash,P->CameraEffects,Screen==EMRMenuScreen::Phone && P->bPhoneBlur);
 	if (!V || !P || !CanPlaySolo())
 	{
 		if (bTrainerDirty) ResetTrainer();
@@ -79,10 +88,11 @@ void AMRPlayerController::TickLocalSystems(float Dt)
 		if (Screen==EMRMenuScreen::Trainer || Screen==EMRMenuScreen::Codes || Screen==EMRMenuScreen::Condition) CloseMenu();
 		if (V) V->TakeImpact();
 		Typed.Reset();
+		Stamina={};
 		return;
 	}
 	auto& T=V->LocalRide;
-	T.SuppressRecords=bTrainerDirty || bSoloDrive;
+	T.SuppressRecords=bTrainerDirty || !GetRules().Records;
 	T.TrackImpacts=!V->IsReplayPlaying();
 	T.Walk=1.f;
 	const auto Id=V->GetVehicleId();
@@ -91,6 +101,25 @@ void AMRPlayerController::TickLocalSystems(float Dt)
 	T.FovOffset=TuneFov; T.NoFall=bNoFall; T.Instant=bInstant;
 	T.Drift=bDriftMode; T.StuntHelp=bStuntHelp;
 #endif
+	TickDiscovery(Dt);
+	{
+		using MRSim::EPowertrain;
+		const auto& In=V->GetRiderInput();
+		const auto Drive=V->GetParams().Powertrain.Type;
+		float Effort=0;
+		if (V->IsOnFoot())
+		{
+			const bool Moving=FMath::Abs(In.Throttle-In.FrontBrake)+FMath::Abs(In.Steer)>.1f;
+			const bool Sprint=Moving && In.bStand && Stamina.CanSprint();
+			Effort=Sprint?1.3f:Moving?.35f:0.f;
+			if (Sprint) T.Walk*=1.9f;
+		}
+		else if (Drive==EPowertrain::Pedal || Drive==EPowertrain::PedalAssist)
+			Effort=In.Throttle*(Drive==EPowertrain::PedalAssist?.7f:1.f)*(In.bStand?1.15f:1.f);
+		if (!P->bStamina || bInfiniteStamina) Stamina={};
+		else Stamina.Tick(Effort,Dt);
+		T.Legs=Stamina.Power();
+	}
 	const auto Hit=V->TakeImpact();
 	if (Hit.Pending && T.TrackImpacts)
 	{
@@ -115,13 +144,101 @@ void AMRPlayerController::TickLocalSystems(float Dt)
 	}
 }
 
+FString AMRPlayerController::RadioName() const
+{
+	return Station?FString(UTF8_TO_TCHAR(MRRadio::Station(Station).Name)):FString(TEXT("System audio"));
+}
+
+FString AMRPlayerController::TrackName() const
+{
+	if (!Station) return FString();
+	const auto& Song=MRRadio::Station(Station).Tracks[RadioTrack%MRRadio::TrackCount];
+	return FString::Printf(TEXT("%s / %s"),UTF8_TO_TCHAR(Song.Title),UTF8_TO_TCHAR(Song.Artist));
+}
+
+void AMRPlayerController::NextTrack(int32 Dir)
+{
+	RadioTrack=(RadioTrack+Dir+MRRadio::TrackCount)%MRRadio::TrackCount;
+	bRadioPause=false;
+	LocalNotice(TrackName());
+}
+
+// Written bulletins with a station chime. There is no recorded or synthesised speech.
+FString AMRPlayerController::RadioBulletin() const
+{
+	const auto* Env=AMRWorldEnvironment::Get(this);
+	const auto* P=GetProfile();
+	const FString Name=RadioName()+TEXT(": ");
+	if (!Env || !P) return Name+TEXT("you're riding with us");
+	const float Hour=Env->GetTimeOfDayHours();
+	switch (FMath::RandRange(0,3))
+	{
+	case 0:
+		if (Env->GetWeather()==EMRWeather::Storm) return Name+TEXT("storm over the city, find some shelter");
+		if (Env->RainLevel()>.1f) return Name+TEXT("rain across Manchester, take care on the cobbles");
+		if (Env->GetRoadWetness()>.2f) return Name+TEXT("it has stopped raining, but roads are still wet");
+		if (Env->GetWeather()==EMRWeather::Fog) return Name+TEXT("fog on the canals, lights on please");
+		return Name+TEXT("dry roads in the city centre, enjoy it while it lasts");
+	case 1:
+		if (P->TramFrequency>0) return Name+TEXT("trams are running through Piccadilly Gardens");
+		return Name+TEXT("no trams in the centre at the moment");
+	case 2:
+		if (P->TrafficPercent>=70) return Name+TEXT("traffic is heavy, leave yourself some room");
+		return Name+TEXT("traffic is moving well around the centre");
+	default:
+		return Name+FString::Printf(TEXT("it's %02d:%02d, this is %s"),int32(Hour)%24,int32(Hour*60)%60,UTF8_TO_TCHAR(MRRadio::Station(Station).Genre));
+	}
+}
+
+void AMRPlayerController::TickRadio(float Dt)
+{
+	auto* V=GetVehicle();
+	const auto* P=GetProfile();
+	if (!V || !P) return;
+	if (const int32 Ended=V->RadioAdvances(); Ended!=HeardAdvances)
+	{
+		// A new vehicle starts its own counter at zero.
+		if (Ended>HeardAdvances && Station) NextTrack(1);
+		HeardAdvances=Ended;
+	}
+	const bool Playing=Station && !bRadioPause;
+	const bool Helmet=P->HelmetAudio==2 || (P->HelmetAudio==1 && V->GetCameraMode()==EMRCameraMode::FirstPerson);
+	V->SetRadio(Station,RadioTrack,Playing?P->RadioVolume:0.f,P->bBikeSpeaker,Helmet && !V->IsOnFoot());
+	if (!Playing || !P->bRadioTalk) { RadioTalkTime=0; return; }
+	RadioTalkTime+=Dt;
+	if (RadioTalkTime<75 || IsMenuOpen() || bMapOpen || bChatOpen || NoticeUntil>FPlatformTime::Seconds()) return;
+	RadioTalkTime=0;
+	V->RadioChime();
+	LocalNotice(RadioBulletin());
+	NoticeUntil=FPlatformTime::Seconds()+6;
+}
+
+void AMRPlayerController::TickDiscovery(float Dt)
+{
+	DiscoveryTime+=Dt;
+	if (DiscoveryTime<1) return;
+	DiscoveryTime=0;
+	auto* P=GetProfile();
+	const auto* V=GetVehicle();
+	if (!P || !V || !AMRGeoWorld::Find(this)) return;
+	const FVector2D Here(V->GetActorLocation());
+	for (const auto& Place:MRLandmarks::Places)
+	{
+		if (P->Discovered.Contains(FName(Place.Name)) || FVector2D::Distance(Here,MRLandmarks::Location(Place))>MRLandmarks::Range) continue;
+		P->Discovered.Add(FName(Place.Name));
+		SaveProfile();
+		LocalNotice(FString::Printf(TEXT("Discovered %s"),Place.Name));
+		return;
+	}
+}
+
 void AMRPlayerController::Media(bool Skip)
 {
 	if (Station)
 	{
-		if (Skip) Station=3-Station;
-		else bRadioPause=!bRadioPause;
-		LocalNotice(bRadioPause?TEXT("Radio paused"):Station==1?TEXT("Canal FM / night loop"):TEXT("Mill FM / dawn loop"));
+		if (Skip) { NextTrack(1); return; }
+		bRadioPause=!bRadioPause;
+		LocalNotice(bRadioPause?FString(TEXT("Radio paused")):TrackName());
 	}
 	else LocalNotice(MRPhone::MediaKey(Skip)?TEXT("Sent system media command"):TEXT("Media control unavailable"));
 }
@@ -163,7 +280,7 @@ void AMRPlayerController::InvokeSoloShortcut()
 	if (Action=="Map") OnOpenMap(FInputActionValue());
 	else if (Action=="Phone")
 	{
-		if (FMath::Abs(GetVehicle()->GetSpeedMps())>.5f || bSoloDrive) LocalNotice(TEXT("Park in free roam to open phone"));
+		if (FMath::Abs(GetVehicle()->GetSpeedMps())>.5f || !GetRules().Phone) LocalNotice(TEXT("Park in free roam to open phone"));
 		else OpenMenu(EMRMenuScreen::Phone);
 	}
 	else if (Action=="MediaNext" || Action=="MediaPause") Media(Action=="MediaNext");
@@ -230,7 +347,7 @@ bool AMRPlayerController::LocalKey(const FKey& Key)
 #endif
 	if (Is("Phone"))
 	{
-		if (FMath::Abs(GetVehicle()->GetSpeedMps())>.5f || bSoloDrive) LocalNotice(TEXT("Park in free roam to open phone"));
+		if (FMath::Abs(GetVehicle()->GetSpeedMps())>.5f || !GetRules().Phone) LocalNotice(TEXT("Park in free roam to open phone"));
 		else OpenMenu(EMRMenuScreen::Phone);
 		return true;
 	}
@@ -268,7 +385,7 @@ void AMRPlayerController::BuildLocalMenu()
 	if (Screen==EMRMenuScreen::Phone)
 	{
 		using MRHandset::EPage;
-		const FString Channel=Station==0?TEXT("System audio"):Station==1?TEXT("Canal FM"):TEXT("Mill FM");
+		const FString Channel=RadioName();
 		auto Page=[this](EPage Next){return [this,Next](){LastApp=Selected; PhonePage=Next; Selected=0;};};
 		Title=FText::FromString(TEXT("Manchester"));
 		Footer=FText::FromString(TEXT("Home"));
@@ -287,11 +404,13 @@ void AMRPlayerController::BuildLocalMenu()
 		else if (PhonePage==EPage::Radio)
 		{
 			Title=FText::FromString(TEXT("Radio"));
-			Row(TEXT("Station"),Channel,[this](){Station=(Station+1)%3;bRadioPause=false;},
-				[this](int D){Station=(Station+D+3)%3;bRadioPause=false;});
+			auto Tune=[this](int D){Station=(Station+D+MRRadio::StationCount+1)%(MRRadio::StationCount+1);RadioTrack=0;bRadioPause=false;};
+			Row(TEXT("Station"),Channel,[Tune](){Tune(1);},Tune);
+			if (Station) Row(TEXT("On air"),UTF8_TO_TCHAR(MRRadio::Station(Station).Tracks[RadioTrack%MRRadio::TrackCount].Title),{},[this](int D){NextTrack(D);});
 			Row(TEXT("Play / pause"),Station?(bRadioPause?TEXT("Paused"):TEXT("Playing")):TEXT("System"),[this](){Media(false);});
-			Row(TEXT("Next"),Station?TEXT("Station"):TEXT("Track"),[this](){Media(true);});
+			Row(TEXT("Next track"),Station?FString(UTF8_TO_TCHAR(MRRadio::Station(Station).Genre)):FString(TEXT("System")),[this](){Media(true);});
 			Slider(TEXT("Radio level"),P->RadioVolume,0,1,.05f);
+			Row(TEXT("Speaker"),P->bBikeSpeaker?TEXT("On the bike"):TEXT("In helmet"),[P](){P->bBikeSpeaker=!P->bBikeSpeaker;});
 		}
 		else if (PhonePage==EPage::Vehicle)
 		{
@@ -321,6 +440,7 @@ void AMRPlayerController::BuildLocalMenu()
 		{
 			Title=FText::FromString(TEXT("Settings"));
 			Switch(TEXT("Light theme"),P->bPhoneLight);
+			Switch(TEXT("Blur background"),P->bPhoneBlur);
 			Slider(TEXT("Radio level"),P->RadioVolume,0,1,.05f);
 			Row(TEXT("Bluetooth"),TEXT("Windows"),[](){MRPhone::OpenSettings();});
 		}
@@ -425,9 +545,17 @@ void AMRPlayerController::BuildLocalMenu()
 	Switch(TEXT("Ignore new injuries"),bInvincible);
 	Switch(TEXT("Disable ragdoll"),bNoFall);
 	Switch(TEXT("Instant remount"),bInstant);
+	Switch(TEXT("Infinite stamina"),bInfiniteStamina);
 	Slider(TEXT("Walk speed"),TuneWalk,.5f,3,.25f);
 	Slider(TEXT("Jump strength"),TuneJump,.5f,2,.1f);
-	if (IsSoloDrive()) Switch(TEXT("Drive By / wider rings"),bWideRing);
+	if (IsSoloDrive())
+	{
+		Switch(TEXT("Drive By / full charge"),DriveAssist.FullCharge);
+		Switch(TEXT("Drive By / shield never drains"),DriveAssist.Shielded);
+		Switch(TEXT("Drive By / unlock every tool"),DriveAssist.AllTools);
+		Slider(TEXT("Drive By / aim width"),DriveAssist.Assist,1,3,.25f);
+		if (DriveSave) Slider(TEXT("Drive By / effects"),DriveSave->Effects,0,1,.1f);
+	}
 	Row(TEXT("Vehicle"),TEXT("Open garage"),[this](){OpenMenu(EMRMenuScreen::Garage);});
 	Row(TEXT("Repair vehicle"),Id.ToString(),Repair);
 	Switch(TEXT("Prevent new wear"),bIndestructible);
@@ -448,13 +576,13 @@ void AMRPlayerController::BuildLocalMenu()
 	}
 	Row(TEXT("Time scale"),FString::Printf(TEXT("%.1fx"),TuneTime),{},[this](int D){ChangeClock(TuneTime+.1f*D);});
 	Slider(TEXT("Vehicle gravity"),TuneGravity,.25f,2.f,.125f);
-	if (!bSoloDrive)
+	if (GetRules().FreeCamera)
 	{
 		Row(TEXT("Free camera"),TEXT("Esc / B to exit"),[this](){StartFreeCamera(false);});
 		Row(TEXT("Photo mode"),TEXT("Enter / A to capture"),[this](){StartFreeCamera(true);});
 	}
 	Slider(TEXT("Chase FOV offset"),TuneFov,-20,20,2);
-	if (AMRGeoWorld::Find(this) && !bSoloDrive)
+	if (AMRGeoWorld::Find(this) && GetRules().Travel)
 	{
 		auto Travel=[&](const TCHAR* Label,FVector2D Point)
 		{
@@ -468,6 +596,13 @@ void AMRPlayerController::BuildLocalMenu()
 		Travel(TEXT("Deansgate"),{-29600,13000});
 		Travel(TEXT("Castlefield"),{-70500,52000});
 		Travel(TEXT("Manchester Town Hall"),{0,0});
+		int32 Unknown=0;
+		for (const auto& Place:MRLandmarks::Places)
+		{
+			if (P->Discovered.Contains(FName(Place.Name))) Travel(Place.Name,MRLandmarks::Location(Place));
+			else ++Unknown;
+		}
+		if (Unknown) Row(TEXT("Undiscovered landmarks"),FString::Printf(TEXT("%d to find, ride near them"),Unknown));
 	}
 	Row(TEXT("World & damage"),TEXT("Density / recovery"),[this](){OpenMenu(EMRMenuScreen::Condition);});
 	FString Hints=TEXT("Solo");
@@ -597,8 +732,12 @@ void AMRPlayerController::CheckCityTraffic()
 	}
 	if (FParse::Param(FCommandLine::Get(),TEXT("MRCityShot")))
 	{
-		// Pictures only, for checking by eye. Combine with -ViewCam.
+		// Pictures only, for checking by eye. Combine with -ViewCam and -ShotWeather=0..6.
+		int32 ShotWeather=0;
+		if (FParse::Value(FCommandLine::Get(),TEXT("ShotWeather="),ShotWeather))
+			if (auto* Env=AMRWorldEnvironment::Get(this); Env && int32(Env->GetWeather())!=ShotWeather) Env->SetWeather(EMRWeather(ShotWeather),true);
 		const int32 Shot=int32(GetWorld()->GetTimeSeconds())/12;
+		if (FParse::Param(FCommandLine::Get(),TEXT("MRDriveShot"))) { if (!bSoloDrive) SetSoloDrive(true); bDriveDemo=true; }
 		if (Shot>CheckPhase)
 		{
 			CheckPhase=Shot;
@@ -650,6 +789,7 @@ void AMRPlayerController::CheckOfflineSystems()
 		{
 			const auto* Geo=AMRGeoWorld::Find(this);
 			Check(Env->RainLevel()>.8f && Env->GetRoadWetness()>.1f,TEXT("storm builds surface moisture"));
+			Check(Env->StrikeCount()>0,TEXT("storm produces lightning"));
 			Check(Geo && Geo->AppliedRoadWetness()>.08f,TEXT("wet road shader updated"));
 			Env->SetWeather(EMRWeather::Clear,true);
 		}
@@ -717,6 +857,13 @@ void AMRPlayerController::CheckOfflineSystems()
 		case 650:
 			OnMenuConfirm(FInputActionValue()); LocalKey(EKeys::P);
 			Check(!IsMenuOpen() && Station==1 && V->GetCameraMode()==EMRCameraMode::ThirdPerson,TEXT("close phone preserves station"));
+			RadioTrack=0; Media(true);
+			Check(Station==1 && RadioTrack==1 && NoticeText==TrackName() && NoticeText.Contains(TEXT("/")),TEXT("next track with title and artist"));
+			Media(false);
+			Check(bRadioPause && Station==1 && RadioTrack==1,TEXT("pause keeps the track"));
+			Media(false);
+			Check(!bRadioPause && !RadioBulletin().IsEmpty() && RadioBulletin().StartsWith(RadioName()),TEXT("station bulletin"));
+			RadioTrack=0;
 			Station=0;break;
 		}
 		return;
@@ -729,6 +876,17 @@ void AMRPlayerController::CheckOfflineSystems()
 		Check(TrafficHidden() && P->TrafficPercent==Original && ShortcutDue==0,TEXT("traffic override preserves settings"));
 		ResetTrainer();
 		Check(!TrafficHidden(),TEXT("traffic override reset"));
+		{
+			const float WasStamina=Stamina.Level;
+			Stamina.Level=.1f; bInfiniteStamina=true; bTrainerDirty=true;
+			TickLocalSystems(.01f);
+			Check(Stamina.Level==1 && V->LocalRide.Legs==1,TEXT("infinite stamina"));
+			ResetTrainer();
+			Stamina.Level=0; Stamina.Winded=true;
+			TickLocalSystems(.01f);
+			Check(!bInfiniteStamina && !Stamina.CanSprint() && V->LocalRide.Legs<.6f,TEXT("tired rider has less leg power"));
+			Stamina={}; Stamina.Level=WasStamina;
+		}
 		const int32 OriginalStation=Station;
 		Station=1;
 		P->SoloCodes.Add(TEXT("HEALME"),TEXT("NLMED"));
@@ -754,6 +912,18 @@ void AMRPlayerController::CheckOfflineSystems()
 		{
 			const auto Graph=FMRRouteGraph::Get();
 			Check(Graph && Graph->DeckZ.Num()>0,TEXT("bridge metadata"));
+			int32 Reachable=0;
+			for(const auto& Place:MRLandmarks::Places)
+			{
+				FMRRouteGraph::FSnap Snap;
+				if(Graph && Graph->Snap(MRLandmarks::Location(Place),12000,Snap)) ++Reachable;
+				else { UE_LOG(LogTemp,Warning,TEXT("No road within 120 m of %s"),Place.Name); }
+			}
+			Check(Reachable==UE_ARRAY_COUNT(MRLandmarks::Places),TEXT("every landmark has a road to arrive on"));
+			Check(Geo && Geo->LoadedVents()>0,TEXT("street vents near Piccadilly"));
+			Check(Geo && Geo->LoadedBoxJunctions()>0,TEXT("box junctions at signalled crossroads"));
+			if(const auto Lights=FMRSignals::Get()) for(const auto& Box:Lights->BoxesIn)
+				if(Box.Value.C.Size()<90000) { UE_LOG(LogTemp,Display,TEXT("Box junction at %.0f,%.0f"),Box.Value.C.X,Box.Value.C.Y); }
 			for(const auto& Stop:MRService::Stops)
 			{
 				FMRRouteGraph::FSnap Snap;
@@ -837,7 +1007,29 @@ void AMRPlayerController::CheckOfflineSystems()
 	case 2: Check(Screen==EMRMenuScreen::Phone && V->GetCameraMode()==EMRCameraMode::FirstPerson,TEXT("phone camera"));
 		Check(!LocalKey(EKeys::N),TEXT("menu media suppression"));CloseMenu();break;
 	case 3: Check(V->GetCameraMode()==EMRCameraMode::ThirdPerson,TEXT("camera return"));SetSoloDrive(true);break;
-	case 4: Check(IsSoloDrive(),TEXT("ring challenge")); SetSoloDrive(false); P->RepairBike(V->GetVehicleId()); P->BikeWear.Add(V->GetVehicleId(),.7f); P->RecoveryHours=8; SaveProfile(); break;
+	case 4: Check(IsSoloDrive(),TEXT("ring challenge"));
+	{
+		auto* Input=GetLocalPlayer()->GetSubsystem<UEnhancedInputLocalPlayerSubsystem>();
+		const auto* Keys=UMRInputConfig::Get();
+		Check(Arena && DriveSave && GetPlayMode()==MRSim::EPlayMode::DriveBy && Input->HasMappingContext(Keys->CombatContext),TEXT("drive by starts its own systems"));
+		Check(!GetRules().Travel && !GetRules().Phone && !GetRules().FreeCamera && !GetRules().Records,TEXT("drive by rules"));
+		OpenMenu(EMRMenuScreen::Trainer);
+		auto Combat=[this](){return Items.ContainsByPredicate([](const FMRMenuItem& I){return I.Label.ToString().StartsWith(TEXT("Drive By"));});};
+		const bool Listed=Combat();
+		CloseMenu();
+		DriveAssist.FullCharge=true; SetDriveSlow(true);
+		if(Arena) { Arena->Sim.Score=750; Arena->Sim.Wave=2; }
+		const int32 RidingBest=P->BestTrickScore;
+		TWeakObjectPtr<AMRDriveByArena> Gone=Arena;
+		SetSoloDrive(false);
+		Check(!Arena && !DriveSave && (!Gone.IsValid() || Gone->IsActorBeingDestroyed()) && !Input->HasMappingContext(Keys->CombatContext) &&
+			!DriveAssist.FullCharge && UGameplayStatics::GetGlobalTimeDilation(this)==1.f,TEXT("leaving drive by removes everything"));
+		const auto* Kept=Cast<UMRDriveBySave>(UGameplayStatics::LoadGameFromSlot(UMRDriveBySave::SlotName,0));
+		Check(Kept && Kept->BestScore==750 && Kept->Career==750 && P->BestTrickScore==RidingBest,TEXT("drive by progress is separate"));
+		OpenMenu(EMRMenuScreen::Trainer);
+		Check(Listed && !Combat(),TEXT("combat trainer rows only in drive by"));
+		CloseMenu();
+	} P->RepairBike(V->GetVehicleId()); P->BikeWear.Add(V->GetVehicleId(),.7f); P->RecoveryHours=8; SaveProfile(); break;
 	case 5:
 	{
 		auto* Loaded=Cast<UMRSaveGame>(UGameplayStatics::LoadGameFromSlot(UMRSaveGame::SlotName,0));

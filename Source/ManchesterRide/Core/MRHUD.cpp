@@ -6,6 +6,8 @@
 #include "Core/MRPlayerController.h"
 #include "Core/MRPlayerState.h"
 #include "Core/MRSaveGame.h"
+#include "Core/MRDriveBySave.h"
+#include "World/MRDriveByArena.h"
 #include "GeoProjection.h"
 #include "Net/MRServerClient.h"
 #include "Vehicles/MRRideVehicle.h"
@@ -101,29 +103,7 @@ void AMRHUD::DrawHUD()
 		DrawFullMap(PC);
 		return;
 	}
-	if (PC->IsSoloDrive() && PC->bRingVisible && !PC->IsMenuOpen())
-	{
-		const float X=Canvas->ClipX*.5f,Y=Canvas->ClipY*.5f;
-		const TCHAR* Labels[]={TEXT("Pulse"),TEXT("Wave"),TEXT("Prism")};
-		Text(FString::Printf(TEXT("SOLO   /   %s   /   %d pts"),Labels[PC->PulseSlot],PC->RingScore),X,85*S,UI::White,1.f,false,true);
-		if (PC->bSelector)
-		{
-			for(int I=0;I<3;++I){
-				float A=I*2.f*PI/3.f, U=X+130*S*FMath::Sin(A), H=Y-130*S*FMath::Cos(A);
-				Panel(U-68*S,H-8*S,136*S,44*S,I==PC->PulseSlot?UI::Good:UI::PanelBg);
-				Text(Labels[I],U,H,UI::White,.9f,false,true);
-			}
-		}
-		else
-		{
-			const float Radius=(PC->PulseSlot==0?34:PC->PulseSlot==1?57:20)*(PC->bWideRing?1.5f:1.f);
-			for(int I=0;I<32;++I){
-				const float A=I*PI/16.f;
-				Panel(X+S*(PC->RingOffset.X+Radius*FMath::Sin(A)),Y+S*(PC->RingOffset.Y+Radius*FMath::Cos(A)),4*S,4*S,PC->RingFlash>0?UI::Good:UI::White);
-			}
-			Panel(X-3*S,Y-3*S,6*S,6*S,PC->RingCooldown>0?UI::PanelBg:UI::Good);
-		}
-	}
+	if (PC->IsSoloDrive() && !PC->IsMenuOpen()) DrawDriveBy(PC);
 	DrawSessionInfo(PC);
 	DrawCompetition();
 	const UMRServerClient* SC = UMRServerClient::Get(this);
@@ -144,7 +124,10 @@ void AMRHUD::DrawHUD()
 	DrawIntro();
 	if (PC->NoticeUntil>FPlatformTime::Seconds() && !PC->IsChatOpen() && PC->GetMenuScreen()!=EMRMenuScreen::Phone)
 	{
-		Panel(Canvas->ClipX*.5f-190*S,Canvas->ClipY*.80f,380*S,42*S,UI::PanelBg);
+		float Wide=0,High=0;
+		GetTextSize(PC->NoticeText,Wide,High,GEngine->GetMediumFont(),.85f*S);
+		const float Half=FMath::Max(190*S,Wide*.5f+24*S);
+		Panel(Canvas->ClipX*.5f-Half,Canvas->ClipY*.80f,Half*2,42*S,UI::PanelBg);
 		Text(PC->NoticeText,Canvas->ClipX*.5f,Canvas->ClipY*.80f+6*S,UI::White,.85f,false,true);
 	}
 }
@@ -536,6 +519,14 @@ void AMRHUD::DrawRidingHUD(AMRPlayerController* PC, AMRRideVehicle* V)
 	else
 	{
 		Text(TEXT("Pedal power"), PX + 20.f * S, Row + 10.f * S, UI::Dim, 0.9f);
+	}
+
+	if (const UMRSaveGame* User=PC->GetProfile(); User && User->bStamina && PC->CanPlaySolo() && (V->IsOnFoot() || PC->Stamina.Level<.995f))
+	{
+		const float Left=PC->Stamina.Level;
+		Panel(PX,PY-46.f*S,330.f*S,40.f*S,UI::PanelBg);
+		Text(PC->Stamina.Winded?TEXT("Winded"):TEXT("Stamina"),PX+20.f*S,PY-39.f*S,UI::White,.8f);
+		Bar(PX+120.f*S,PY-31.f*S,190.f*S,10.f*S,Left,Left<.25f || PC->Stamina.Winded?UI::Bad:UI::Good);
 	}
 
 	// ---- Vehicle + wheelie (bottom left) ----
@@ -1005,7 +996,8 @@ void AMRHUD::DrawSessionInfo(AMRPlayerController* PC)
 	}
 	else
 	{
-		Line = TEXT("Solo free roam - Esc / Menu for multiplayer");
+		const auto Mode = PC->GetPlayMode();
+		Line = Mode == MRSim::EPlayMode::DriveBy ? TEXT("Drive By - Esc / Menu to leave") : Mode == MRSim::EPlayMode::TimedRoute ? TEXT("Timed route") : TEXT("Solo free roam - Esc / Menu for multiplayer");
 	}
 	if (const AMRWorldEnvironment* Env = AMRWorldEnvironment::Get(this))
 	{
@@ -1079,4 +1071,79 @@ void AMRHUD::DrawPlayerList()
 	{
 		Text(GS->LastWinner, X + W * 0.5f, RY + 6.f * S, UI::Accent, 0.85f, false, true);
 	}
+}
+
+void AMRHUD::DrawDriveBy(AMRPlayerController* PC)
+{
+	const auto* Arena=PC->Arena.Get();
+	const auto* Save=PC->DriveSave.Get();
+	if(!Arena || !Save) return;
+	const auto& Run=Arena->Sim;
+	const float X=Canvas->ClipX*.5f,Y=Canvas->ClipY*.5f;
+	const auto& Tool=MRDrive::Tool(PC->DriveTool);
+	Text(FString::Printf(TEXT("Wave %d   /   %d pts%s"),Run.Wave,Run.Score,Run.Combo>1?*FString::Printf(TEXT("   /   x%.1f"),1+.1*(Run.Combo-1)):TEXT("")),X,60*S,UI::White,1.1f,false,true);
+	if(PC->bDriveAssisted || PC->bTrainerDirty) Text(TEXT("Assisted run: score is not saved"),X,92*S,UI::White,.75f,false,true);
+	if(Run.Over)
+	{
+		Panel(X-260*S,Y-90*S,520*S,170*S,UI::PanelBg);
+		Text(TEXT("Shield down"),X,Y-70*S,UI::White,1.3f,false,true);
+		Text(FString::Printf(TEXT("Score %d   /   best %d   /   wave %d"),Run.Score,Save->BestScore,Run.Wave),X,Y-22*S,UI::White,.95f,false,true);
+		Text(TEXT("Use tool to ride again. Leave Drive By from the menu."),X,Y+24*S,UI::White,.8f,false,true);
+		return;
+	}
+	// Shield, charge and focus, bottom centre.
+	const float BX=X-170*S,BY=Canvas->ClipY-118*S;
+	Panel(BX-14*S,BY-12*S,368*S,100*S,UI::PanelBg);
+	auto Meter=[&](const TCHAR* Name,float Value,float Row,const FLinearColor& Colour)
+	{
+		Text(Name,BX,BY+Row*S-6*S,UI::White,.72f);
+		Bar(BX+80*S,BY+Row*S,258*S,9*S,FMath::Clamp(Value,0.f,1.f),Colour);
+	};
+	Meter(TEXT("Shield"),Run.Shield*.01f,0,Run.Shield<35?UI::Bad:UI::Good);
+	Meter(TEXT("Charge"),Run.Charge*.01f,24,Run.Charge<Tool.Cost?UI::Bad:UI::Accent);
+	Meter(TEXT("Focus"),Run.Focus,48,UI::White);
+	Text(FString::Printf(TEXT("%s   %s"),UTF8_TO_TCHAR(Tool.Name),UTF8_TO_TCHAR(Tool.Hint)),X,BY+64*S,UI::White,.78f,false,true);
+	// Drones: a bracket with remaining strength when visible, an edge dot when not.
+	for(const auto& D:Run.Drones)
+	{
+		const FVector P=Project(FVector(D.Pos.X,D.Pos.Y,D.Pos.Z)*100);
+		const bool Seen=P.Z>0 && P.X>30*S && P.X<Canvas->ClipX-30*S && P.Y>30*S && P.Y<Canvas->ClipY-30*S;
+		const FLinearColor Colour=D.Type==MRDrive::EDrone::Guard?FLinearColor(1,.55f,.1f):D.Type==MRDrive::EDrone::Hunter?FLinearColor(1,.2f,.6f):FLinearColor(.2f,.9f,1);
+		if(Seen)
+		{
+			const float R=20*S;
+			for(const float SX:{-1.f,1.f}) for(const float SY:{-1.f,1.f})
+			{
+				DrawLine(P.X+SX*R,P.Y+SY*R,P.X+SX*R*.5f,P.Y+SY*R,Colour,2*S);
+				DrawLine(P.X+SX*R,P.Y+SY*R,P.X+SX*R,P.Y+SY*R*.5f,Colour,2*S);
+			}
+			if(D.Type!=MRDrive::EDrone::Scout) Bar(P.X-R,P.Y+R+6*S,2*R,4*S,D.Health/MRDrive::DroneHealth(D.Type),Colour);
+			continue;
+		}
+		const FVector Local=PC->PlayerCameraManager->GetCameraRotation().UnrotateVector(FVector(D.Pos.X,D.Pos.Y,D.Pos.Z)*100-PC->PlayerCameraManager->GetCameraLocation());
+		FVector2D Dir(Local.Y,-Local.Z); if(!Dir.Normalize()) Dir=FVector2D(0,1);
+		DrawRect(Colour,X+Dir.X*(X-40*S)-5*S,Y+Dir.Y*(Y-60*S)-5*S,10*S,10*S);
+	}
+	if(PC->bSelector)
+	{
+		for(int32 I=0;I<MRDrive::ToolCount;++I)
+		{
+			const float A=I*2*PI/MRDrive::ToolCount,U=X+190*S*FMath::Sin(A),H=Y-165*S*FMath::Cos(A);
+			const bool Open=Run.Unlocked(I,Save->Career);
+			Panel(U-84*S,H-26*S,168*S,56*S,I==PC->DriveTool?UI::Good:UI::PanelBg);
+			const FLinearColor Ink=I==PC->DriveTool?FLinearColor(.02f,.04f,.05f):Open?UI::White:FLinearColor(.55f,.58f,.62f);
+			Text(UTF8_TO_TCHAR(MRDrive::Tool(I).Name),U,H-20*S,Ink,.95f,false,true);
+			Text(Open?FString(UTF8_TO_TCHAR(MRDrive::Tool(I).Hint)):FString::Printf(TEXT("%d pts to unlock"),MRDrive::Tool(I).Unlock),U,H+4*S,Ink,.58f,false,true);
+		}
+		return;
+	}
+	// Reticle: the ring is the tool's real cone at the current field of view.
+	const float Half=FMath::Tan(FMath::DegreesToRadians(FMath::Min(Tool.Cone*Run.Assist.Assist,40.f)))/FMath::Tan(FMath::DegreesToRadians(PC->PlayerCameraManager->GetFOVAngle()*.5f))*X;
+	const FLinearColor Colour=PC->DriveHitFlash>FPlatformTime::Seconds()?UI::Good:Run.Cooldown>0?FLinearColor(.6f,.62f,.65f):UI::White;
+	if(PC->bAimHeld) for(int32 I=0;I<40;++I)
+	{
+		const float A=I*PI/20;
+		DrawRect(Colour,X+Half*FMath::Sin(A)-1.5f*S,Y+Half*FMath::Cos(A)-1.5f*S,3*S,3*S);
+	}
+	DrawRect(Colour,X-2.5f*S,Y-2.5f*S,5*S,5*S);
 }

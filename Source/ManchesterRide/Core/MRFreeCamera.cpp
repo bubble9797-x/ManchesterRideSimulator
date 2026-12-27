@@ -14,7 +14,7 @@ void AMRPlayerController::StartFreeCamera(bool Photo)
 {
 #if SINGLE_PLAYER_OFFLINE
 	auto* Ride=GetVehicle();
-	if (!CanPlaySolo() || bSoloDrive || IsFreeCamera() || !Ride || !PlayerCameraManager ||
+	if (!GetRules().FreeCamera || IsFreeCamera() || !Ride || !PlayerCameraManager ||
 		Ride->IsReplayPlaying() || Ride->GetSimState().bCrashed) return;
 	FActorSpawnParameters Params;
 	Params.ObjectFlags|=RF_Transient;

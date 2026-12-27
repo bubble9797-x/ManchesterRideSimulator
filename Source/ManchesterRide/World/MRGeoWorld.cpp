@@ -1067,6 +1067,38 @@ namespace GeoBuild
 		if (To - From > 150.f) Ribbon(Secs[MarkWhite], { Tip, L, R, Tip }, TArray<float>(), 0.15f, RoadZ + 3.f, T);
 	}
 
+	/** Yellow box: a border and crossed diagonals over the part two carriageways share. */
+	bool BoxJunction(FSec* Secs, const FMRTerrain* T, const FMRSignals::FBox& Box, const TArray<FRoadSeg>& Roads)
+	{
+		float WideU = 0.f, WideV = 0.f, Z = 0.f;
+		for (const FRoadSeg& R : Roads)
+		{
+			if (FVector2D::Distance(Box.C, FMath::ClosestPointOnSegment2D(Box.C, R.A, R.B)) > 250.0) continue;
+			const FVector2D D = (R.B - R.A).GetSafeNormal();
+			if (FMath::Abs(D | Box.U) > 0.92) { WideU = FMath::Max(WideU, R.HalfW); Z = FMath::Max(Z, R.Z); }
+			else if (FMath::Abs(D | Box.V) > 0.92) { WideV = FMath::Max(WideV, R.HalfW); Z = FMath::Max(Z, R.Z); }
+		}
+		// The road along U is crossed by the one along V, so V's width sets the length along U.
+		const double Skew = FMath::Abs(FVector2D::CrossProduct(Box.U, Box.V));
+		const double A = FMath::Min<double>(WideV / Skew - 20.0, Box.ReachU), B = FMath::Min<double>(WideU / Skew - 20.0, Box.ReachV);
+		if (A < 250.0 || B < 250.0) return false;
+		UE_LOG(LogManchesterRide, Verbose, TEXT("Box painted at %.0f,%.0f (%.0f x %.0f cm)"), Box.C.X, Box.C.Y, A * 2, B * 2);
+		auto Paint = [&](double X0, double Y0, double X1, double Y1, float Width)
+		{
+			Ribbon(Secs[MarkYellow], { Box.C + Box.U * X0 + Box.V * Y0, Box.C + Box.U * X1 + Box.V * Y1 }, TArray<float>(), Width, Z + 3.f, T);
+		};
+		Paint(-A, -B, A, -B, 0.2f); Paint(A, -B, A, B, 0.2f); Paint(A, B, -A, B, 0.2f); Paint(-A, B, -A, -B, 0.2f);
+		constexpr double Gap = 250.0;
+		for (double K = -FMath::FloorToDouble((A + B) / Gap) * Gap; K < A + B; K += Gap)
+		{
+			const double X0 = FMath::Max(-A, K - B), X1 = FMath::Min(A, K + B); // Y = X - K inside the box
+			if (X1 - X0 < 40.0) continue;
+			Paint(X0, X0 - K, X1, X1 - K, 0.15f);
+			Paint(X0, K - X0, X1, K - X1, 0.15f);
+		}
+		return true;
+	}
+
 	/** Signal-controlled crossing: two rows of studs, no zebra stripes or beacons. */
 	void CrossingStuds(FSec* Secs, const FMRTerrain* T, const FVector2D& Closest, const FVector2D& Along, float HalfW, float RoadZ)
 	{
@@ -1260,13 +1292,28 @@ namespace GeoBuild
 			}
 		}
 
-		void Build(FIntPoint Cell,FSec* Secs,const FMRTerrain* T,const TArray<FRoadSeg>& Streets,const FSegGrid& Carriage) const
+		void Build(FIntPoint Cell,FSec* Secs,const FMRTerrain* T,const TArray<FRoadSeg>& Streets,const FSegGrid& Carriage,TArray<FVector>& Vents) const
 		{
-			const auto* Entries=Cells.Find(Cell);
-			if(!Entries) return;
+			TArray<FPoint> Entries;
+			if(const auto* Mapped=Cells.Find(Cell)) Entries=*Mapped;
+			// OSM maps very few covers. In the centre, add up to three invented ones per cell on longer streets.
+			if(FVector2D((Cell.X+.5)*25600.,(Cell.Y+.5)*25600.).SizeSquared()<FMath::Square(170000.))
+			{
+				int32 Added=0;
+				for(const auto& Street:Streets)
+				{
+					const FVector2D D=Street.B-Street.A;
+					if(Added==3) break;
+					if(D.SizeSquared()<FMath::Square(900.) || Street.HalfW<200 || Hash01(Street.A.X,Street.A.Y,17)>.2f) continue;
+					const FVector2D Dir=D.GetSafeNormal(), P=(Street.A+Street.B)*.5+FVector2D(-Dir.Y,Dir.X)*(Street.HalfW-75.);
+					if(FMath::FloorToInt(P.X/25600.)!=Cell.X || FMath::FloorToInt(P.Y/25600.)!=Cell.Y) continue;
+					Entries.Add({P,Cover}); ++Added;
+				}
+			}
+			if(Entries.IsEmpty()) return;
 			using namespace MRMeshKit;
 			int32 Raised=0,Posts=0,Metal=0;
-			for(const auto& Item:*Entries)
+			for(const auto& Item:Entries)
 			{
 				const FVector2D P=Item.P;
 				if(Item.Type==Bollard)
@@ -1289,6 +1336,7 @@ namespace GeoBuild
 					const FVector Centre=At3(T,P,S->Z+1.7f);
 					if(Item.Type==Cover)
 					{
+						Vents.Add(Centre);
 						Disc(Secs[Ironwork],Centre,FVector::UpVector,0,31,1,18);
 						Disc(Secs[Ironwork],Centre+FVector(0,0,1),FVector::UpVector,26,30,1,18);
 					}
@@ -1524,7 +1572,27 @@ namespace GeoBuild
 				const TArray<TSharedPtr<FJsonValue>>& PtsJson = R->GetArrayField(TEXT("pts"));
 				const TArray<FVector2D> Pts = ReadPts(PtsJson);
 				const TArray<float> Deck = ReadDeckZ(PtsJson);
-				Ribbon(Secs[G], Pts, Deck, static_cast<float>(Width), Z, T);
+				if (G == Paving && Deck.IsEmpty())
+				{
+					// A mapped crossing carries on over the street. Pave only up to the kerbs.
+					TArray<FVector2D> Run;
+					auto Lay = [&]() { if (Run.Num() > 1) Ribbon(Secs[G], Run, {}, static_cast<float>(Width), Z, T); Run.Reset(); };
+					for (int32 i = 0; i + 1 < Pts.Num(); ++i)
+					{
+						const int32 N = FMath::Max(1, FMath::CeilToInt(FVector2D::Distance(Pts[i], Pts[i + 1]) / 50.0));
+						bool bLast = false;
+						for (int32 k = i ? 1 : 0; k <= N; ++k)
+						{
+							const FVector2D Q = FMath::Lerp(Pts[i], Pts[i + 1], double(k) / N);
+							if (Carriage.Clearance(Q) < 0.0) { Lay(); bLast = false; continue; }
+							// Keep only the ends of a straight run: Ribbon resamples it anyway.
+							if (bLast && Run.Num() > 1) Run.Last() = Q; else Run.Add(Q);
+							bLast = k > 0 && Run.Num() > 1;
+						}
+					}
+					Lay();
+				}
+				else Ribbon(Secs[G], Pts, Deck, static_cast<float>(Width), Z, T);
 				const float HalfW = static_cast<float>(Width) * 50.f;
 				if (G==Rail && (Kind==TEXT("railway:light_rail") || Kind==TEXT("railway:tram")) && Pts.Num()>=2)
 				{
@@ -1922,10 +1990,14 @@ namespace GeoBuild
 		// Signals stand at the stop lines worked out by the pipeline, on the driver's left. One-way
 		// roads get a second post on the right.
 		TArray<AMRGeoWorld::FSignalHead> SignalHeads;
+		int32 BoxCount = 0;
 		const TSharedPtr<const FMRSignals> Signals = FMRSignals::Get();
 		if (Signals)
 		{
 			TArray<int32> Here;
+			TArray<FMRSignals::FBox> Boxes;
+			Signals->BoxesIn.MultiFind(Cell, Boxes);
+			for (const FMRSignals::FBox& Box : Boxes) BoxCount += BoxJunction(Secs, T, Box, RoadSegs);
 			Signals->StopsIn.MultiFind(Cell, Here);
 			Here.Sort(); // the map's order is not stable between runs
 			for (const int32 Index : Here)
@@ -1991,7 +2063,8 @@ namespace GeoBuild
 			}
 		}
 		static const FStreetDetails Details;
-		Details.Build(Cell,Secs,T,StreetDecks,Carriage);
+		TArray<FVector> Vents;
+		Details.Build(Cell,Secs,T,StreetDecks,Carriage,Vents);
 		auto SignalControlled = [&](const FVector2D& P)
 		{
 			if (!Signals) return false;
@@ -2079,6 +2152,7 @@ namespace GeoBuild
 			UE_LOG(LogManchesterRide,Log,TEXT("Transit cell %d,%d: %d platforms, %d bus lane pieces"),Cell.X,Cell.Y,PlatformCount,LaneCount);
 		Out->MapLines = MoveTemp(MapLines);
 		Out->LampLights = MoveTemp(LampLights);
+		Out->Vents = MoveTemp(Vents); Out->BoxJunctions = BoxCount;
 		Out->Signals = MoveTemp(SignalHeads);
 		Out->SignTexts = MoveTemp(SignTexts);
 		const FVector2D CellMid((Cell.X + 0.5) * CellSizeCm, (Cell.Y + 0.5) * CellSizeCm);
@@ -2295,8 +2369,9 @@ void AMRGeoWorld::BeginPlay()
 		if (G <= Rail)
 		{
 			// Photo texture per surface (M_MRGround Tex): 0 asphalt, 1 worn asphalt, 2 concrete flags, 3 setts,
-			// 4 grass, 5 woodland floor, 6 dirt, 7 gravel / ballast, 8 water.
-			static const float Pattern[] = { 2, 0, 1, 2, 0, 3, 7, 6, 4, 5, 8, 7 };
+			// 4 grass, 5 woodland floor, 6 dirt, 7 gravel / ballast, 8 water. Set 0 has yellow American
+			// lane lines in the photo, so British roads use 1.
+			static const float Pattern[] = { 2, 1, 1, 2, 1, 3, 7, 6, 4, 5, 8, 7 };
 			static const float Rough[] = { 0.85f, 0.72f, 0.75f, 0.8f, 0.7f, 0.65f, 0.9f, 0.95f, 0.95f, 0.95f, 0.08f, 0.9f };
 			MID->SetScalarParameterValue(TEXT("Tex"), Pattern[G]);
 			MID->SetScalarParameterValue(TEXT("Roughness"), Rough[G]);
@@ -2397,6 +2472,7 @@ void AMRGeoWorld::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
 	TickCity(DeltaSeconds);
+	TickSteam(DeltaSeconds);
 	SignalTimer += DeltaSeconds;
 	if (SignalTimer > 0.1f) { SignalTimer = 0.f; UpdateSignals(); }
 	SignTextTimer += DeltaSeconds;
@@ -2511,6 +2587,7 @@ bool AMRGeoWorld::BeginFinish(const TSharedPtr<FCellBuild>& Build)
 	L.Places = MoveTemp(Build->Places);
 	L.MapLines = MoveTemp(Build->MapLines);
 	L.LampLights = MoveTemp(Build->LampLights);
+	L.Vents = MoveTemp(Build->Vents); L.BoxJunctions = Build->BoxJunctions;
 	L.Signals = MoveTemp(Build->Signals);
 	L.SignTexts = MoveTemp(Build->SignTexts);
 	return true;

@@ -110,7 +110,11 @@ public:
 		PendingImpact={};
 		return Result;
 	}
-	void SetRadio(int32 Channel,float Volume);
+	/** Local rider only. Station 0 is off, volume 0 pauses. */
+	void SetRadio(int32 Station,int32 Track,float Volume,bool bFromBike,bool bHelmet);
+	void RadioChime();
+	int32 RadioAdvances() const;
+	const MRSim::FRiderInput& GetRiderInput() const { return Input; }
 	void ClearPulse();
 	void FocusPulse(FRotator View, bool bLaunch);
 	bool IsFocusingPulse() const { return PulseHold > 0.f; }
@@ -167,6 +171,8 @@ protected:
 	UPROPERTY(VisibleAnywhere) TObjectPtr<UCameraComponent> ThirdPersonCamera;
 	UPROPERTY(VisibleAnywhere) TObjectPtr<UCameraComponent> FirstPersonCamera;
 	UPROPERTY(VisibleAnywhere) TObjectPtr<UMRRideAudioComponent> Audio;
+	UPROPERTY(Transient) TObjectPtr<class UMRRadioComponent> Radio;
+	int32 HeardStrikes=-1;
 
 	UPROPERTY(Transient) TObjectPtr<USceneComponent> FrontWheel; // hub (tyre + spoke children)
 	UPROPERTY(Transient) TObjectPtr<USceneComponent> RearWheel;

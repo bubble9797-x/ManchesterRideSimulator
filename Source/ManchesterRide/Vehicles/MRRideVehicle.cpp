@@ -6,6 +6,7 @@
 
 #include "ManchesterRide.h"
 #include "Audio/MRRideAudioComponent.h"
+#include "Audio/MRRadioComponent.h"
 #include "Core/MRGameMode.h"
 #include "Core/MRPlayerState.h"
 #include "Net/MRNetworkSettings.h"
@@ -721,10 +722,20 @@ void AMRRideVehicle::ApplyDriveDamage(uint8 Hits,bool Down)
 	for(int I=0;I<ImpactDots.Num();++I) ImpactDots[I]->SetVisibility(I<Hits*2);
 }
 
-void AMRRideVehicle::SetRadio(int32 Channel,float Volume)
+void AMRRideVehicle::SetRadio(int32 Station,int32 Track,float Volume,bool bFromBike,bool bHelmet)
 {
-	if (Audio) Audio->SetRadio(FMath::Clamp(Channel,0,2),Channel?FMath::Clamp(Volume,0.f,1.f):0.f);
+	if(!Radio)
+	{
+		if(!Station) return;
+		Radio=NewObject<UMRRadioComponent>(this);
+		Radio->SetupAttachment(Collision);
+		Radio->RegisterComponent();
+	}
+	Radio->Play(Station,Track,Volume,bFromBike,bHelmet);
 }
+
+void AMRRideVehicle::RadioChime() { if(Radio) Radio->Chime(); }
+int32 AMRRideVehicle::RadioAdvances() const { return Radio?Radio->Advances():0; }
 
 void AMRRideVehicle::ClearPulse()
 {
@@ -1222,7 +1233,12 @@ void AMRRideVehicle::Tick(float DeltaSeconds)
 		Wetness = Env->GetRoadWetness();
 		auto* PC=IsLocallyControlled()?Cast<AMRPlayerController>(GetController()):nullptr;
 		const auto* User=PC?PC->GetProfile():nullptr;
-		Audio->SetRain(User?Env->RainLevel()*FMath::Clamp(User->RainVolume,0.f,1.f):0.f,Env->GetWeather()==EMRWeather::Storm);
+		const float WeatherVolume=User?FMath::Clamp(User->RainVolume,0.f,1.f):0.f;
+		Audio->SetRain(Env->RainLevel()*WeatherVolume);
+		// Closer strikes flash harder and rumble sooner.
+		if (HeardStrikes>=0 && HeardStrikes!=Env->StrikeCount()) Audio->TriggerThunder(Env->StrikeDistanceKm()*2.9f,WeatherVolume/(.7f+.3f*Env->StrikeDistanceKm()));
+		HeardStrikes=Env->StrikeCount();
+		Audio->SetHelmet(User && !bOnFoot && (User->HelmetAudio==2 || (User->HelmetAudio==1 && CameraMode==EMRCameraMode::FirstPerson))?1.f:0.f);
 	}
 
 	if (IsLocallyControlled())

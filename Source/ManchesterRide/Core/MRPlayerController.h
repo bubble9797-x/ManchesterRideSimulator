@@ -5,10 +5,15 @@
 #include "Core/MRGameState.h"
 #include "Core/MRRiderLook.h"
 #include "Core/MRPhoneLayout.h"
+#include "Sim/Stamina.h"
+#include "Sim/PlayMode.h"
+#include "Sim/DriveBy.h"
 #include "MRPlayerController.generated.h"
 
 class AMRRideVehicle;
 class ACameraActor;
+class AMRDriveByArena;
+class UMRDriveBySave;
 class UMRGameInstance;
 class UMRSaveGame;
 struct FInputActionValue;
@@ -71,9 +76,11 @@ public:
 		const float T=FMath::Clamp(float(FPlatformTime::Seconds()-PhoneClosed)*4.5f,0.f,1.f);
 		return T<1?1050.f*T*T:-1.f;
 	}
+	MRSim::EPlayMode GetPlayMode() const;
+	MRSim::FPlayRules GetRules() const { return MRSim::RulesFor(GetPlayMode()); }
 	bool CanPlaySolo() const;
 	bool TrafficHidden() const { return bHideTraffic && CanPlaySolo(); }
-	bool IsSoloDrive() const { return bSoloDrive && CanPlaySolo(); }
+	bool IsSoloDrive() const;
 	bool IsMenuOpen() const { return Screen != EMRMenuScreen::None; }
 	const TArray<FMRMenuItem>& GetMenuItems() const { return Items; }
 	int32 GetMenuSelection() const { return Selected; }
@@ -227,18 +234,35 @@ private:
 	bool bPhotoCapture=false;
 	float BeforePhotoTime=1;
 	float TuneGravity=1, TuneGrip=1, TuneMass=1, TuneSpring=1, TuneJump=1, TuneWalk=1, TuneFov=0, TuneTime=1;
-	bool bFreezeClock=false,bInvincible=false,bIndestructible=false,bInstant=false,bNoFall=false,bWideRing=false;
+	bool bFreezeClock=false,bInvincible=false,bIndestructible=false,bInstant=false,bNoFall=false;
 	bool bTrainerDirty=false;
 #if SINGLE_PLAYER_OFFLINE
 	bool bDriftMode=false, bStuntHelp=false;
 #endif
-	int32 Station=0;
+	int32 Station=0, RadioTrack=0, HeardAdvances=0;
+	float RadioTalkTime=0;
 	bool bRadioPause=false;
+	void TickRadio(float Dt);
+	void TickDiscovery(float Dt);
+	void NextTrack(int32 Dir);
+	FString RadioName() const;
+	FString TrackName() const;
+	FString RadioBulletin() const;
+	MRSim::FStamina Stamina;
+	bool bInfiniteStamina=false;
+	float DiscoveryTime=0;
 	void TickSoloDrive(float Dt);
-	bool bSoloDrive=false, bSelector=false, bRingVisible=false;
-	int32 PulseSlot=0, RingScore=0;
-	float RingTime=0, RingCooldown=0, RingFlash=0;
-	FVector2D RingOffset=FVector2D::ZeroVector;
+	// Drive By (MRSoloDrive.cpp). Arena and DriveSave exist only while the mode is on.
+	void BankDriveRun();
+	void SetDriveSlow(bool Slow);
+	UPROPERTY(Transient) TObjectPtr<AMRDriveByArena> Arena;
+	UPROPERTY(Transient) TObjectPtr<UMRDriveBySave> DriveSave;
+	MRDrive::FSettings DriveAssist;
+	bool bSoloDrive=false, bSelector=false, bAimHeld=false, bFireHeld=false, bDriveSlow=false;
+	bool bDriveAssisted=false, bRunBanked=false, bDriveDemo=false;
+	int32 DriveTool=0;
+	double DriveHitFlash=0;
+	FVector2D ToolCursor=FVector2D::ZeroVector;
 	bool bActivityActive = false;
 	FVector2D ActivityDestination = FVector2D::ZeroVector;
 	float ActivityStarted = 0.f;

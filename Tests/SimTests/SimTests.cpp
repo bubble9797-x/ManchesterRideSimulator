@@ -10,6 +10,10 @@
 #include "TrickTracker.h"
 #include "VehicleCatalog.h"
 #include "GeoProjection.h"
+#include "Stamina.h"
+#include "RadioSynth.h"
+#include "DriveBy.h"
+#include "PlayMode.h"
 
 #include <algorithm>
 #include <cmath>
@@ -552,6 +556,165 @@ static void TestGeo()
 	CHECK(UX > 0 && UY < 0, "Unreal axes: east = +X, north = -Y");
 }
 
+static void TestStamina()
+{
+	FStamina S;
+	for(int I=0;I<600;++I) S.Tick(.5f,.1f);
+	CHECK(S.Level==1 && S.CanSprint(),"steady riding never tires");
+	for(int I=0;I<100;++I) S.Tick(1.f,.1f);
+	CHECK(S.Level>.5f && S.Level<.75f && S.Power()==1.f,"ten hard seconds %.2f",S.Level);
+	for(int I=0;I<300;++I) S.Tick(1.3f,.1f);
+	CHECK(S.Level==0 && S.Winded && !S.CanSprint() && std::fabs(S.Power()-.55f)<.001f,"exhausted");
+	S.Tick(0,1.f);
+	CHECK(S.Level>0 && !S.CanSprint(),"still winded");
+	for(int I=0;I<100;++I) S.Tick(0,.1f);
+	CHECK(S.CanSprint() && S.Power()>.99f,"recovers at rest %.2f",S.Level);
+	S.Tick(5,-1.f);
+	CHECK(S.Level<=1 && S.Level>0,"bad delta ignored");
+	auto Pedal=V("bmx_street"); auto Moto=Pedal;
+	Pedal.Powertrain.Type=EPowertrain::Pedal; Moto.Powertrain.Type=EPowertrain::Combustion;
+	FLocalRide Tired; Tired.Legs=.6f;
+	FRiderInput A,B; A.Throttle=B.Throttle=1;
+	Tired.Apply(Pedal,A); Tired.Apply(Moto,B);
+	CHECK(std::fabs(A.Throttle-.6f)<.001f && B.Throttle==1,"only leg-powered vehicles tire");
+}
+
+static void TestPlayModes()
+{
+	using namespace MRSim;
+	int Combat=0;
+	for (const EPlayMode M : { EPlayMode::FreeRoam, EPlayMode::TimedRoute, EPlayMode::DriveBy, EPlayMode::Online })
+	{
+		const FPlayRules R=RulesFor(M);
+		Combat+=R.Combat;
+		CHECK(R.Combat==(M==EPlayMode::DriveBy), "combat in mode %d", int(M));
+		CHECK(!R.Combat || !R.Records, "combat must not write riding records");
+	}
+	const FPlayRules Online=RulesFor(EPlayMode::Online), Timed=RulesFor(EPlayMode::TimedRoute);
+	CHECK(Combat==1, "combat modes %d", Combat);
+	CHECK(!Online.Trainer && !Online.Travel && !Online.FreeCamera && !Online.Condition, "online allows solo systems");
+	CHECK(!Timed.Trainer && !Timed.Travel && !Timed.FreeCamera, "timed route allows shortcuts");
+}
+
+static void TestDriveBy()
+{
+	using namespace MRDrive;
+	const FVec Rider{0,0,1}, Still{0,0,0}, East{1,0,0};
+	auto Place=[&](FArena& A,EDrone Type,FVec At){ FDrone D; D.Type=Type; D.Health=DroneHealth(Type); D.Pos=At; A.Drones.push_back(D); };
+
+	// Each tool: in front hits, behind misses (except Nova), out of range misses.
+	for (int I=0;I<ToolCount;++I)
+	{
+		const FTool& T=Tool(I);
+		FArena Front; Place(Front,EDrone::Guard,{T.Range*.8,0,1});
+		CHECK(Front.Fire(I,Rider,East)==1, "%s missed a drone ahead", T.Name);
+		CHECK(Front.Cooldown==T.Wait && std::fabs(Front.Charge-(100-T.Cost))<.01f, "%s cost", T.Name);
+		CHECK(Front.Fire(I,Rider,East)==-1, "%s ignored its cooldown", T.Name);
+		FArena Behind; Place(Behind,EDrone::Guard,{-T.Range*.8,0,1});
+		CHECK(Behind.Fire(I,Rider,East)==(T.Cone>=180?1:0), "%s behind", T.Name);
+		FArena Far; Place(Far,EDrone::Guard,{T.Range+2,0,1});
+		CHECK(Far.Fire(I,Rider,East)==0, "%s out of range", T.Name);
+	}
+	// Single-target tools pick the drone nearest the reticle. Arc jumps to a neighbour outside its cone.
+	FArena Pick; Place(Pick,EDrone::Scout,{20,1.2,1}); Place(Pick,EDrone::Scout,{40,0,1});
+	CHECK(Pick.Fire(0,Rider,East)==1 && Pick.Drones.size()==1 && Pick.Drones[0].Pos.X==20, "pulse picked the wrong drone");
+	FArena Jump; Place(Jump,EDrone::Guard,{25,0,1}); Place(Jump,EDrone::Guard,{25,12,1}); Place(Jump,EDrone::Guard,{25,40,1});
+	CHECK(Jump.Fire(3,Rider,East)==2, "arc chain");
+	FArena Cold; Place(Cold,EDrone::Guard,{25,0,1}); Cold.Fire(4,Rider,East);
+	CHECK(Cold.Drones.size()==1 && Cold.Drones[0].Slowed>3, "frost did not slow");
+	// Empty charge refuses; assists do not.
+	FArena Empty; Empty.Charge=1; Place(Empty,EDrone::Scout,{10,0,1});
+	CHECK(Empty.Fire(0,Rider,East)==-1, "fired without charge");
+	Empty.Assist.FullCharge=true;
+	CHECK(Empty.Fire(0,Rider,East)==1, "full charge assist");
+	// Unlocks: only Pulse and Wave to begin with, and cycling skips locked tools both ways.
+	FArena New;
+	CHECK(New.Unlocked(0,0) && New.Unlocked(1,0) && !New.Unlocked(2,0) && !New.Unlocked(5,0), "starting tools");
+	CHECK(New.Cycle(1,1,0)==0 && New.Cycle(0,-1,0)==1, "cycle reached a locked tool");
+	CHECK(New.Unlocked(5,Tool(5).Unlock), "career unlock");
+	New.Assist.AllTools=true; CHECK(New.Unlocked(5,0) && New.Cycle(0,-1,0)==5, "unlock assist");
+	// Focus runs out, needs to recover, then works again.
+	FArena Slow; int Used=0;
+	for (int I=0;I<400;++I) { Slow.Drones.clear(); Slow.Rest=9; Used+=Slow.Focusing(true); Slow.Tick(.02f,Rider,Still,true); }
+	CHECK(Used>80 && Used<250, "focus ticks %d", Used);
+
+	// Whole runs at town and open-road speed: drones keep up, stay above the road, numbers stay bounded.
+	for (const double Speed : { 0.0, 13.0, 40.0 })
+	{
+		FArena A(77);
+		A.Assist.Shielded=true;
+		FVec Me{0,0,1};
+		const FVec V{Speed,0,0};
+		size_t Drones=0,Orbs=0; double Worst=0,Low=99; int Fired=0;
+		for (int I=0;I<60*90;++I)
+		{
+			Me=Me+V*(1/60.);
+			A.Tick(1/60.f,Me,V,false);
+			Drones=std::max(Drones,A.Drones.size()); Orbs=std::max(Orbs,A.Orbs.size());
+			for (const auto& D:A.Drones) { Worst=std::max(Worst,(D.Pos-Me).Size()); Low=std::min(Low,D.Pos.Z-Me.Z); }
+			if (I%40==0 && !A.Drones.empty()) Fired+=A.Fire(0,Me,A.Drones[0].Pos-Me)>0;
+		}
+		CHECK(A.Wave>=4 && Fired>20 && A.Cleared>10, "speed %.0f: wave %d fired %d cleared %d", Speed, A.Wave, Fired, A.Cleared);
+		CHECK(Drones<=size_t(FArena::MostDrones) && Orbs<=size_t(FArena::MostOrbs), "speed %.0f: %d drones %d orbs", Speed, int(Drones), int(Orbs));
+		CHECK(Worst<80 && Low>=1.49, "speed %.0f: furthest %.1f m lowest %.1f m", Speed, Worst, Low);
+		CHECK(A.Shield==100 && !A.Over, "shield assist");
+	}
+	// Without the assist a parked rider is eventually worn down, and an ended run does nothing more.
+	// Wave 1 is an unarmed warm-up; hunters arrive with wave 2.
+	FArena Calm(5);
+	for (int I=0;I<60*60;++I) Calm.Tick(1/60.f,Rider,Still,false);
+	CHECK(Calm.Wave==1 && Calm.Shield==100, "first wave attacked");
+	FArena Lose(5); Lose.Wave=1;
+	for (int I=0;I<60*400 && !Lose.Over;++I) Lose.Tick(1/60.f,Rider,Still,false);
+	CHECK(Lose.Over && Lose.Drones.empty() && Lose.Orbs.empty(), "run did not end: wave %d shield %.0f", Lose.Wave, Lose.Shield);
+	CHECK(Lose.Fire(0,Rider,East)==-1, "fired after the end");
+}
+
+static void TestRadio()
+{
+	using namespace MRRadio;
+	constexpr float Dt=1.f/24000.f;
+	std::set<std::string> Titles;
+	for(int St=1;St<=StationCount;++St)
+	for(int Tr=0;Tr<TrackCount;++Tr)
+	{
+		const auto& Info=Station(St);
+		CHECK(Titles.insert(Info.Tracks[Tr].Title).second,"duplicate title");
+		FSynth Synth; Synth.Request(St,Tr);
+		double Sum=0; float Peak=0; bool Finite=true;
+		for(int I=0;I<24000*12;++I)
+		{
+			const float X=Synth.Next(Dt,1.f);
+			Finite&=std::isfinite(X); Peak=std::max(Peak,std::fabs(X)); Sum+=X*X;
+		}
+		const double Rms=std::sqrt(Sum/(24000*12));
+		CHECK(Finite && Peak<.95f && Rms>.03 && Rms<.35,"%s / %s peak %.2f rms %.3f",Info.Name,Info.Tracks[Tr].Title,Peak,Rms);
+		CHECK(Synth.PlayingStation()==St && Synth.PlayingTrack()==Tr,"plays what was asked for");
+	}
+	FSynth Synth; Synth.Request(1,0);
+	float Last=0, Jump=0;
+	auto Run=[&](double Seconds,float Gain){ for(int I=0;I<int(24000*Seconds);++I){ const float X=Synth.Next(Dt,Gain); Jump=std::max(Jump,std::fabs(X-Last)); Last=X; } };
+	Run(6,1); Jump=0;
+	Synth.Request(4,2); Run(3,1);
+	CHECK(Synth.PlayingStation()==4 && Synth.PlayingTrack()==2 && Jump<.45f,"smooth station change, step %.2f",Jump);
+	Run(3,0);
+	CHECK(Last==0,"pause is silent");
+	Run(2,1);
+	CHECK(Synth.PlayingStation()==4 && Synth.PlayingTrack()==2,"resume keeps the track");
+	Synth.Request(0,0); Run(2,1);
+	CHECK(Synth.PlayingStation()==0 && Last==0,"radio off");
+	// A finished track moves on by itself and the game's repeated request does not pull it back.
+	FSynth Auto; Auto.Request(3,0);
+	const double Length=FSynth::TrackBars*4*60./Station(3).Tracks[0].Tempo;
+	for(int I=0;I<int(8000*(Length+3));++I) { if(I%512==0) Auto.Request(3,0); Auto.Next(1.f/8000,1); }
+	CHECK(Auto.PlayingTrack()==1,"next track follows, got %d",Auto.PlayingTrack());
+	// Helmet filters
+	auto Gain=[](auto&& F,float Hz){ double In=0,Out=0; for(int I=0;I<24000;++I){ const float X=std::sin(6.2831853f*Hz*I/24000); const float Y=F(X); if(I>4000){In+=X*X;Out+=Y*Y;} } return std::sqrt(Out/In); };
+	FHelmetMuffle M1,M2,M3; FHelmetSpeaker H1,H2;
+	CHECK(Gain([&](float X){return M1.Next(X,Dt,1);},120)>.8 && Gain([&](float X){return M2.Next(X,Dt,1);},6000)<.3,"helmet muffles treble");
+	CHECK(std::fabs(Gain([&](float X){return M3.Next(X,Dt,0);},6000)-1)<.001,"filter off is transparent");
+	CHECK(Gain([&](float X){return H1.Next(X,Dt);},50)<.4 && Gain([&](float X){return H2.Next(X,Dt);},1200)>.8,"helmet speaker band");
+}
 static void DebugTrace(const char* Id, bool bKicker)
 {
 	FHarness H(V(Id));
@@ -852,6 +1015,10 @@ int main(int Argc, char** Argv)
 	}
 	TestDeterminism();
 	TestGeo();
+	TestStamina();
+	TestRadio();
+	TestPlayModes();
+	TestDriveBy();
 	std::printf("\n%d checks, %d failures\n", GChecks, GFailures);
 	return GFailures == 0 ? 0 : 1;
 }

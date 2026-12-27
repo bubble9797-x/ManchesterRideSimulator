@@ -75,6 +75,7 @@ struct FLocalRide
 {
 	FPartWear Parts;
 	float Dirt=0;
+	float Legs=1; // share of pedal power left by stamina
 	float Fx=0, GravityScale=1, Alignment=0, Grip=1, Spring=1, Mass=1, Jump=1, Walk=1, FovOffset=0;
 	bool NoFall=false, Instant=false, SuppressRecords=false, TrackImpacts=false;
 #if SINGLE_PLAYER_OFFLINE
@@ -102,6 +103,7 @@ struct FLocalRide
 		bike.Wheelie.BunnyHopSpeed*=Jump;
 		bike.MaxSteerAngle*=1.f-.27f*f;
 		input.Throttle*=1.f-.35f*Parts.Drive;
+		if(bike.Powertrain.Type==EPowertrain::Pedal || bike.Powertrain.Type==EPowertrain::PedalAssist) input.Throttle*=Legs;
 		input.Steer=std::clamp(input.Steer+Alignment*f*.045f,-1.f,1.f);
 	}
 };

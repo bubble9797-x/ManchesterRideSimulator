@@ -1,33 +1,10 @@
 #include "Vehicles/MRRideVehicle.h"
+#include "Vehicles/MRMistBatch.h"
 #include "ProceduralMeshComponent.h"
 #include "Materials/MaterialInterface.h"
 #include "Camera/PlayerCameraManager.h"
 #include "GameFramework/PlayerController.h"
 #include "Sim/VehicleCatalog.h"
-
-namespace
-{
-	// One dynamic section shared by all puffs and droplets. Alpha fades to the rim.
-	struct FMistBatch
-	{
-		TArray<FVector> Positions;
-		TArray<FLinearColor> Colors;
-		TArray<int32> Indices;
-		void Puff(FVector Center,FVector Across,FVector Up,FLinearColor Color,bool Create)
-		{
-			const int32 Base=Positions.Add(Center);
-			Colors.Add(Color);
-			Color.A=0;
-			for(int32 I=0;I<8;++I)
-			{
-				const double Angle=I*UE_DOUBLE_PI/4;
-				Positions.Add(Center+Across*FMath::Cos(Angle)+Up*FMath::Sin(Angle));
-				Colors.Add(Color);
-				if(Create) Indices.Append({Base,Base+1+I,Base+1+(I+1)%8});
-			}
-		}
-	};
-}
 
 void AMRRideVehicle::UpdateDamageEffects(float Dt)
 {
@@ -67,7 +44,7 @@ void AMRRideVehicle::UpdateDamageEffects(float Dt)
 	const float Air=FMath::Clamp(GetSpeedMps()*15.f,-40.f,180.f);
 	const float L=Params.Wheelbase*100.f;
 	const FVector Origin(L*.51,13,L*.30);
-	FMistBatch Batch;
+	FMRMistBatch Batch;
 	Batch.Positions.Reserve(108);
 	Batch.Colors.Reserve(108);
 	for(int I=0;I<9;++I)

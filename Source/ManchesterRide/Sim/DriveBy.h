@@ -1,0 +1,235 @@
+#pragma once
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <vector>
+
+/**
+ * Rules of the solo Drive By mode: a rider with a glove-mounted light emitter against flying
+ * training drones. Everything here is invented, there are no people to aim at, and drone hits only
+ * drain a shield. Engine-free and tested by SimTests. Distances are metres, z up.
+ */
+namespace MRDrive
+{
+	struct FVec
+	{
+		double X=0,Y=0,Z=0;
+		FVec operator+(const FVec& O) const { return {X+O.X,Y+O.Y,Z+O.Z}; }
+		FVec operator-(const FVec& O) const { return {X-O.X,Y-O.Y,Z-O.Z}; }
+		FVec operator*(double S) const { return {X*S,Y*S,Z*S}; }
+		double Dot(const FVec& O) const { return X*O.X+Y*O.Y+Z*O.Z; }
+		double Size() const { return std::sqrt(Dot(*this)); }
+		FVec Unit() const { const double L=Size(); return L>1e-6?*this*(1/L):FVec{1,0,0}; }
+	};
+
+	/** Emitter classes. Balance lives here and nowhere else. */
+	struct FTool
+	{
+		const char* Name;
+		const char* Hint;
+		float Damage;     // per drone hit
+		float Wait;       // seconds between uses
+		float Cost;       // charge per use, out of 100
+		float Cone;       // half angle in degrees
+		float Range;      // metres
+		int Targets;      // most drones one use can affect
+		float Chain;      // metres it can jump from a hit drone to the next
+		float Slow;       // seconds a hit drone is slowed for
+		int Unlock;       // career points needed
+	};
+	constexpr int ToolCount=6;
+	inline const FTool& Tool(int I)
+	{
+		static const FTool List[ToolCount]={
+			{"Pulse", "Quick and balanced",        1.0f, .22f,  5.f, 2.2f,  70.f, 1,  0.f, 0.f,    0},
+			{"Wave",  "Wide, short reach",         1.2f, .70f, 14.f, 13.f,  26.f, 6,  0.f, 0.f,    0},
+			{"Prism", "Precise and long",          4.0f, 1.1f, 20.f, 1.0f, 140.f, 1,  0.f, 0.f,  600},
+			{"Arc",   "Jumps between drones",      1.1f, .55f, 13.f, 3.0f,  45.f, 4, 14.f, 0.f, 1800},
+			{"Frost", "Slows what it hits",         .7f, .40f,  9.f, 5.0f,  45.f, 3,  0.f, 3.5f,3600},
+			{"Nova",  "Clears everything close",   3.0f, 2.6f, 45.f, 180.f, 24.f,12,  0.f, 0.f, 6500},
+		};
+		return List[I<0||I>=ToolCount?0:I];
+	}
+
+	enum class EDrone { Scout, Guard, Hunter };
+	inline float DroneHealth(EDrone T) { return T==EDrone::Guard?4.f:T==EDrone::Hunter?2.f:1.f; }
+	inline int DronePoints(EDrone T) { return T==EDrone::Guard?60:T==EDrone::Hunter?45:20; }
+
+	struct FDrone
+	{
+		EDrone Type=EDrone::Scout;
+		FVec Pos, Vel;
+		float Health=1, Phase=0, Slowed=0, Charge=0, Flash=0;
+	};
+	struct FOrb { FVec Pos, Vel; float Life=0; };
+
+	struct FSettings { bool FullCharge=false, Shielded=false, AllTools=false; float Assist=1; };
+
+	class FArena
+	{
+	public:
+		std::vector<FDrone> Drones;
+		std::vector<FOrb> Orbs;
+		int Wave=0, Score=0, Combo=0, Cleared=0;
+		float Charge=100, Shield=100, Focus=1, Cooldown=0, ComboLeft=0, Rest=3;
+		bool Over=false;
+		FSettings Assist;
+
+		explicit FArena(uint32_t Seed=583) : State(Seed?Seed:1) {}
+
+		bool Unlocked(int I,int Career) const { return I>=0 && I<ToolCount && (Assist.AllTools || Career+Score>=Tool(I).Unlock); }
+		/** Next usable tool in a direction, so switching never lands on a locked one. */
+		int Cycle(int From,int Dir,int Career) const
+		{
+			for(int N=1;N<=ToolCount;++N)
+			{
+				const int I=((From+Dir*N)%ToolCount+ToolCount)%ToolCount;
+				if(Unlocked(I,Career)) return I;
+			}
+			return 0;
+		}
+
+		void Tick(float Dt,const FVec& Rider,const FVec& Velocity,bool WantFocus)
+		{
+			if(Over || Dt<=0) return;
+			Dt=std::min(Dt,.1f);
+			Cooldown=std::max(0.f,Cooldown-Dt);
+			Charge=Assist.FullCharge?100.f:std::min(100.f,Charge+Dt*16.f);
+			// Focus slows time while it lasts. Empty focus must refill to a quarter before it works again.
+			if(WantFocus && Focusing(true)) { Focus=std::max(0.f,Focus-Dt*.45f); if(Focus<=0) FocusSpent=true; }
+			else { Focus=std::min(1.f,Focus+Dt*.09f); if(Focus>=.25f) FocusSpent=false; }
+			if(ComboLeft>0 && (ComboLeft-=Dt)<=0) Combo=0;
+			SinceHit+=Dt;
+			if(SinceHit>6) Shield=std::min(100.f,Shield+Dt*8.f);
+
+			if(Drones.empty())
+			{
+				Rest-=Dt;
+				if(Rest<=0) StartWave(Rider,Velocity);
+			}
+			for(auto& D:Drones) Fly(D,Dt,Rider,Velocity);
+			for(auto& O:Orbs)
+			{
+				O.Life-=Dt;
+				O.Pos=O.Pos+O.Vel*Dt;
+				if((O.Pos-Rider).Size()<1.3) { O.Life=0; Hurt(12); }
+			}
+			Orbs.erase(std::remove_if(Orbs.begin(),Orbs.end(),[](const FOrb& O){return O.Life<=0;}),Orbs.end());
+		}
+		bool Focusing(bool Want) const { return Want && !Over && !FocusSpent && Focus>0; }
+
+		/** Uses a tool. Returns how many drones it hit, or -1 if it could not be used. */
+		int Fire(int Slot,const FVec& Eye,const FVec& Aim)
+		{
+			const FTool& T=Tool(Slot);
+			if(Over || Cooldown>0 || (!Assist.FullCharge && Charge<T.Cost)) return -1;
+			Cooldown=T.Wait;
+			if(!Assist.FullCharge) Charge-=T.Cost;
+			const FVec Dir=Aim.Unit();
+			const double Limit=std::cos(std::min(180.0,double(T.Cone)*Assist.Assist)*3.14159265358979/180);
+			std::vector<std::pair<double,int>> Seen;
+			for(int I=0;I<int(Drones.size());++I)
+			{
+				const FVec To=Drones[I].Pos-Eye;
+				const double Far=To.Size();
+				if(Far>T.Range) continue;
+				// A drone has a body: allow for its half-metre radius close up.
+				const double Facing=Far<.6?1:To.Dot(Dir)/Far, Body=std::atan2(.5,std::max(.6,Far));
+				if(std::cos(std::max(0.0,std::acos(std::clamp(Facing,-1.0,1.0))-Body))<Limit) continue;
+				Seen.push_back({T.Targets==1?-Facing:Far,I});
+			}
+			std::sort(Seen.begin(),Seen.end());
+			std::vector<int> Hit;
+			if(T.Chain>0)
+			{
+				if(!Seen.empty()) Hit.push_back(Seen[0].second);
+				while(!Hit.empty() && int(Hit.size())<T.Targets)
+				{
+					int Best=-1; double Near=T.Chain;
+					for(int I=0;I<int(Drones.size());++I)
+					{
+						if(std::find(Hit.begin(),Hit.end(),I)!=Hit.end()) continue;
+						const double D=(Drones[I].Pos-Drones[Hit.back()].Pos).Size();
+						if(D<Near) { Near=D; Best=I; }
+					}
+					if(Best<0) break;
+					Hit.push_back(Best);
+				}
+			}
+			else for(const auto& S:Seen) if(int(Hit.size())<T.Targets) Hit.push_back(S.second);
+			for(const int I:Hit)
+			{
+				FDrone& D=Drones[I];
+				D.Health-=T.Damage; D.Flash=.2f; D.Slowed=std::max(D.Slowed,T.Slow);
+				if(D.Health>0) continue;
+				Combo=std::min(Combo+1,20); ComboLeft=5;
+				Score+=int(DronePoints(D.Type)*(1+.1*(Combo-1)));
+				++Cleared;
+			}
+			const bool Had=!Drones.empty();
+			Drones.erase(std::remove_if(Drones.begin(),Drones.end(),[](const FDrone& D){return D.Health<=0;}),Drones.end());
+			if(Had && Drones.empty()) { Score+=50*Wave; Rest=4; }
+			return int(Hit.size());
+		}
+
+		void Hurt(float Amount)
+		{
+			if(Assist.Shielded || Over) return;
+			SinceHit=0; Combo=0; ComboLeft=0;
+			Shield=std::max(0.f,Shield-Amount);
+			if(Shield<=0) { Over=true; Drones.clear(); Orbs.clear(); }
+		}
+
+		static constexpr int MostDrones=14, MostOrbs=12;
+	private:
+		uint32_t State;
+		float SinceHit=100;
+		bool FocusSpent=false;
+		double Rand() { State^=State<<13; State^=State>>17; State^=State<<5; return (State&0xFFFFFF)/double(0x1000000); }
+
+		static FVec Ahead(const FVec& Velocity) { const FVec Flat{Velocity.X,Velocity.Y,0}; return Flat.Size()>.5?Flat.Unit():FVec{1,0,0}; }
+
+		void StartWave(const FVec& Rider,const FVec& Velocity)
+		{
+			++Wave;
+			const int Count=std::min(MostDrones,3+Wave);
+			const FVec Way=Ahead(Velocity), Side{-Way.Y,Way.X,0};
+			for(int I=0;I<Count;++I)
+			{
+				FDrone D;
+				D.Type=Wave>=3 && I%5==4?EDrone::Guard:Wave>=2 && I%3==2?EDrone::Hunter:EDrone::Scout;
+				D.Health=DroneHealth(D.Type);
+				D.Phase=float(Rand()*6.283);
+				D.Charge=float(2+Rand()*3);
+				D.Pos=Rider+Way*(28+Rand()*22)+Side*((Rand()-.5)*34)+FVec{0,0,5+Rand()*6};
+				Drones.push_back(D);
+			}
+		}
+
+		void Fly(FDrone& D,float Dt,const FVec& Rider,const FVec& Velocity)
+		{
+			D.Flash=std::max(0.f,D.Flash-Dt);
+			D.Slowed=std::max(0.f,D.Slowed-Dt);
+			const float Pace=D.Slowed>0?.3f:1.f;
+			D.Phase+=Dt*Pace*(D.Type==EDrone::Scout?1.7f:.9f);
+			// Each drone holds a moving station around the rider, so the group keeps up with traffic speed.
+			const FVec Way=Ahead(Velocity), Side{-Way.Y,Way.X,0};
+			const double Lead=D.Type==EDrone::Guard?14:D.Type==EDrone::Hunter?22:18;
+			const FVec Goal=Rider+Way*(Lead+7*std::cos(D.Phase*.7))+Side*(13*std::sin(D.Phase))+FVec{0,0,4.2+1.4*std::sin(D.Phase*1.9)};
+			FVec Want=Velocity+(Goal-D.Pos)*.9;
+			const double Top=(Velocity.Size()+14)*Pace;
+			if(Want.Size()>Top) Want=Want.Unit()*Top;
+			D.Vel=D.Vel+(Want-D.Vel)*std::min(1.0,Dt*3.0);
+			D.Pos=D.Pos+D.Vel*Dt;
+			D.Pos.Z=std::max(D.Pos.Z,Rider.Z+1.5);
+			if(D.Type!=EDrone::Hunter || (D.Pos-Rider).Size()>45) return;
+			D.Charge-=Dt*Pace;
+			if(D.Charge>0 || int(Orbs.size())>=MostOrbs) return;
+			D.Charge=float(std::max(2.2,4.5-Wave*.15)+Rand()*1.5);
+			// Slow enough to swerve around: it aims where the rider will be, then never turns.
+			const FVec To=Rider+FVec{0,0,.9}+Velocity*(((D.Pos-Rider).Size())/16.0)-D.Pos;
+			Orbs.push_back({D.Pos,To.Unit()*16,5.f});
+		}
+	};
+}

@@ -33,6 +33,7 @@ public:
 
 	UPROPERTY() TObjectPtr<UInputMappingContext> RidingContext;
 	UPROPERTY() TObjectPtr<UInputMappingContext> MenuContext;
+	UPROPERTY() TObjectPtr<UInputMappingContext> CombatContext; // added only while Drive By is on
 
 	// Riding
 	UPROPERTY() TObjectPtr<UInputAction> Throttle;
@@ -62,6 +63,10 @@ public:
 	UPROPERTY() TObjectPtr<UInputAction> MediaNext;
 	UPROPERTY() TObjectPtr<UInputAction> MediaPause;
 	UPROPERTY() TObjectPtr<UInputAction> StuntWheel;
+	UPROPERTY() TObjectPtr<UInputAction> DriveAim;
+	UPROPERTY() TObjectPtr<UInputAction> DriveFire;
+	UPROPERTY() TObjectPtr<UInputAction> DriveWheel;
+	UPROPERTY() TObjectPtr<UInputAction> DriveFocus;
 	UPROPERTY() TArray<TObjectPtr<UInputAction>> Quick;
 	UPROPERTY() TObjectPtr<UInputAction> OneHand;
 	UPROPERTY() TObjectPtr<UInputAction> NoHand;
@@ -76,7 +81,7 @@ public:
 	UPROPERTY() TObjectPtr<UInputAction> MenuBack;
 
 	/** Rebindable riding actions in display order (for the controls menu). */
-	struct FBindable { FName Name; FText Label; UInputAction* Action; FKey DefaultKeyboard; FKey DefaultGamepad; };
+	struct FBindable { FName Name; FText Label; UInputAction* Action; FKey DefaultKeyboard; FKey DefaultGamepad; bool bCombat = false; };
 	const TArray<FBindable>& GetBindables() const { return Bindables; }
 	FKey GetKeyboardKey(FName Action) const;
 	FKey GetGamepadKey(FName Action) const;
