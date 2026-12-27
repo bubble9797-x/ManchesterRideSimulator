@@ -83,3 +83,11 @@ Status: implemented with stated limitation.
 - Limits: names, limits, one-way streets and give-way points come from OSM, but exact sign positions are worked out from the junctions. 1,026 of 4,641 tagged give-way points were skipped because the road that gives way was unclear. No warning, direction, parking or bus signs. Signs can hide each other at tight corners. No frame time measurement.
 - No data for bus lanes, box junctions or tram platforms in the shipped cells. Raw OSM data is not in this checkout, so these need a new download or invented placement.
 - Older fault found, not fixed: make_routes.mjs drops roads that loop back to their own junction (for example Bollin Square), so the sat-nav and traffic never use them. Fixing it means rebuilding routes.bin, signals.bin and signs.bin together.
+
+### Overhaul phase 2, part 3 — 27 December 2026
+
+- Fixed the above loop loss in Tools/geo_pipeline/make_routes.mjs. Rebuilt Content/GeoData/routes.bin and signals.bin. Regenerated signs.bin matched the original SHA-256. Candidate inputs are supported in make_signals, make_signs and test_signs (see pipeline README).
+- test_loops failed against b83b12c7 as expected, then verified the full Bollin Square shape, 674 loops (140 directed), and identical bytes for all original nodes, points, edges and deck records. Graph now contains 406,814 edges. test_traffic, test_geo, make_trams --check, test_signals and test_signs passed. Tightened sign tolerance to zero unmatched signs.
+- UE 5.5 editor game, existing binary, isolated UserDir, null RHI. First invocation split coordinates and logged an Entry load error. Repeat with "-StartLatLon=53.48099,-2.2370" and the part 1 flags passed 8/8, exit 0 (Saved/loop-piccadilly.log). No manual loop navigation, rendered or Shipping test this pass.
+- Added pbf_to_tiles.mjs --transport. Download resumed after timeout. Saved/greater-manchester-latest.osm.pbf parsed to Saved/transport.geojson, 754 unique IDs with finite coordinates. 206 platform polygons, 2 platform lines, 208 stop nodes, 338 bus candidates, no matching box junctions. Local scratch only. Verify upstream checksum before using in shipped content.
+- Next: project platform features via geo.mjs, match only those near the pilot tracks, and inspect alignment before rendering. Check bus tags for lane direction and exclusions. No production changes.

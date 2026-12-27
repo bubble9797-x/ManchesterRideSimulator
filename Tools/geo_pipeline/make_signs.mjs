@@ -82,7 +82,8 @@ function add(kind, p, dx, dy, w, label, apart) {
 }
 
 // Lights replace give-way signs.
-const sig = await readFile(join(DIR, 'signals.bin'));
+const candidate = process.argv.slice(2).find(a=>a.startsWith('--signals='));
+const sig = await readFile(candidate ? resolve(candidate.slice(10)) : join(DIR, 'signals.bin'));
 if (sig.toString('ascii', 0, 4) !== 'MRSG') throw new Error('unexpected signals.bin');
 const lights = new Map();
 for (let i = 0, o = 20; i < sig.readUInt32LE(16); i++, o += 32) {

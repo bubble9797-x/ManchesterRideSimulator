@@ -78,6 +78,7 @@ function* blocks(file) {
     });
     pos += hlen;
     const blobStart = pos; pos += datasize;
+    if (pos > file.length || !datasize) throw new Error('Incomplete PBF block');
     if (type !== 'OSMData') continue;
     let raw = null, zlib = null;
     new Reader(file, blobStart, blobStart + datasize).fields(function (f) {
@@ -194,6 +195,52 @@ class NodeStore {
 const t0 = Date.now();
 const file = readFileSync(PBF);
 console.log(`Reading ${PBF} (${(file.length / 1e6).toFixed(1)} MB)`);
+
+// Export explicit transport tags separately, without replacing raw tiles or
+// inferring lane availability, schedules or exact markings from road widths.
+if (process.argv[3] === '--transport') {
+  const store = new NodeStore(), selected = [], features = [];
+  const counts = {};
+  function add(id, type, tags, geometry) {
+    const properties = {type, ...Object.fromEntries(Object.entries(tags).filter(([k]) =>
+      /^(busway|bus:lanes|lanes:bus|psv:lanes|lanes:psv|highway|oneway|tram|railway|public_transport|junction|marking)(:|$)/.test(k)))};
+    features.push({type:'Feature', id, properties, geometry});
+    counts[type] = (counts[type] || 0) + 1;
+  }
+  function classify(t) {
+    if (t.junction === 'box' || t.marking === 'box_junction') return 'box';
+    if (t.railway === 'tram_stop') return 'tram_stop';
+    if ((t.railway === 'platform' || t.public_transport === 'platform') && t.tram === 'yes') return 'tram_platform';
+    if (t.highway && (t.highway === 'busway' || Object.keys(t).some(k =>
+      /^(busway|bus:lanes|lanes:bus|psv:lanes|lanes:psv)(:|$)/.test(k)))) return 'bus_lane_candidate';
+  }
+  for (const b of blocks(file)) decodeBlock(b, {
+    dense(id, lat, lon, tags) {
+      store.add(id,lat,lon);
+      const type = tags && classify(tags);
+      if (type) add('node/'+id,type,tags,{type:'Point',coordinates:[lon,lat]});
+    },
+    way(id,tags,refs) {
+      const type = classify(tags);
+      if (type && refs.length >= 2) selected.push({id,type,tags,refs});
+    }
+  });
+  store.finish();
+  for (const {id,type,tags,refs} of selected) {
+    const coordinates = refs.map(ref=>{
+      const i = store.get(ref);
+      if (i < 0) throw new Error('Missing node '+ref+' in way '+id);
+      return [store.lon[i],store.lat[i]];
+    });
+    const area = (type==='tram_platform'||type==='box') && refs.length>=4 && refs[0]===refs.at(-1);
+    add('way/'+id,type,tags,area ? {type:'Polygon',coordinates:[coordinates]} : {type:'LineString',coordinates});
+  }
+  if (!features.length) throw new Error('No transport features found');
+  writeFileSync(process.argv[4],JSON.stringify({type:'FeatureCollection',
+    attribution:'© OpenStreetMap contributors, ODbL https://www.openstreetmap.org/copyright',features}),{flag:'wx'});
+  console.log(counts);
+  process.exit(0);
+}
 
 // Pass 1: multipolygon relations we want, and the member ways they need.
 const relations = [];

@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased — offline city branch
+
+- Restored 674 closed road sections to the routing and traffic graph, including Bollin Square. All existing road edge IDs are preserved.
+
 ## 0.9.0 · Build 9
 
 - Added 30 procedural tricks with blended IK targets, category restrictions, steering and body rotations, a three-page wheel and six saved quick slots.

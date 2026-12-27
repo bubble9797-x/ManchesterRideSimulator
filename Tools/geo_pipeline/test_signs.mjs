@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
 
 const DIR = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'Content', 'GeoData');
-const r = readFileSync(join(DIR, 'routes.bin'));
+const r = readFileSync(process.argv[3] || join(DIR, 'routes.bin'));
 let o = 8;
 o += 4 + r.readUInt32LE(o) * 8;
 const nP = r.readUInt32LE(o), points = o + 4; o = points + nP * 8;
@@ -58,7 +58,6 @@ for (let i = 0; i < count; i++, o += 24) {
   assert(Math.abs(Math.hypot(dx, dy) - 1) < 1e-3, `${where}: direction`);
   assert(half >= 50 && half < 3000, `${where}: road width ${half}`);
   const roads = under(x, y, dx, dy);
-  // make_routes.mjs leaves out roads that loop back to their own junction, so a few signs have nothing to compare with.
   if (!roads.length) { offGraph++; if (kind === 0) used.add(name); continue; }
   assert(roads.some((s) => !!s.oneway === !!(bits & 128)), `${where}: one-way flag`);
   const legal = roads.some((s) => !s.oneway || s.cos > 0);
@@ -69,7 +68,7 @@ for (let i = 0; i < count; i++, o += 24) {
   if (kind === 3) assert(roads.some((s) => s.oneway && s.cos < 0), `${where}: road can be entered`);
   totals[kind]++;
 }
-assert(offGraph <= 20, `${offGraph} signs are not on a road`);
+assert.equal(offGraph, 0, `${offGraph} signs are not on a road`);
 assert.equal(used.size, names.length, 'unused names');
 assert(totals.every((t) => t > 100), `too few signs: ${totals}`);
 console.log(JSON.stringify({ nameplates: totals[0], giveWay: totals[1], speed: totals[2], noEntry: totals[3], names: names.length, offGraph }));

@@ -9,7 +9,8 @@ Plain Node.js (≥ 18). No npm packages.
 | 3. Process | `node process_osm.mjs --install [--cell 256]` | `../../Content/GeoData/cell_X_Y.json` + `manifest.json` |
 | 2b. Full county (fast) | `node pbf_to_tiles.mjs` after downloading the Geofabrik extract (below) | `data/raw/tile_pbf_*.json` (same format as step 2) |
 | 2c. Terrain | `node fetch_terrain.mjs` | `../../Content/GeoData/terrain.bin` (16 m grid, int16 dm) |
-| 4. Signals | `node make_signals.mjs` (after step 3 and `make_routes.mjs`) | `../../Content/GeoData/signals.bin` (stop lines, junction phases, crossings) |
+| 3b. Road graph | `node make_routes.mjs` | `../../Content/GeoData/routes.bin` (including closed roads) |
+| 4. Signals | `node make_signals.mjs` (after step 3b) | `../../Content/GeoData/signals.bin` (stop lines, junction phases, crossings) |
 | Test | `node test_signals.mjs` | signals.bin against routes.bin |
 | 5. Signs | `node --max-old-space-size=4096 make_signs.mjs` (after step 4) | `../../Content/GeoData/signs.bin` (nameplates, give way, speed limits, no entry) |
 | Test | `node test_signs.mjs` | signs.bin against routes.bin |
@@ -48,3 +49,31 @@ Run `fetch_terrain.mjs` before processing: bridge deck heights come from it.
 
 Licence: OSM data © OpenStreetMap contributors, ODbL 1.0. `data/raw` is a download
 cache and isn't committed.
+
+### Testing a candidate graph
+
+From this directory, use fresh paths in a scratch directory. Keep the original
+graph for the second argument of test_loops only when comparing the original
+pre-loop graph with the same cells. Otherwise omit that argument.
+
+```sh
+node make_routes.mjs --output=../../Saved/candidate.bin
+node test_loops.mjs ../../Saved/candidate.bin
+node test_traffic.mjs ../../Saved/candidate.bin
+node make_signals.mjs --routes=../../Saved/candidate.bin --output=../../Saved/signals.bin
+node test_signals.mjs ../../Saved/signals.bin ../../Saved/candidate.bin
+node --max-old-space-size=4096 make_signs.mjs --signals=../../Saved/signals.bin --output=../../Saved/signs.bin
+node test_signs.mjs ../../Saved/signs.bin ../../Saved/candidate.bin
+```
+
+Install all three validated binaries together in Content/GeoData. The loop
+test uses Bollin Square in the Greater Manchester cells as a regression case.
+
+### Transport survey
+
+Run `node pbf_to_tiles.mjs ../../Saved/greater-manchester-latest.osm.pbf --transport ../../Saved/transport.geojson`
+with a fresh output path. This mode leaves the raw tiles alone. It exports
+OSM nodes and ways in longitude/latitude order, excluding relations. Bus
+tags include negative and directional values, so filter them and match the
+source geometry to shipped roads before placing lanes. Platform polygons
+and lines still need projection and alignment to the playable tram route.

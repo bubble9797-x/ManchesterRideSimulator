@@ -82,6 +82,18 @@ const node = (x, y) => {
 const points = [];
 const edges = [];
 const decks = [];
+// Append loops last so existing node, edge and deck sample indices remain stable.
+const loops = [];
+function emitEdge(w, start, i, a, b) {
+    let len = 0;
+    const first = points.length / 2;
+    for (let j = start; j <= i; j++) {
+      points.push(w.pts[j * 2], w.pts[j * 2 + 1]);
+      if (j > start) len += Math.hypot(w.pts[j * 2] - w.pts[j * 2 - 2], w.pts[j * 2 + 1] - w.pts[j * 2 - 1]);
+      if (w.deck) decks.push([first+j-start,w.deck[j]]);
+    }
+    edges.push([a, b, first, i - start + 1, len, w.cost, (w.oneway ? 1 : 0) | (w.kind << 8) | w.flags]);
+}
 for (const w of ways) {
   const n = w.pts.length / 2;
   let start = 0;
@@ -90,21 +102,27 @@ for (const w of ways) {
     if (i < n - 1 && (uses.get(key(x, y)) || 0) < 2) continue;
     const a = node(w.pts[start * 2], w.pts[start * 2 + 1]);
     const b = node(x, y);
-    let len = 0;
-    const first = points.length / 2;
-    for (let j = start; j <= i; j++) {
-      points.push(w.pts[j * 2], w.pts[j * 2 + 1]);
-      if (j > start) len += Math.hypot(w.pts[j * 2] - w.pts[j * 2 - 2], w.pts[j * 2 + 1] - w.pts[j * 2 - 1]);
-    }
-    if (a !== b && len > 0) edges.push([a, b, first, i - start + 1, len, w.cost, (w.oneway ? 1 : 0) | (w.kind << 8) | w.flags]);
-    else points.length = first * 2; // zero-length loop piece: drop its points
-    if (w.deck && a !== b && len > 0) {
-      for (let j=start;j<=i;j++) decks.push([first+j-start,w.deck[j]]);
-    }
+    if (a !== b) emitEdge(w, start, i, a, b);
+    else if (i > start + 1) loops.push({w, start, end:i, a});
     start = i;
   }
 }
 
+// Interior vertices were visited only once in pass 1. Use the farthest as a
+// second navigation node so traffic can continue without reversing its edge.
+for (const {w, start, end, a} of loops) {
+  const p = w.pts;
+  let split = start, far = 0;
+  for (let j = start + 1; j < end; ++j) {
+    const d = Math.hypot(p[2*j]-p[2*start], p[2*j+1]-p[2*start+1]);
+    if (d > far) { far = d; split = j; }
+  }
+  const mid = node(p[2*split], p[2*split+1]);
+  if (mid === a) continue;
+  emitEdge(w, start, split, a, mid);
+  emitEdge(w, split, end, mid, a);
+}
+console.log('Closed road sections', loops.length);
 const nN = nodes.length / 2, nP = points.length / 2, nE = edges.length;
 const buf = Buffer.alloc(8 + 4 + nN * 8 + 4 + nP * 8 + 4 + nE * 28 + 8 + decks.length * 8);
 let o = 0;

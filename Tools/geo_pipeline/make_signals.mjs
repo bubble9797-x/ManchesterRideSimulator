@@ -18,7 +18,8 @@ import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const DIR = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'Content', 'GeoData');
-const data = await readFile(join(DIR, 'routes.bin'));
+const candidate = process.argv.slice(2).find(a=>a.startsWith('--routes='));
+const data = await readFile(candidate ? resolve(candidate.slice(9)) : join(DIR, 'routes.bin'));
 if (data.toString('ascii', 0, 4) !== 'MRRT' || data.readUInt32LE(4) !== 1) throw new Error('unexpected routes.bin');
 
 let o = 8;
