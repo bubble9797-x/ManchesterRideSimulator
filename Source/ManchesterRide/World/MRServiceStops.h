@@ -11,6 +11,7 @@ namespace MRService
 		{TEXT("Hope Street"),{68609,-9655}},
 		{TEXT("Hulme Street"),{8833,79329}}
 	};
+	inline const FVector2D Clinics[]={{127000,186000},{48500,229000},{-55500,262000}};
 	inline constexpr double Radius=3500;
 	inline const FStop& Nearest(const FVector2D& Here)
 	{

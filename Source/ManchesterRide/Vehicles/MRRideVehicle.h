@@ -93,6 +93,9 @@ public:
 
 	UFUNCTION(BlueprintCallable, Category = "Camera") void CycleCameraMode();
 	void SetCameraMode(EMRCameraMode Mode);
+	/** Menu camera: 0 home, 1 bike without the rider, 2 rider close-up, 3 from behind, 4 the other side. */
+	void SetPreview(int32 Style);
+	void TurnPreview(float Yaw, float Pitch) { PreviewTurn = FRotator(FMath::Clamp(PreviewTurn.Pitch + Pitch, -30.f, 6.f), FRotator::NormalizeAxis(PreviewTurn.Yaw + Yaw), 0.f); }
 	virtual void CalcCamera(float DeltaTime,FMinimalViewInfo& OutResult) override;
 	void BeginHandsetView();
 	void EndHandsetView();
@@ -343,7 +346,8 @@ private:
 	FRotator LookOffset = FRotator::ZeroRotator;
 	float LookIdleTime = 0.f;
 	float CameraSensitivity = 1.f;
-	float GarageOrbitYaw = 0.f;
+	int32 PreviewStyle = 0;
+	FRotator PreviewTurn = FRotator::ZeroRotator;
 	static inline float ShowcaseYaw = 90.f;
 
 	// Display (shared by local and remote paths)

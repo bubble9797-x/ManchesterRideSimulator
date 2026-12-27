@@ -38,79 +38,6 @@
 
 bool AMRPlayerController::bShownStartMenu = false;
 
-namespace
-{
-	const FLinearColor Palette[] = {
-		FLinearColor(0.75f, 0.06f, 0.06f), FLinearColor(0.04f, 0.10f, 0.40f), FLinearColor(0.05f, 0.35f, 0.08f),
-		FLinearColor(0.85f, 0.65f, 0.02f), FLinearColor(0.90f, 0.30f, 0.02f), FLinearColor(0.90f, 0.90f, 0.90f),
-		FLinearColor(0.02f, 0.02f, 0.02f), FLinearColor(0.30f, 0.30f, 0.32f), FLinearColor(0.30f, 0.05f, 0.45f),
-		FLinearColor(0.02f, 0.40f, 0.40f), FLinearColor(0.85f, 0.25f, 0.45f), FLinearColor(0.45f, 0.85f, 0.05f),
-	};
-	const TCHAR* PaletteNames[] = { TEXT("Red"), TEXT("Navy"), TEXT("Racing green"), TEXT("Yellow"), TEXT("Orange"), TEXT("White"),
-		TEXT("Black"), TEXT("Gunmetal"), TEXT("Purple"), TEXT("Teal"), TEXT("Pink"), TEXT("Lime") };
-	constexpr int32 PaletteCount = UE_ARRAY_COUNT(Palette);
-
-	int32 NearestPalette(const FLinearColor& C)
-	{
-		int32 Best = 0;
-		float BestD = TNumericLimits<float>::Max();
-		for (int32 i = 0; i < PaletteCount; ++i)
-		{
-			const float D = FVector(C.R - Palette[i].R, C.G - Palette[i].G, C.B - Palette[i].B).SizeSquared();
-			if (D < BestD) { BestD = D; Best = i; }
-		}
-		return Best;
-	}
-
-	FString Paste()
-	{
-		FString S;
-		FPlatformApplicationMisc::ClipboardPaste(S);
-		return S.TrimStartAndEnd().Left(200);
-	}
-
-	/** Clipboard text without the 200-character cap (Cesium ion tokens are ~330 characters). */
-	FString PasteLong()
-	{
-		FString S;
-		FPlatformApplicationMisc::ClipboardPaste(S);
-		S.ReplaceInline(TEXT("\r"), TEXT(""));
-		S.ReplaceInline(TEXT("\n"), TEXT(""));
-		return S.TrimStartAndEnd().Left(4096);
-	}
-
-	FText OnOff(bool b) { return b ? LOCTEXT("On", "On") : LOCTEXT("Off", "Off"); }
-
-	FText AssistName(uint8 A)
-	{
-		switch (A)
-		{
-		case 0: return LOCTEXT("Casual", "Casual (balance assist, no loop-outs)");
-		case 1: return LOCTEXT("Balanced", "Balanced");
-		default: return LOCTEXT("Realistic", "Realistic (no assist)");
-		}
-	}
-
-	FText VisName(EMRSessionVisibility V)
-	{
-		switch (V)
-		{
-		case EMRSessionVisibility::Public: return LOCTEXT("Public", "Public (anyone with the address)");
-		case EMRSessionVisibility::Private: return LOCTEXT("Private", "Private (password)");
-		default: return LOCTEXT("FriendsOnly", "Friends only (name list)");
-		}
-	}
-
-	FText Num(float V, int32 Frac = 0)
-	{
-		FNumberFormattingOptions O;
-		O.MinimumFractionalDigits = Frac;
-		O.MaximumFractionalDigits = Frac;
-		O.UseGrouping = false;
-		return FText::AsNumber(V, &O);
-	}
-}
-
 AMRPlayerController::AMRPlayerController()
 {
 	bShowMouseCursor = false;
@@ -568,6 +495,7 @@ void AMRPlayerController::PlayerTick(float DeltaTime)
 	TickFreeCamera(DeltaTime);
 	UpdateRidingInput(DeltaTime);
 	TickSoloDrive(DeltaTime);
+	TickMenu(DeltaTime);
 #if WITH_EDITOR && SINGLE_PLAYER_OFFLINE
 	if (FParse::Param(FCommandLine::Get(),TEXT("MROfflineCheck")) && FParse::Param(FCommandLine::Get(),TEXT("NoMenu")) &&
 		FString(FCommandLine::Get()).Contains(TEXT("-UserDir=")) && V && GetWorld()->GetTimeSeconds()>3.f)
@@ -582,6 +510,9 @@ void AMRPlayerController::PlayerTick(float DeltaTime)
 	else if (FParse::Param(FCommandLine::Get(),TEXT("MRCityCheck")) && FParse::Param(FCommandLine::Get(),TEXT("NoMenu")) &&
 		FString(FCommandLine::Get()).Contains(TEXT("-UserDir=")) && V && GetWorld()->GetTimeSeconds()>3.f)
 		CheckCityTraffic();
+	else if ((FParse::Param(FCommandLine::Get(),TEXT("MRMenuShot")) || FParse::Param(FCommandLine::Get(),TEXT("MRMenuCheck"))) &&
+		FParse::Param(FCommandLine::Get(),TEXT("NoMenu")) && FString(FCommandLine::Get()).Contains(TEXT("-UserDir=")) && V && GetWorld()->GetTimeSeconds()>3.f)
+		CheckMenus();
 #endif
 
 	if (UMRServerClient* SC = GetServer())
@@ -592,13 +523,6 @@ void AMRPlayerController::PlayerTick(float DeltaTime)
 			CloseMenu(); // on the server: ride
 		}
 		if (bChatOpen && !SC->IsOnline()) CloseChat();
-		// Keep the server screens' status (connecting, download progress, errors) current.
-		const double Now = FPlatformTime::Seconds();
-		if ((Screen == EMRMenuScreen::Server || Screen == EMRMenuScreen::ServerLogin || Screen == EMRMenuScreen::ServerRegister) && Now - LastMenuRefresh > 0.25)
-		{
-			LastMenuRefresh = Now;
-			RebuildMenu();
-		}
 	}
 }
 
@@ -644,8 +568,7 @@ bool AMRPlayerController::HandleTextChar(TCHAR C)
 	}
 	FMRMenuItem& I = Items[Selected];
 	if (I.EditText->Len() < I.MaxLen) I.EditText->AppendChar(C);
-	if(I.EditText==&GarageQuery) RebuildMenu();
-	LocalFormError = FText::GetEmpty();
+	EditedText();
 	return true;
 }
 
@@ -664,7 +587,7 @@ void AMRPlayerController::ApplyProfileToVehicle()
 	V->SetAssistSettings(A);
 	V->PreviewBikeColours(P->FrameColor, P->RimColor, P->PlasticColor);
 	V->SetCameraSensitivity(P->CameraSensitivity);
-	V->SetCameraMode((Screen == EMRMenuScreen::Garage || Screen == EMRMenuScreen::Rider) ? EMRCameraMode::GaragePreview : (P->bFirstPerson ? EMRCameraMode::FirstPerson : EMRCameraMode::ThirdPerson));
+	V->SetCameraMode((IsMenuOpen() && Screen != EMRMenuScreen::Phone) ? EMRCameraMode::GaragePreview : (P->bFirstPerson ? EMRCameraMode::FirstPerson : EMRCameraMode::ThirdPerson));
 	SetViewTarget(V);
 }
 
@@ -843,23 +766,14 @@ bool AMRPlayerController::InputKey(const FInputKeyParams& Params)
 	if (bAwaitingKey && Params.Event == IE_Pressed && !Params.Key.IsMouseButton() && !Params.Key.IsAxis2D())
 	{
 		bAwaitingKey = false;
-		if (Params.Key != EKeys::Escape && Params.Key != EKeys::Gamepad_Special_Right)
-		{
-			if (UMRSaveGame* P = GetProfile())
-			{
-				FMRKeyBinding* B = P->KeyBindings.FindByPredicate([&](const FMRKeyBinding& K) { return K.Action == RebindAction; });
-				if (!B) { B = &P->KeyBindings.AddDefaulted_GetRef(); B->Action = RebindAction; }
-				(Params.Key.IsGamepadKey() ? B->Gamepad : B->Keyboard) = Params.Key;
-				UMRInputConfig::Get()->Rebuild(P->KeyBindings, P->bInvertLookY);
-				SaveProfile();
-			}
-		}
+		if (Params.Key != EKeys::Escape && Params.Key != EKeys::Gamepad_Special_Right) FinishRebind(Params.Key);
 		ApplyInputContexts();
 		RebuildMenu();
 		return true; // swallow the key so it doesn't also trigger an action
 	}
 
 	const FKey& K = Params.Key;
+	if (Params.Event == IE_Pressed) bMenuPad = K.IsGamepadKey();
 	if (IsFreeCamera())
 	{
 		if (Params.Event==IE_Pressed)
@@ -913,7 +827,8 @@ bool AMRPlayerController::InputKey(const FInputKeyParams& Params)
 		const bool bNav = K == EKeys::Up || K == EKeys::Down || K == EKeys::Enter || K == EKeys::Escape || K.IsGamepadKey() || K.IsMouseButton();
 		if (K == EKeys::Tab)
 		{
-			if (Params.Event == IE_Pressed) MoveSelection((IsInputKeyDown(EKeys::LeftShift) || IsInputKeyDown(EKeys::RightShift)) ? -1 : +1);
+			const int32 Way = IsInputKeyDown(EKeys::LeftShift) || IsInputKeyDown(EKeys::RightShift) ? -1 : +1;
+			if (Params.Event == IE_Pressed) { if (TabNames.Num()) SelectTab(Tabs.FindRef(Screen) + Way); else MoveSelection(Way); }
 			return true;
 		}
 		if (!bNav)
@@ -924,7 +839,7 @@ bool AMRPlayerController::InputKey(const FInputKeyParams& Params)
 				if (K == EKeys::BackSpace) I.EditText->LeftChopInline(1, EAllowShrinking::No);
 				else if (K == EKeys::V && bCtrl) *I.EditText = (*I.EditText + PasteLine().TrimStartAndEnd()).Left(I.MaxLen);
 				else if (K == EKeys::Delete) I.EditText->Reset();
-				if(I.EditText==&GarageQuery) RebuildMenu();
+				EditedText();
 			}
 			return true;
 		}
@@ -934,43 +849,56 @@ bool AMRPlayerController::InputKey(const FInputKeyParams& Params)
 	// keyboard, pad and mouse all operate on the same menu model.
 	if (IsMenuOpen() && !bAwaitingKey)
 	{
-		if(Screen==EMRMenuScreen::Garage && !GarageQuery.IsEmpty() && K==EKeys::Delete && Params.Event==IE_Pressed){GarageQuery.Reset();Selected=0;RebuildMenu();return true;}
-		if (K == EKeys::MouseScrollUp && Params.Event == IE_Pressed) { MoveSelection(-1); return true; }
-		if (K == EKeys::MouseScrollDown && Params.Event == IE_Pressed) { MoveSelection(+1); return true; }
-		if (K == EKeys::LeftMouseButton && Params.Event == IE_Pressed)
+		if (Screen != EMRMenuScreen::Phone)
+		{
+			if (K == EKeys::LeftMouseButton || K == EKeys::RightMouseButton || K == EKeys::MouseScrollUp || K == EKeys::MouseScrollDown)
+			{
+				if (MenuPointer(K, Params.Event)) return true;
+			}
+			else if (Params.Event == IE_Pressed && Items.IsValidIndex(Selected))
+			{
+				// Controller on a text box: A pastes the clipboard, because there is no keyboard to type with.
+				if (K == EKeys::Gamepad_FaceButton_Bottom && Items[Selected].EditText)
+				{
+					*Items[Selected].EditText = PasteLine().TrimStartAndEnd().Left(Items[Selected].MaxLen);
+					EditedText();
+					return true;
+				}
+				if (K == EKeys::Gamepad_LeftShoulder && TabNames.Num()) { SelectTab(Tabs.FindRef(Screen) - 1); return true; }
+				if (K == EKeys::Tab && TabNames.Num()) { SelectTab(Tabs.FindRef(Screen) + (IsInputKeyDown(EKeys::LeftShift) || IsInputKeyDown(EKeys::RightShift) ? -1 : 1)); return true; }
+				if (!IsEditingText() || K.IsGamepadKey()) for (const FMRMenuHint& H : Hints)
+				{
+					if (!H.Run || (K != H.Key && K != H.Pad)) continue;
+					const EMRMenuScreen Before = Screen;
+					const TFunction<void()> Run = H.Run;
+					Run();
+					if (Screen == Before) RebuildMenu();
+					return true;
+				}
+			}
+		}
+		else if (K == EKeys::MouseScrollUp || K == EKeys::MouseScrollDown)
+		{
+			if (Params.Event == IE_Pressed) MoveSelection(K == EKeys::MouseScrollUp ? -1 : 1);
+			return true;
+		}
+		else if (K == EKeys::LeftMouseButton && Params.Event == IE_Pressed)
 		{
 			float MX = 0.f, MY = 0.f;
 			if (GetMousePosition(MX, MY))
 			{
 				int32 VW = 1920, VH = 1080;
 				GetViewportSize(VW, VH);
-				const float Scale = FMath::Min(VH / 1080.f,VW / 1100.f);
-				const bool bGarage = Screen == EMRMenuScreen::Garage || Screen == EMRMenuScreen::Rider;
-				if (Screen==EMRMenuScreen::Phone && Scale>0)
+				const float Scale = FMath::Max(.01f, FMath::Min(VH / 1080.f,VW / 1100.f));
+				const float X=(MX-VW*.5f)/Scale+MRHandset::Width*.5f;
+				const float Y=(MY-VH*.5f)/Scale+MRHandset::Height*.5f-PhoneSlide();
+				const int App=MRHandset::Hit(X,Y,PhoneHome(),Items.Num());
+				if (Items.IsValidIndex(App) && Items[App].bEnabled)
 				{
-					const float X=(MX-VW*.5f)/Scale+MRHandset::Width*.5f;
-					const float Y=(MY-VH*.5f)/Scale+MRHandset::Height*.5f-PhoneSlide();
-					const int App=MRHandset::Hit(X,Y,PhoneHome(),Items.Num());
-					if (Items.IsValidIndex(App) && Items[App].bEnabled)
-					{
-						Selected=App;
-						OnMenuConfirm(FInputActionValue());
-					}
-					else if (X>100 && X<378 && Y>765 && Y<850) OnMenuBack(FInputActionValue());
-					return true;
+					Selected=App;
+					OnMenuConfirm(FInputActionValue());
 				}
-				const float W = (bGarage ? 760.f : 1000.f) * Scale;
-				const float H = (170.f + FMath::Min(16,Items.Num()) * 40.f) * Scale;
-				const float X = bGarage ? 60.f * Scale : (VW - W) * 0.5f;
-				const float Y = FMath::Max(40.f * Scale, (VH - H) * 0.5f)+PhoneSlide()*Scale;
-				const int32 VisibleRows = FMath::Min(16, Items.Num());
-				const int32 StartRow = FMath::Clamp(Selected - VisibleRows + 1, 0, FMath::Max(0, Items.Num() - VisibleRows));
-				const int32 Hit = StartRow + FMath::FloorToInt((MY - (Y + 96.f * Scale)) / (40.f * Scale));
-				if (MX >= X && MX <= X + W && Hit >= StartRow && Hit < FMath::Min(Items.Num(), StartRow + VisibleRows))
-				{
-					Selected = Hit;
-					if (Items[Selected].bEnabled) OnMenuConfirm(FInputActionValue());
-				}
+				else if (X>100 && X<378 && Y>765 && Y<850) OnMenuBack(FInputActionValue());
 			}
 			return true;
 		}
@@ -998,9 +926,7 @@ void AMRPlayerController::OpenMenu(EMRMenuScreen NewScreen)
 {
 	if ((NewScreen==EMRMenuScreen::Trainer || NewScreen==EMRMenuScreen::Codes ||
 		NewScreen==EMRMenuScreen::Condition) && !CanPlaySolo()) return;
-	if (NewScreen == EMRMenuScreen::Multiplayer || NewScreen == EMRMenuScreen::Server ||
-		NewScreen == EMRMenuScreen::Host || NewScreen == EMRMenuScreen::Join || NewScreen == EMRMenuScreen::Browser ||
-		NewScreen == EMRMenuScreen::ServerLogin || NewScreen == EMRMenuScreen::ServerRegister)
+	if (IsNetworkScreen(NewScreen))
 	{
 		SetSoloDrive(false);
 		ResetTrainer();
@@ -1008,8 +934,27 @@ void AMRPlayerController::OpenMenu(EMRMenuScreen NewScreen)
 	Typed.Reset(); ShortcutDue=0; PendingShortcut=NAME_None;
 	if (NewScreen == EMRMenuScreen::None) { CloseMenu(); return; }
 	if(Screen==EMRMenuScreen::Phone && NewScreen!=Screen && GetVehicle()) GetVehicle()->EndHandsetView();
-	if (Screen != EMRMenuScreen::None && Screen != NewScreen) ScreenStack.Push(Screen);
-	if (NewScreen == EMRMenuScreen::Garage && GetProfile()) { GarageVehicle = GetProfile()->VehicleId; GarageQuery.Reset(); }
+	if (Screen != EMRMenuScreen::None && Screen != NewScreen) { Kept.Add(Screen, Selected); ScreenStack.Push(Screen); }
+	const bool bReturning = bMenuReturning;
+	bMenuReturning = false;
+	if (NewScreen == EMRMenuScreen::Garage && GetProfile() && !bReturning) { GarageVehicle = GetProfile()->VehicleId; GarageQuery.Reset(); }
+	if (NewScreen == EMRMenuScreen::Rider && !bRiderOpen) if (const UMRSaveGame* P = GetProfile())
+	{
+		bRiderOpen = true;
+		RiderBefore = P->RiderLook; JacketBefore = P->JacketColor; HelmetBefore = P->HelmetColor;
+	}
+	if (NewScreen == EMRMenuScreen::Map && !bReturning)
+	{
+		// The whole county, as on the paper map. Zoom and pan from there.
+		HubCentre = FVector2D(-420000, 60000);
+		HubCmPerPixel = 0.f; // the page fits it when it is first drawn
+		ServicePick = -1;
+		FMRMapData::Get();
+		FMRRouteGraph::Get();
+	}
+	if (NewScreen == EMRMenuScreen::More && !bReturning) WorldPick = -1;
+	RebindError.Reset(); ResetArmed = 0;
+	bPointerHeld = false;
 	Screen = NewScreen;
 	if (Screen==EMRMenuScreen::Phone)
 	{
@@ -1018,7 +963,7 @@ void AMRPlayerController::OpenMenu(EMRMenuScreen NewScreen)
 		if (ScreenStack.Num()==0) {PhonePage=MRHandset::EPage::Home; LastApp=0;}
 	}
 	if (Screen==EMRMenuScreen::Phone && GetVehicle()) GetVehicle()->BeginHandsetView();
-	Selected = 0;
+	Selected = bReturning ? Kept.FindRef(Screen) : Screen == EMRMenuScreen::Garage ? 3 : 0;
 	RebuildMenu();
 	ApplyInputContexts();
 	bShowMouseCursor = true;
@@ -1028,7 +973,17 @@ void AMRPlayerController::OpenMenu(EMRMenuScreen NewScreen)
 	SetInputMode(MenuInput);
 	if (AMRRideVehicle* V = GetVehicle())
 	{
-		if (Screen == EMRMenuScreen::Garage || Screen == EMRMenuScreen::Rider) V->SetCameraMode(EMRCameraMode::GaragePreview);
+		if (Screen != EMRMenuScreen::Phone)
+		{
+			// Where the camera stands: the home view, garage side view, rider close-up, from behind, or the other side.
+			int32 Style = 0;
+			if (Screen == EMRMenuScreen::Garage || Screen == EMRMenuScreen::Customise || Screen == EMRMenuScreen::Designs || Screen == EMRMenuScreen::Settings) Style = 1;
+			else if (Screen == EMRMenuScreen::Rider) Style = 2;
+			else if (IsNetworkScreen(Screen)) Style = 3;
+			else if (Screen != EMRMenuScreen::Main) Style = 4;
+			V->SetPreview(Style);
+			if (V->GetCameraMode() != EMRCameraMode::GaragePreview) V->SetCameraMode(EMRCameraMode::GaragePreview);
+		}
 		else if (V->GetCameraMode() == EMRCameraMode::GaragePreview) ApplyProfileToVehicle();
 	}
 }
@@ -1036,6 +991,7 @@ void AMRPlayerController::OpenMenu(EMRMenuScreen NewScreen)
 void AMRPlayerController::CloseMenu()
 {
 	// A failed handshake closed the transport. Dismiss its error on returning to play.
+	LeaveRider(false);
 	if (auto* Relay=GetServer(); Relay && Relay->GetState()==EMRServerState::Failed) Relay->Disconnect();
 	const bool LeavingPhone=Screen==EMRMenuScreen::Phone;
 	if (LeavingPhone) PhoneClosed=FPlatformTime::Seconds();
@@ -1071,8 +1027,11 @@ void AMRPlayerController::OnMenuBack(const FInputActionValue&)
 		RebuildMenu();
 		return;
 	}
+	if (Screen == EMRMenuScreen::Rider) LeaveRider(false); // Save has already closed the editor
+	LocalFormError = FText::GetEmpty();
 	if (ScreenStack.Num() > 0)
 	{
+		bMenuReturning = true;
 		const EMRMenuScreen Prev = ScreenStack.Pop();
 		Screen = EMRMenuScreen::None; // so OpenMenu doesn't push again
 		OpenMenu(Prev);
@@ -1092,6 +1051,7 @@ void AMRPlayerController::MoveSelection(int32 Dir)
 		Selected = (Selected + Dir + Items.Num()) % Items.Num();
 		if (Items[Selected].bEnabled) return;
 	}
+	NoteScroll = FMath::Max(0.f, NoteScroll + Dir * 80.f); // a page of text only: scroll it (the HUD stops it at the end)
 }
 
 void AMRPlayerController::OnMenuUp(const FInputActionValue&) { if (IsMenuOpen() && !bAwaitingKey) MoveSelection(-1); }
@@ -1174,705 +1134,6 @@ void AMRPlayerController::ServerSetEnvironment_Implementation(int32 Weather, flo
 	{
 		if (Weather >= 0) Env->SetWeather(static_cast<EMRWeather>(FMath::Clamp(Weather, 0, 6)), true);
 		if (Hours >= 0.f) Env->SetTimeOfDay(Hours);
-	}
-}
-
-template <typename FAddFn, typename FInfoFn, typename FGoFn>
-void AMRPlayerController::BuildServerMenu(FAddFn& Add, FInfoFn& Info, FGoFn& Go)
-{
-	UMRServerClient* SC = GetServer();
-	UMRSaveGame* P = GetProfile();
-	UMRGameInstance* GI = GetMRGameInstance();
-	if (!SC || !P || !GI) return;
-	const EMRServerState St = SC->GetState();
-	const bool bBusy = SC->IsBusy();
-	auto Field = [&](const FText& Label, FString& Target, bool bPw, int32 MaxLen, const FText& Hint)
-	{
-		FMRMenuItem& I = Add(Label, Hint, [this]() { MoveSelection(+1); });
-		I.EditText = &Target;
-		I.bPassword = bPw;
-		I.MaxLen = MaxLen;
-	};
-	auto VoiceSettings = [&]()
-	{
-		static const FText Modes[] = { LOCTEXT("VOff", "Off"), LOCTEXT("VPtt", "Push to talk (hold V)"), LOCTEXT("VOpen", "Open mic") };
-		Add(LOCTEXT("Voice", "Voice chat"), Modes[FMath::Min<int32>(P->VoiceMode, 2)], nullptr,
-			[this, P, SC](int32 D) { P->VoiceMode = uint8((P->VoiceMode + D + 3) % 3); SC->ApplyVoiceSettings(); SaveProfile(); });
-		Add(LOCTEXT("VRange", "Hear voices from"), P->VoiceRange == 0 ? LOCTEXT("VAll", "Everyone on the server") : LOCTEXT("VNear", "Riders near you (150 m)"), nullptr,
-			[this, P, SC](int32) { P->VoiceRange = P->VoiceRange ? 0 : 1; SC->ApplyVoiceSettings(); SaveProfile(); });
-		Add(LOCTEXT("VVol", "Voice volume"), FText::AsPercent(P->VoiceVolume), nullptr,
-			[this, P, SC](int32 D) { P->VoiceVolume = FMath::Clamp(P->VoiceVolume + D * 0.1f, 0.f, 2.f); SC->ApplyVoiceSettings(); SaveProfile(); });
-		Add(LOCTEXT("MVol", "Microphone volume"), FText::AsPercent(P->MicVolume), nullptr,
-			[this, P](int32 D) { P->MicVolume = FMath::Clamp(P->MicVolume + D * 0.1f, 0.f, 3.f); SaveProfile(); });
-	};
-	auto Status = [&]()
-	{
-		if (bBusy || St == EMRServerState::Offline)
-		{
-			if (!SC->GetStatusText().IsEmpty()) Info(SC->GetStatusText());
-		}
-	};
-
-	if (Screen == EMRMenuScreen::ServerLogin)
-	{
-		Title = LOCTEXT("TitleLogin", "LOG IN - MANCHESTER RIDE SERVER");
-		Field(LOCTEXT("LName", "Name"), LoginName, false, 16, LOCTEXT("LNameHint", "type your name"));
-		Field(LOCTEXT("LPw", "Password"), LoginPassword, true, 64, LOCTEXT("LPwHint", "type your password"));
-		Add(LOCTEXT("Remember", "Stay logged in on this PC"), OnOff(bRememberLogin), nullptr, [this](int32) { bRememberLogin = !bRememberLogin; });
-		if (bBusy) Add(LOCTEXT("Cancel", "Cancel"), FText::GetEmpty(), [SC]() { SC->Disconnect(); });
-		else Add(LOCTEXT("DoLogin", "Log in and join"), FText::GetEmpty(), [this, SC]()
-		{
-			LocalFormError = FText::GetEmpty();
-			if (LoginName.TrimStartAndEnd().IsEmpty() || LoginPassword.IsEmpty()) { LocalFormError = LOCTEXT("NeedBoth", "Type your name and password first."); return; }
-			SC->Connect(EMRLoginMode::Password, LoginName, LoginPassword, bRememberLogin);
-		});
-		Add(LOCTEXT("ToReg", "No account yet? Create one"), FText::GetEmpty(), [this]() { RegName = LoginName; Screen = EMRMenuScreen::Server; OpenMenu(EMRMenuScreen::ServerRegister); });
-		Status();
-		Footer = LOCTEXT("LoginFooter", "Type in the selected box   Up/Down or Tab: next box   Enter: confirm   Ctrl+V: paste   Esc: back");
-		return;
-	}
-	if (Screen == EMRMenuScreen::ServerRegister)
-	{
-		Title = LOCTEXT("TitleReg", "CREATE AN ACCOUNT - MANCHESTER RIDE SERVER");
-		Field(LOCTEXT("RName", "Name"), RegName, false, 16, LOCTEXT("RNameHint", "3 to 16 letters, numbers or _"));
-		Field(LOCTEXT("RPw", "Password"), RegPassword, true, 64, LOCTEXT("RPwHint", "at least 6 characters"));
-		Field(LOCTEXT("RPw2", "Password again"), RegPassword2, true, 64, LOCTEXT("RPw2Hint", "the same again"));
-		Add(LOCTEXT("Remember2", "Stay logged in on this PC"), OnOff(bRememberLogin), nullptr, [this](int32) { bRememberLogin = !bRememberLogin; });
-		if (bBusy) Add(LOCTEXT("Cancel2", "Cancel"), FText::GetEmpty(), [SC]() { SC->Disconnect(); });
-		else Add(LOCTEXT("DoReg", "Create account and join"), FText::GetEmpty(), [this, SC]()
-		{
-			LocalFormError = FText::GetEmpty();
-			const FString N = RegName.TrimStartAndEnd();
-			bool bNameOk = N.Len() >= 3 && N.Len() <= 16;
-			for (TCHAR Ch : N) bNameOk = bNameOk && ((FChar::IsAlnum(Ch) && Ch < 128) || Ch == TEXT('_'));
-			if (!bNameOk) LocalFormError = LOCTEXT("BadName", "Names are 3 to 16 letters, numbers or _ (no spaces).");
-			else if (RegPassword.Len() < 6) LocalFormError = LOCTEXT("ShortPw", "Passwords need at least 6 characters.");
-			else if (RegPassword != RegPassword2) LocalFormError = LOCTEXT("PwMismatch", "The two passwords are different. Type them again.");
-			else SC->Connect(EMRLoginMode::Register, N, RegPassword, bRememberLogin);
-		});
-		Info(LOCTEXT("PwAdvice", "Use a password you don't use anywhere else. The server only keeps a scrambled (hashed) copy of it, and the connection is encrypted."));
-		Status();
-		Footer = LOCTEXT("RegFooter", "Type in the selected box   Up/Down or Tab: next box   Enter: confirm   Esc: back");
-		return;
-	}
-
-	// The server page
-	Title = LOCTEXT("TitleServer", "MULTIPLAYER - MANCHESTER RIDE SERVER");
-	switch (St)
-	{
-	case EMRServerState::Online:
-	{
-		Info(LOCTEXT("SName", "Server"), FText::FromString(SC->GetServerName()));
-		Info(LOCTEXT("SYou", "Logged in as"), FText::Format(LOCTEXT("SYouFmt", "{0}{1}"), FText::FromString(SC->GetMyName()), SC->IsOp() ? LOCTEXT("SOp", "  (operator: /help for commands)") : FText::GetEmpty()));
-		Info(LOCTEXT("SRiders", "Riders online"), FText::Format(LOCTEXT("SRidersFmt", "{0}     ping {1} ms"), FText::FromString(SC->RiderCount()), SC->GetPingMs()));
-		Add(LOCTEXT("SChat", "Chat (or press T while riding)"), FText::GetEmpty(), [this]() { CloseMenu(); OpenChat(FString()); });
-		VoiceSettings();
-		Add(LOCTEXT("SLeave", "Leave the server"), FText::GetEmpty(), [SC]() { SC->Disconnect(); });
-		Add(LOCTEXT("SLogout", "Log out (forget my login on this PC)"), FText::GetEmpty(), [SC]() { SC->ForgetSavedLogin(); SC->Disconnect(); });
-		break;
-	}
-	case EMRServerState::Updating:
-	{
-		const double Mb = SC->GetUpdateReceived() / 1048576.0, Total = SC->GetUpdateSize() / 1048576.0;
-		Info(FText::Format(LOCTEXT("UpdTitle", "The server has a new game version ({0}). Downloading it now:"), FText::FromString(SC->GetUpdateVersion())));
-		Info(LOCTEXT("UpdProg", "Downloaded"), SC->IsVerifyingUpdate() ? LOCTEXT("UpdCheck", "checking...")
-			: FText::Format(LOCTEXT("UpdProgFmt", "{0} / {1} MB   ({2} MB/s)"), FText::AsNumber(FMath::RoundToInt(Mb)), FText::AsNumber(FMath::RoundToInt(Total)), FText::AsNumber(FMath::RoundToInt(SC->GetUpdateRate() / 104857.6) / 10.0)));
-		Info(LOCTEXT("UpdNote", "When it's done the game closes, updates itself and comes back on the server."));
-		Add(LOCTEXT("UpdCancel", "Cancel"), FText::GetEmpty(), [SC]() { SC->Disconnect(); });
-		break;
-	}
-	case EMRServerState::Connecting:
-	case EMRServerState::LoggingIn:
-		Info(SC->GetStatusText());
-		Add(LOCTEXT("SCancel", "Cancel"), FText::GetEmpty(), [SC]() { SC->Disconnect(); });
-		break;
-	default:
-	{
-		Info(LOCTEXT("SAddr", "Server"), FText::FromString(SC->GetAddress()));
-		if (GI->IsInMultiplayer())
-		{
-			Info(LOCTEXT("SInSession", "You're in a hosted / joined session. Leave it first (Other ways to play)."));
-		}
-		else
-		{
-			if (SC->IsKeyMismatch())
-			{
-				Add(LOCTEXT("STrust", "Trust the server's new key and join"), FText::GetEmpty(), [this, SC]()
-				{
-					SC->TrustNewServerKey();
-					if (SC->HasSavedLogin()) SC->Connect(EMRLoginMode::Saved, FString(), FString());
-					else OpenMenu(EMRMenuScreen::ServerLogin);
-				});
-			}
-			if (SC->HasSavedLogin())
-			{
-				Add(FText::Format(LOCTEXT("SJoinAs", "Join as {0}"), FText::FromString(SC->GetSavedUser())), FText::GetEmpty(), [SC]() { SC->Connect(EMRLoginMode::Saved, FString(), FString()); });
-				Add(LOCTEXT("SOther", "Log in as someone else"), FText::GetEmpty(), Go(EMRMenuScreen::ServerLogin));
-				Add(FText::Format(LOCTEXT("SForget", "Log out {0} on this PC"), FText::FromString(SC->GetSavedUser())), FText::GetEmpty(), [SC]() { SC->ForgetSavedLogin(); });
-			}
-			else
-			{
-				Add(LOCTEXT("SLogin", "Log in"), FText::GetEmpty(), Go(EMRMenuScreen::ServerLogin));
-				Add(LOCTEXT("SReg", "Create an account (first time here)"), FText::GetEmpty(), Go(EMRMenuScreen::ServerRegister));
-			}
-		}
-		VoiceSettings();
-		Status();
-		break;
-	}
-	}
-	Add(LOCTEXT("SOtherWays", "Other ways to play (host your own, join by address)"), FText::GetEmpty(), Go(EMRMenuScreen::Multiplayer));
-	Footer = LOCTEXT("ServerFooter", "Riding on the server: T chat   hold V talk   Tab riders   operators: /help");
-}
-
-void AMRPlayerController::RebuildMenu()
-{
-	Items.Reset();
-	Footer = LOCTEXT("Footer", "Up/Down select   Left/Right change   A / Enter confirm   B / Esc back");
-	UMRSaveGame* P = GetProfile();
-	UMRGameInstance* GI = GetMRGameInstance();
-	if (!P || !GI) return;
-	const UMRNetworkSettings* NS = GetDefault<UMRNetworkSettings>();
-	const bool bHost = HasAuthority(); // standalone or listen-server host
-
-	auto Add = [&](const FText& Label, const FText& Value, TFunction<void()> Confirm, TFunction<void(int32)> Adjust = nullptr) -> FMRMenuItem&
-	{
-		FMRMenuItem& I = Items.AddDefaulted_GetRef();
-		I.Label = Label; I.Value = Value; I.OnConfirm = MoveTemp(Confirm); I.OnAdjust = MoveTemp(Adjust);
-		return I;
-	};
-	auto Info = [&](const FText& Label, const FText& Value = FText::GetEmpty())
-	{
-		// Long notes (errors, help) wrap onto several rows instead of running off the panel.
-		FString Rest = Label.ToString();
-		const int32 Wrap = Value.IsEmpty() ? 92 : 1000;
-		while (true)
-		{
-			FString Line = Rest;
-			if (Rest.Len() > Wrap)
-			{
-				int32 Cut = Rest.Left(Wrap).Find(TEXT(" "), ESearchCase::CaseSensitive, ESearchDir::FromEnd);
-				if (Cut <= 0) Cut = Wrap;
-				Line = Rest.Left(Cut);
-				Rest = Rest.Mid(Cut).TrimStart();
-			}
-			else Rest.Reset();
-			FMRMenuItem& I = Add(FText::FromString(Line), Rest.IsEmpty() ? Value : FText::GetEmpty(), nullptr);
-			I.bEnabled = false;
-			if (Rest.IsEmpty()) break;
-		}
-	};
-	auto Go = [this](EMRMenuScreen S) { return [this, S]() { OpenMenu(S); }; };
-
-	switch (Screen)
-	{
-	case EMRMenuScreen::Trainer:
-	case EMRMenuScreen::Codes:
-	case EMRMenuScreen::Condition:
-	case EMRMenuScreen::Phone:
-		BuildLocalMenu(); break;
-	case EMRMenuScreen::Main:
-		Title = LOCTEXT("TitleMain", "MANCHESTER RIDING SIMULATOR");
-		Add(LOCTEXT("Ride", "Ride (free roam)"), FText::GetEmpty(), [this]() { SetSoloDrive(false); CloseMenu(); });
-		if (CanPlaySolo() && GetVehicle() && !GetVehicle()->IsOnFoot() && !GetVehicle()->IsReplayPlaying())
-			Add(FText::FromString(bSoloDrive ? TEXT("Leave Drive By") : TEXT("Drive By (solo, clear the drones)")),
-				FText::FromString(DriveSave ? FString::Printf(TEXT("Best %d"),DriveSave->BestScore) : FString(TEXT("Solo only"))),[this](){SetSoloDrive(!bSoloDrive);CloseMenu();});
-		Add(LOCTEXT("WesternCircuit", "Route to western race circuit"), FText::GetEmpty(), [this]()
-		{
-			SetWaypoint(FVector2D(-3059200,-268800)); CloseMenu(); OnOpenMap(FInputActionValue());
-		});
-		Add(LOCTEXT("EasternPark", "Route to eastern skate park"), FText::GetEmpty(), [this]()
-		{
-			SetWaypoint(FVector2D(2163200,-755200)); CloseMenu(); OnOpenMap(FInputActionValue());
-		});
-		if (GetRules().Travel && bHasWaypoint)
-			Add(LOCTEXT("SoloTravel", "Fast travel to waypoint (solo)"), FText::GetEmpty(), [this]()
-			{
-				TeleportToWaypoint();
-			});
-		if (!bActivityActive && bHasWaypoint && GetVehicle() && FVector2D::Distance(FVector2D(GetVehicle()->GetActorLocation()), Waypoint) > 10000.f)
-			Add(LOCTEXT("TimedRoute", "Start timed route to waypoint"), FText::GetEmpty(), [this]()
-			{
-				ResetTrainer(); ActivityDestination = Waypoint; ActivityStarted = GetWorld()->GetTimeSeconds(); SetSoloDrive(false); bActivityActive = true; CloseMenu();
-			});
-		if (bActivityActive)
-			Add(LOCTEXT("CancelActivity", "Cancel timed route"), FText::GetEmpty(), [this]() { bActivityActive = false; RebuildMenu(); });
-		if (bHasWaypoint && GetServer() && GetServer()->IsOnline())
-			Add(LOCTEXT("ShareRoute", "Share waypoint with ride-out"), FText::GetEmpty(), [this]()
-			{
-				GetServer()->SendChat(FString::Printf(TEXT("Ride-out waypoint: X %.0f Y %.0f"), Waypoint.X, Waypoint.Y));
-			});
-		Add(LOCTEXT("MP", "Multiplayer"), GetServer() && GetServer()->IsOnline() ? FText::Format(LOCTEXT("MPOnline", "online as {0}"), FText::FromString(GetServer()->GetMyName())) : FText::GetEmpty(),
-			Go(EMRMenuScreen::Server));
-		if (!GI->IsInMultiplayer() && AMRGeoWorld::HasGeoData())
-		{
-			Add(LOCTEXT("World", "World"), GI->IsTestDistrictSelected() ? LOCTEXT("WorldTest", "Test district (switch to Manchester)") : LOCTEXT("WorldGeo", "Manchester - imported OSM area (switch to test district)"),
-				[GI]() { GI->OpenWorld(!GI->IsTestDistrictSelected()); });
-		}
-		if (CanPlaySolo())
-		{
-			Add(FText::FromString(TEXT("Smartphone")),FText::GetEmpty(),[this]() { CloseMenu(); OpenPhone(); });
-			Add(FText::FromString(TEXT("Rider condition & repairs")),FText::GetEmpty(),Go(EMRMenuScreen::Condition));
-#if SINGLE_PLAYER_OFFLINE
-			Add(FText::FromString(TEXT("Offline trainer")),FText::GetEmpty(),Go(EMRMenuScreen::Trainer));
-#endif
-		}
-		Add(LOCTEXT("Garage", "Garage - every vehicle is free"), FText::GetEmpty(), Go(EMRMenuScreen::Garage));
-		Add(LOCTEXT("Rider", "Rider - character editor"), FText::GetEmpty(), Go(EMRMenuScreen::Rider));
-		Add(LOCTEXT("Settings", "Settings"), FText::GetEmpty(), Go(EMRMenuScreen::Settings));
-		Add(LOCTEXT("Controls", "Controls"), FText::GetEmpty(), Go(EMRMenuScreen::Controls));
-		Add(LOCTEXT("Mods", "Mods & custom maps"), FText::FromString(FMRModManager::GetStatus()), Go(EMRMenuScreen::Mods));
-		Add(LOCTEXT("Credits", "Credits"), FText::GetEmpty(), Go(EMRMenuScreen::Credits));
-		Add(LOCTEXT("Exit", "Exit game"), FText::GetEmpty(), [this]() { SaveProfile(); UKismetSystemLibrary::QuitGame(this, this, EQuitPreference::Quit, false); });
-		break;
-
-	case EMRMenuScreen::Server:
-	case EMRMenuScreen::ServerLogin:
-	case EMRMenuScreen::ServerRegister:
-		BuildServerMenu(Add, Info, Go);
-		break;
-
-	case EMRMenuScreen::Multiplayer:
-	{
-		Title = LOCTEXT("TitleMP", "OTHER WAYS TO PLAY (host your own / join by address)");
-		if (GetServer() && (GetServer()->IsOnline() || GetServer()->IsBusy()))
-		{
-			Info(LOCTEXT("OnServer", "You're on the Manchester Ride server. Leave it first (Multiplayer)."));
-		}
-		else if (GI->IsInMultiplayer())
-		{
-			const AMRGameState* GS = GetWorld()->GetGameState<AMRGameState>();
-			Info(LOCTEXT("Session", "Session"), GS ? FText::Format(LOCTEXT("SessFmt", "{0}  ({1}/{2} riders)"), FText::FromString(GS->SessionName), GS->PlayerArray.Num(), GS->MaxPlayers) : FText::GetEmpty());
-			if (bHost)
-			{
-				Info(LOCTEXT("Port", "Listening on UDP port"), Num(P->HostPort));
-				Add(LOCTEXT("CopyInvite", "Copy invite address to clipboard"), P->PlayitPublicAddress.IsEmpty() ? LOCTEXT("NoAddr", "(set your Playit address in Host settings)") : FText::FromString(P->PlayitPublicAddress),
-					[P]() { if (!P->PlayitPublicAddress.IsEmpty()) FPlatformApplicationMisc::ClipboardCopy(*P->PlayitPublicAddress); });
-				Add(LOCTEXT("CompWheelie", "Start wheelie competition (2 min)"), FText::GetEmpty(), [this]() { ServerStartCompetition(EMRCompetition::LongestWheelie, 120.f); CloseMenu(); });
-				Add(LOCTEXT("CompTricks", "Start trick competition (3 min)"), FText::GetEmpty(), [this]() { ServerStartCompetition(EMRCompetition::TrickScore, 180.f); CloseMenu(); });
-			}
-			Add(LOCTEXT("Leave", "Leave session"), FText::GetEmpty(), [GI]() { GI->LeaveSession(); });
-		}
-		else
-		{
-			Add(LOCTEXT("Host", "Host a session"), FText::GetEmpty(), Go(EMRMenuScreen::Host));
-			Add(LOCTEXT("Join", "Join by address"), FText::GetEmpty(), Go(EMRMenuScreen::Join));
-			Add(LOCTEXT("Browser", "Server browser (favourites & recent)"), FText::GetEmpty(), Go(EMRMenuScreen::Browser));
-			if (GI->GetLastError() == EMRConnectError::Timeout || GI->GetLastError() == EMRConnectError::Disconnected || GI->GetLastError() == EMRConnectError::ServerUnavailable)
-			{
-				Add(LOCTEXT("Reconnect", "Reconnect"), FText::FromString(GI->GetLastJoinAddress()), [GI]() { GI->Reconnect(); });
-			}
-		}
-		if (!GI->GetStatusText().IsEmpty()) Info(LOCTEXT("Status", "Status"), GI->GetStatusText());
-		break;
-	}
-
-	case EMRMenuScreen::Host:
-		Title = LOCTEXT("TitleHost", "HOST A SESSION");
-		Add(LOCTEXT("SessName", "Session name (A: paste)"), FText::FromString(P->SessionName), [P]() { const FString S = Paste(); if (!S.IsEmpty()) P->SessionName = S.Left(40); });
-		Add(LOCTEXT("HostPort", "UDP port"), Num(P->HostPort), nullptr, [P](int32 D) { P->HostPort = FMath::Clamp(P->HostPort + D, 1024, 65535); });
-		Add(LOCTEXT("MaxP", "Max players"), Num(P->HostMaxPlayers), nullptr, [P, NS](int32 D) { P->HostMaxPlayers = FMath::Clamp(P->HostMaxPlayers + D, 2, NS->MaxPlayersCeiling); });
-		Add(LOCTEXT("Vis", "Who can join"), VisName(P->HostVisibility), nullptr, [P](int32 D) { P->HostVisibility = static_cast<EMRSessionVisibility>((static_cast<int32>(P->HostVisibility) + D + 3) % 3); });
-		Add(LOCTEXT("Pw", "Password (A: paste)"), P->HostPassword.IsEmpty() ? LOCTEXT("NotSet", "not set") : FText::FromString(FString::ChrN(P->HostPassword.Len(), TEXT('*'))),
-			[P]() { P->HostPassword = Paste(); });
-		Add(LOCTEXT("Friends", "Friends list (A: paste a name to add/remove)"), FText::Format(LOCTEXT("FriendsN", "{0} names"), P->FriendsList.Num()),
-			[P]() { const FString N = Paste(); if (N.IsEmpty()) return; if (P->FriendsList.Remove(N) == 0) P->FriendsList.Add(N); });
-		Add(LOCTEXT("PlayitAddr", "Playit public address (A: paste)"), P->PlayitPublicAddress.IsEmpty() ? LOCTEXT("NotSet2", "not set - copy it from the Playit dashboard") : FText::FromString(P->PlayitPublicAddress),
-			[P]() { P->PlayitPublicAddress = Paste(); });
-		Add(LOCTEXT("StartHost", "Start hosting"), FText::GetEmpty(), [this, GI]() { SaveProfile(); CloseMenu(); GI->HostSession(); });
-		Info(FText::Format(LOCTEXT("PlayitHelp", "Playit.gg: run the playit agent, add a UDP tunnel to local port {0}, then share the tunnel address."), Num(P->HostPort)));
-		break;
-
-	case EMRMenuScreen::Join:
-		Title = LOCTEXT("TitleJoin", "JOIN A SESSION");
-		Add(LOCTEXT("Addr", "Address (A: paste from clipboard)"), JoinAddressDraft.IsEmpty() ? LOCTEXT("Empty", "e.g. name.gl.at.ply.gg:12345") : FText::FromString(JoinAddressDraft),
-			[this]() { JoinAddressDraft = Paste(); });
-		Add(LOCTEXT("JPw", "Password (A: paste)"), JoinPasswordDraft.IsEmpty() ? LOCTEXT("None", "none") : FText::FromString(FString::ChrN(JoinPasswordDraft.Len(), TEXT('*'))),
-			[this]() { JoinPasswordDraft = Paste(); });
-		Add(LOCTEXT("Connect", "Connect"), FText::GetEmpty(), [this, GI]() { GI->JoinByAddress(JoinAddressDraft, JoinPasswordDraft); });
-		Add(LOCTEXT("Fav", "Add to favourites"), FText::GetEmpty(), [this, P]()
-		{
-			FString H; int32 Port;
-			if (UMRGameInstance::ParseAddress(JoinAddressDraft, H, Port) && !P->Favourites.ContainsByPredicate([&](const FMRServerEntry& E) { return E.Address == JoinAddressDraft; }))
-			{
-				FMRServerEntry E; E.Address = JoinAddressDraft; E.Name = JoinAddressDraft; P->Favourites.Add(E);
-			}
-		});
-		if (GI->IsJoining() || !GI->GetStatusText().IsEmpty()) Info(LOCTEXT("JStatus", "Status"), GI->GetStatusText());
-		break;
-
-	case EMRMenuScreen::Browser:
-		Title = LOCTEXT("TitleBrowser", "SERVER BROWSER");
-		Info(LOCTEXT("BrowserNote", "Playit tunnels have no discovery service: sessions are listed from your favourites and history."));
-		for (int32 i = 0; i < P->Favourites.Num(); ++i)
-		{
-			const FString Addr = P->Favourites[i].Address;
-			Add(FText::Format(LOCTEXT("FavRow", "* {0}"), FText::FromString(P->Favourites[i].Name)), LOCTEXT("FavHint", "A join   Left remove"),
-				[this, GI, Addr]() { GI->JoinByAddress(Addr, JoinPasswordDraft); },
-				[P, i](int32 D) { if (D < 0 && P->Favourites.IsValidIndex(i)) P->Favourites.RemoveAt(i); });
-		}
-		for (const FMRServerEntry& R : P->RecentServers)
-		{
-			const FString Addr = R.Address;
-			Add(FText::Format(LOCTEXT("RecentRow", "{0}"), FText::FromString(Addr)), FText::Format(LOCTEXT("RecentWhen", "last {0}   Right: favourite"), FText::AsDate(R.LastJoined)),
-				[this, GI, Addr]() { GI->JoinByAddress(Addr, JoinPasswordDraft); },
-				[P, Addr](int32 D) { if (D > 0 && !P->Favourites.ContainsByPredicate([&](const FMRServerEntry& E) { return E.Address == Addr; })) { FMRServerEntry E; E.Address = Addr; E.Name = Addr; P->Favourites.Add(E); } });
-		}
-		if (P->Favourites.Num() == 0 && P->RecentServers.Num() == 0) Info(LOCTEXT("NoServers", "No saved servers yet - join one by address first."));
-		break;
-
-	case EMRMenuScreen::Garage:
-	{
-		Title = LOCTEXT("TitleGarage", "GARAGE - ALL VEHICLES FREE");
-		auto& Search=Add(FText::FromString(TEXT("Search")),FText::FromString(TEXT("Brand or model")), [this](){if(!GarageQuery.IsEmpty() && Items.Num()>1) MoveSelection(1);});
-		Search.EditText=&GarageQuery;
-		Search.MaxLen=40;
-		auto Normal=[](FString Str){
-			Str=Str.ToLower();
-			FString Out;
-			for(TCHAR Ch:Str) if(FChar::IsAlnum(Ch)) Out.AppendChar(Ch);
-			return Out;
-		};
-		struct FEntry { FName Id; FString Name,Key,Alias; };
-		static const TArray<FEntry> Index=[Normal](){
-			TArray<FEntry> Rows;
-			for(const auto& Bike:UMRVehicleLibrary::GetAllVehicles()){
-				FString Name=Bike.DisplayName.ToString();
-				Rows.Add(FEntry{Bike.Id,Name,Normal(Name),Normal(Bike.Id.ToString())});
-			}
-			Rows.Sort([](const FEntry& A,const FEntry& B){return A.Key<B.Key;});
-			return Rows;
-		}();
-		const FString Query=Normal(GarageQuery);
-		if(!Query.IsEmpty()){
-			int Count=0;
-			for(int Pass=0;Pass<2;++Pass) for(const auto& Row:Index){
-				if(Row.Key.StartsWith(Query)!=(Pass==0) || (!Row.Key.Contains(Query)&&!Row.Alias.Contains(Query))) continue;
-				++Count;
-				const FName BikeId=Row.Id;
-				Add(FText::FromString(Row.Name),FText::FromString(TEXT("Select")), [this,BikeId](){
-					GarageVehicle=BikeId; GarageQuery.Reset(); Selected=2;
-				});
-			}
-			Title=FText::FromString(FString::Printf(TEXT("GARAGE   /   %d matches"),Count));
-			if(!Count) Info(FText::FromString(TEXT("No matches. Try a shorter name.")));
-			Add(FText::FromString(TEXT("Clear search")),FText::GetEmpty(),[this](){GarageQuery.Reset();Selected=0;});
-			Footer=FText::FromString(TEXT("Scroll or arrows to browse   /   Enter to select   /   Delete to clear"));
-			break;
-		}
-		FMRVehicleInfo VI;
-		UMRVehicleLibrary::GetVehicleInfo(GarageVehicle, VI);
-		int32 InCat = 0, CatCount = 0;
-		UMRVehicleLibrary::CycleWithinCategory(GarageVehicle, 0, InCat, CatCount);
-		const int32 Total = Index.Num();
-		Add(LOCTEXT("Category", "Category"), FText::Format(LOCTEXT("CatFmt", "< {0} >   ({1} models, {2} in total)"), VI.Category, CatCount, Total), nullptr,
-			[this](int32 D) { GarageVehicle = UMRVehicleLibrary::CycleCategory(GarageVehicle, D); });
-		Add(LOCTEXT("Vehicle", "Vehicle"), FText::Format(LOCTEXT("VehFmt", "< {0} >   ({1}/{2})"), VI.DisplayName, InCat + 1, CatCount), nullptr,
-			[this](int32 D) { int32 I, N; GarageVehicle = UMRVehicleLibrary::CycleWithinCategory(GarageVehicle, D, I, N); });
-		Add(LOCTEXT("RideThis", "Ride this vehicle"), FText::GetEmpty(), [this, P]()
-		{
-			P->VehicleId = GarageVehicle;
-			if (const FLinearColor* Saved = P->PaintPerVehicle.Find(GarageVehicle)) { P->PaintColor = *Saved; P->FrameColor = *Saved; }
-			ApplyCustomisation(true);
-			CloseMenu();
-		});
-		Info(VI.Category, VI.Powertrain);
-		Info(VI.Description);
-		Info(LOCTEXT("Stats", "Mass (with rider) / governed top speed"), FText::Format(LOCTEXT("StatsFmt", "{0} kg / {1} mph"), Num(VI.MassKg), Num(VI.GovernedTopSpeedMph)));
-		Add(LOCTEXT("GuardPattern", "Rear guard"), FText::FromString(P->GuardPattern == 1 ? TEXT("Bands") : P->GuardPattern == 2 ? TEXT("Slashes") : TEXT("Solid")), nullptr,
-			[P](int32 D) { P->GuardPattern = (P->GuardPattern + D + 3) % 3; });
-		Add(LOCTEXT("FrameColour", "Frame colour"), FText::FromString(PaletteNames[NearestPalette(P->FrameColor)]), nullptr,
-			[this, P](int32 D) { P->FrameColor = Palette[(NearestPalette(P->FrameColor) + D + PaletteCount) % PaletteCount]; P->PaintColor = P->FrameColor; if (AMRRideVehicle* V=GetVehicle()) V->PreviewBikeColours(P->FrameColor,P->RimColor,P->PlasticColor); });
-		Add(LOCTEXT("RimColour", "Rim colour"), FText::FromString(PaletteNames[NearestPalette(P->RimColor)]), nullptr,
-			[this, P](int32 D) { P->RimColor = Palette[(NearestPalette(P->RimColor) + D + PaletteCount) % PaletteCount]; if (AMRRideVehicle* V=GetVehicle()) V->PreviewBikeColours(P->FrameColor,P->RimColor,P->PlasticColor); });
-		Add(LOCTEXT("PlasticColour", "Plastic colour"), FText::FromString(PaletteNames[NearestPalette(P->PlasticColor)]), nullptr,
-			[this, P](int32 D) { P->PlasticColor = Palette[(NearestPalette(P->PlasticColor) + D + PaletteCount) % PaletteCount]; if (AMRRideVehicle* V=GetVehicle()) V->PreviewBikeColours(P->FrameColor,P->RimColor,P->PlasticColor); });
-		Add(LOCTEXT("StickerStyle", "Sticker style"), FText::FromString(FString::Printf(TEXT("Style %d"), P->StickerStyle + 1)), nullptr,
-			[P](int32 D) { P->StickerStyle = static_cast<uint8>((P->StickerStyle + D + 4) % 4); });
-		Add(LOCTEXT("StickerPosition", "Sticker position"), Num(P->StickerPosition, 2), nullptr,
-			[P](int32 D) { P->StickerPosition = FMath::Clamp(P->StickerPosition + D * 0.05f, 0.f, 1.f); });
-		FMRMenuItem& Plate = Add(LOCTEXT("NumberPlate", "Number plate"), FText::FromString(P->NumberPlate), nullptr);
-		Plate.EditText = &P->NumberPlate; Plate.MaxLen = 8;
-		Add(LOCTEXT("SaveBikeDesign", "Save bike design"), FText::GetEmpty(), [this, P]()
-		{
-			P->SavedFrameColor=P->FrameColor; P->SavedRimColor=P->RimColor; P->SavedPlasticColor=P->PlasticColor;
-			P->SavedStickerStyle=P->StickerStyle; P->SavedStickerPosition=P->StickerPosition; P->SavedNumberPlate=P->NumberPlate;
-			P->bHasSavedBikeDesign=true; SaveProfile();
-		});
-		if (P->bHasSavedBikeDesign) Add(LOCTEXT("LoadBikeDesign", "Load saved bike design"), FText::GetEmpty(), [this, P]()
-		{
-			P->FrameColor=P->SavedFrameColor; P->RimColor=P->SavedRimColor; P->PlasticColor=P->SavedPlasticColor;
-			P->StickerStyle=P->SavedStickerStyle; P->StickerPosition=P->SavedStickerPosition; P->NumberPlate=P->SavedNumberPlate;
-			if (AMRRideVehicle* V=GetVehicle()) V->PreviewBikeColours(P->FrameColor,P->RimColor,P->PlasticColor); SaveProfile();
-		});
-		Add(LOCTEXT("Paint", "Paint"), FText::FromString(PaletteNames[NearestPalette(P->PaintColor)]), nullptr,
-			[P](int32 D) { P->PaintColor = Palette[(NearestPalette(P->PaintColor) + D + PaletteCount) % PaletteCount]; });
-		Add(LOCTEXT("Jacket", "Rider jacket"), FText::FromString(PaletteNames[NearestPalette(P->JacketColor)]), nullptr,
-			[P](int32 D) { P->JacketColor = Palette[(NearestPalette(P->JacketColor) + D + PaletteCount) % PaletteCount]; });
-		Add(LOCTEXT("Helmet", "Helmet"), FText::FromString(PaletteNames[NearestPalette(P->HelmetColor)]), nullptr,
-			[P](int32 D) { P->HelmetColor = Palette[(NearestPalette(P->HelmetColor) + D + PaletteCount) % PaletteCount]; });
-		Add(LOCTEXT("EditRider", "Edit rider (character editor)"), FText::GetEmpty(), Go(EMRMenuScreen::Rider));
-		Footer = LOCTEXT("GarageFooter", "No prices, no unlocks: pick anything, change it any time.");
-		break;
-	}
-
-	case EMRMenuScreen::Rider:
-	{
-		Title = LOCTEXT("TitleRider", "RIDER - CHARACTER EDITOR");
-		FMRRiderLook& L = P->RiderLook;
-		// Every change previews live on your rider; "Save" stores it and shows it to other players.
-		auto Preview = [this, P]()
-		{
-			P->RiderLook.Sanitise();
-			if (AMRRideVehicle* V = GetVehicle()) V->SetRiderLook(P->RiderLook);
-		};
-		auto Cycle = [Preview](uint8& Field, int32 Num)
-		{
-			return [&Field, Num, Preview](int32 D) { Field = static_cast<uint8>((Field + D + Num) % Num); Preview(); };
-		};
-		auto Name = [](const TArray<FString>& Names, uint8 I) { return FText::FromString(Names.IsValidIndex(I) ? Names[I] : FString()); };
-		const TArray<FString>& Pal = FMRRiderLook::PaletteNames();
-
-		Add(LOCTEXT("RBody", "Build"), Name(FMRRiderLook::BodyNames(), L.Body), nullptr, Cycle(L.Body, FMRRiderLook::BodyNames().Num()));
-		Add(LOCTEXT("RHeight", "Height"), FText::Format(LOCTEXT("RHeightFmt", "{0} cm"), L.HeightCm), nullptr,
-			[&L, Preview](int32 D) { L.HeightCm = static_cast<uint8>(FMath::Clamp<int32>(L.HeightCm + D * 2, 150, 200)); Preview(); });
-		Add(LOCTEXT("RSkin", "Skin tone"), Name(FMRRiderLook::SkinToneNames(), L.SkinTone), nullptr, Cycle(L.SkinTone, FMRRiderLook::SkinTones().Num()));
-		Add(LOCTEXT("RHair", "Hair"), Name(FMRRiderLook::HairStyles(), L.HairStyle), nullptr, Cycle(L.HairStyle, FMRRiderLook::HairStyles().Num()));
-		Add(LOCTEXT("RHairCol", "Hair colour"), Name(FMRRiderLook::HairColourNames(), L.HairColour), nullptr, Cycle(L.HairColour, FMRRiderLook::HairColours().Num()));
-		Add(LOCTEXT("RFacial", "Facial hair"), Name(FMRRiderLook::FacialHairNames(), L.FacialHair), nullptr, Cycle(L.FacialHair, FMRRiderLook::FacialHairNames().Num()));
-		Add(LOCTEXT("RHelmet", "Helmet style"), Name(FMRRiderLook::HelmetStyles(), L.HelmetStyle), nullptr, Cycle(L.HelmetStyle, FMRRiderLook::HelmetStyles().Num()));
-		Add(LOCTEXT("RHelmetCol", "Helmet colour"), FText::FromString(PaletteNames[NearestPalette(P->HelmetColor)]), nullptr,
-			[P, this](int32 D) { P->HelmetColor = Palette[(NearestPalette(P->HelmetColor) + D + PaletteCount) % PaletteCount]; if (AMRRideVehicle* V = GetVehicle()) V->PreviewColours(P->PaintColor, P->JacketColor, P->HelmetColor); });
-		Add(LOCTEXT("RVisor", "Visor / goggles"), Name(FMRRiderLook::VisorNames(), L.Visor), nullptr, Cycle(L.Visor, FMRRiderLook::VisorColours().Num()));
-		Add(LOCTEXT("RTop", "Top"), Name(FMRRiderLook::TopStyles(), L.TopStyle), nullptr, Cycle(L.TopStyle, FMRRiderLook::TopStyles().Num()));
-		Add(LOCTEXT("RTopCol", "Top colour"), FText::FromString(PaletteNames[NearestPalette(P->JacketColor)]), nullptr,
-			[P, this](int32 D) { P->JacketColor = Palette[(NearestPalette(P->JacketColor) + D + PaletteCount) % PaletteCount]; if (AMRRideVehicle* V = GetVehicle()) V->PreviewColours(P->PaintColor, P->JacketColor, P->HelmetColor); });
-		Add(LOCTEXT("RAccent", "Stripes / trim"), Name(Pal, L.Accent), nullptr, Cycle(L.Accent, Pal.Num()));
-		Add(LOCTEXT("RLegs", "Trousers"), Name(Pal, L.Legs), nullptr, Cycle(L.Legs, Pal.Num()));
-		Add(LOCTEXT("RGloves", "Gloves"), Name(Pal, L.Gloves), nullptr, Cycle(L.Gloves, Pal.Num()));
-		Add(LOCTEXT("RShoes", "Shoes / boots"), Name(Pal, L.Shoes), nullptr, Cycle(L.Shoes, Pal.Num()));
-		Add(LOCTEXT("RBag", "Bag"), Name(FMRRiderLook::BackpackNames(), L.Backpack), nullptr, Cycle(L.Backpack, FMRRiderLook::BackpackNames().Num()));
-		Add(LOCTEXT("RRandom", "Randomise"), FText::GetEmpty(), [P, Preview]() { P->RiderLook = FMRRiderLook::Random(FMath::Rand()); Preview(); });
-		Add(LOCTEXT("RReset", "Reset to default"), FText::GetEmpty(), [P, Preview]() { P->RiderLook = FMRRiderLook(); Preview(); });
-		Add(LOCTEXT("RSave", "Save rider"), FText::GetEmpty(), [this, P]()
-		{
-			SaveProfile();
-			ServerSetRiderLook(P->RiderLook, P->JacketColor, P->HelmetColor);
-			OnMenuBack(FInputActionValue());
-		});
-		Footer = LOCTEXT("RiderFooter", "Left/Right to change. Everything here is free. Changes preview live; Save shows them to other riders.");
-		break;
-	}
-
-	case EMRMenuScreen::Settings:
-	{
-		Title = LOCTEXT("TitleSettings", "SETTINGS");
-		Add(LOCTEXT("WheelieSensitivity", "Wheelie sensitivity"), Num(P->WheelieSensitivity, 1), nullptr,
-			[P](int32 D) { P->WheelieSensitivity = FMath::Clamp(P->WheelieSensitivity+D*0.1f,0.3f,2.f); });
-		Add(LOCTEXT("StickDeadZone", "Stick dead zone"), Num(P->StickDeadZone, 2), nullptr,
-			[P](int32 D) { P->StickDeadZone = FMath::Clamp(P->StickDeadZone+D*0.02f,0.f,0.4f); });
-		Add(LOCTEXT("Gfx", "Graphics preset"), UMRGameInstance::GraphicsPresetName(P->GraphicsPreset), nullptr,
-			[GI, P](int32 D) { GI->ApplyGraphicsPreset(FMath::Clamp(P->GraphicsPreset + D, -1, 4)); });
-		if (P->GraphicsPreset==4)
-		{
-			auto Quality=[&](FString Label,int32* Var,int Min,int Max,int Step){
-				Add(FText::FromString(Label),Num(*Var),nullptr,[GI,Var,Min,Max,Step](int D){
-					*Var=FMath::Clamp(*Var+D*Step,Min,Max); GI->ApplyGraphicsPreset(4);
-				});
-			};
-			Quality(TEXT("Shadow quality"),&P->CustomShadows,0,3,1);
-			Quality(TEXT("Reflection quality"),&P->CustomReflections,0,3,1);
-			Quality(TEXT("Weather and effects quality"),&P->CustomEffects,0,3,1);
-			Quality(TEXT("Resolution percent"),&P->CustomScale,50,100,5);
-		}
-		Add(LOCTEXT("Wheelie", "Wheelie / stunt assist"), AssistName(P->WheelieAssist), nullptr,
-			[this, P](int32 D) { P->WheelieAssist = static_cast<uint8>(FMath::Clamp<int32>(P->WheelieAssist + D, 0, 2)); ApplyProfileToVehicle(); });
-		Add(LOCTEXT("AutoClutch", "Auto clutch (motorbikes)"), OnOff(P->bAutoClutch), nullptr, [this, P](int32) { P->bAutoClutch = !P->bAutoClutch; ApplyProfileToVehicle(); });
-		Add(LOCTEXT("AutoShift", "Automatic gears"), OnOff(P->bAutoShift), nullptr, [this, P](int32) { P->bAutoShift = !P->bAutoShift; ApplyProfileToVehicle(); });
-		Add(LOCTEXT("Landing", "Landing assist"), OnOff(P->bLandingAssist), nullptr, [this, P](int32) { P->bLandingAssist = !P->bLandingAssist; ApplyProfileToVehicle(); });
-		Add(LOCTEXT("ABS", "ABS (front wheel)"), OnOff(P->bABS), nullptr, [this, P](int32) { P->bABS = !P->bABS; ApplyProfileToVehicle(); });
-		Add(LOCTEXT("SteerSens", "Steering sensitivity"), Num(P->SteerSensitivity, 1), nullptr, [this, P](int32 D) { P->SteerSensitivity = FMath::Clamp(P->SteerSensitivity + D * 0.1f, 0.3f, 2.f); ApplyProfileToVehicle(); });
-		Add(LOCTEXT("BrakeSens", "Brake sensitivity"), Num(P->BrakeSensitivity, 1), nullptr, [P](int32 D) { P->BrakeSensitivity = FMath::Clamp(P->BrakeSensitivity + D * 0.1f, 0.3f, 2.f); });
-		Add(LOCTEXT("CamSens", "Camera sensitivity"), Num(P->CameraSensitivity, 1), nullptr, [this, P](int32 D) { P->CameraSensitivity = FMath::Clamp(P->CameraSensitivity + D * 0.1f, 0.2f, 3.f); ApplyProfileToVehicle(); });
-		Add(LOCTEXT("Invert", "Invert look Y"), OnOff(P->bInvertLookY), nullptr, [this, P](int32) { P->bInvertLookY = !P->bInvertLookY; UMRInputConfig::Get()->Rebuild(P->KeyBindings, P->bInvertLookY); });
-		Add(LOCTEXT("Vibration", "Controller vibration"), OnOff(P->bVibration), nullptr, [this, P](int32) { P->bVibration = !P->bVibration; SetDisableHaptics(!P->bVibration); });
-		const TCHAR* WeatherModes[]={TEXT("Basic"),TEXT("Standard"),TEXT("Detailed")};
-		Add(FText::FromString(TEXT("Weather quality")),FText::FromString(WeatherModes[FMath::Clamp(P->WeatherDetail,0,2)]),nullptr,
-			[P](int D){P->WeatherDetail=(FMath::Clamp(P->WeatherDetail,0,2)+3+D)%3;});
-		Add(FText::FromString(TEXT("Rain streaks and phone drops")),OnOff(P->bRainStreaks),nullptr,[P](int){P->bRainStreaks=!P->bRainStreaks;});
-		Add(FText::FromString(TEXT("Rain and thunder volume")),Num(P->RainVolume,2),nullptr,[P](int D){P->RainVolume=FMath::Clamp(P->RainVolume+D*.05f,0.f,1.f);});
-		Add(FText::FromString(TEXT("Radio volume")),Num(P->RadioVolume,2),nullptr,[P](int D){P->RadioVolume=FMath::Clamp(P->RadioVolume+D*.05f,0.f,1.f);});
-		{
-			auto Choice=[&](const TCHAR* Label,int32* Value,TArray<FString> Names)
-			{
-				const int32 Count=Names.Num();
-				Add(FText::FromString(Label),FText::FromString(Names[FMath::Clamp(*Value,0,Count-1)]),nullptr,
-					[Value,Count](int32 D){*Value=(FMath::Clamp(*Value,0,Count-1)+Count+D)%Count;});
-			};
-			auto Flag=[&](const TCHAR* Label,bool* Value){Add(FText::FromString(Label),OnOff(*Value),nullptr,[Value](int32){*Value=!*Value;});};
-			auto Percent=[&](const TCHAR* Label,int32* Value){Add(FText::FromString(Label),FText::FromString(FString::Printf(TEXT("%d%%"),*Value)),nullptr,
-				[Value](int32 D){*Value=FMath::Clamp(*Value+5*D,0,100);});};
-			auto Ratio=[&](const TCHAR* Label,float* Value,float Low,float High,float Step){Add(FText::FromString(Label),Num(*Value,2),nullptr,
-				[Value,Low,High,Step](int32 D){*Value=FMath::Clamp(*Value+D*Step,Low,High);});};
-			Info(FText::FromString(TEXT("SOUND")));
-			Choice(TEXT("Helmet sound"),&P->HelmetAudio,{TEXT("Off"),TEXT("First person"),TEXT("Always")});
-			Flag(TEXT("Radio from the bike (3D sound)"),&P->bBikeSpeaker);
-			Flag(TEXT("Radio bulletins"),&P->bRadioTalk);
-			Info(FText::FromString(TEXT("ACCESSIBILITY AND CAMERA")));
-			Choice(TEXT("Lightning flashes"),&P->LightningFlash,{TEXT("Off (thunder only)"),TEXT("Soft"),TEXT("Bright")});
-			Choice(TEXT("Camera effects (blur, grain, vignette)"),&P->CameraEffects,{TEXT("Off"),TEXT("Reduced"),TEXT("Full")});
-			Flag(TEXT("Blur the street behind the phone"),&P->bPhoneBlur);
-			Info(FText::FromString(TEXT("SOLO WORLD AND CONDITION")));
-			Percent(TEXT("Traffic density"),&P->TrafficPercent);
-			Percent(TEXT("Pedestrian density"),&P->PedestrianPercent);
-			Choice(TEXT("City trams"),&P->TramFrequency,{TEXT("Off"),TEXT("Every 180 s"),TEXT("Every 120 s"),TEXT("Every 75 s")});
-			Flag(TEXT("Rider stamina"),&P->bStamina);
-			Flag(TEXT("Motorcycle damage affects handling"),&P->bWearEnabled);
-			Ratio(TEXT("Visible damage"),&P->DamageEffects,0.f,1.f,.1f);
-			Ratio(TEXT("Rider recovery speed"),&P->RecoveryRate,.25f,4.f,.25f);
-			if (IsSoloDrive() && DriveSave)
-			{
-				Info(FText::FromString(TEXT("DRIVE BY")));
-				Flag(TEXT("Slow motion while focusing"),&DriveSave->bSlowFocus);
-				Ratio(TEXT("Drive By effects"),&DriveSave->Effects,0.f,1.f,.1f);
-			}
-			Info(FText::FromString(TEXT("INPUT AND PROFILE")));
-		}
-		Add(LOCTEXT("SteeringWheel", "Steering wheel mode"), OnOff(P->bSteeringWheelMode), nullptr, [this, P](int32) { P->bSteeringWheelMode = !P->bSteeringWheelMode; UMRInputConfig::Get()->Rebuild(P->KeyBindings, P->bInvertLookY); });
-		Add(LOCTEXT("Name", "Player name (A: paste)"), FText::FromString(P->PlayerName), [this, P]()
-		{
-			const FString N = Paste();
-			if (!N.IsEmpty()) { P->PlayerName = N.Left(24); SetName(P->PlayerName); }
-		});
-		// Photoreal map (Google 3D tiles via Cesium ion): the player's own token, pasted from the clipboard.
-		// The photoreal map is a session setting: the host (or a solo player) decides, friends who join follow.
-		AMRGameState* PhotoGS = GetWorld()->GetGameState<AMRGameState>();
-		if (!HasAuthority())
-		{
-			Add(LOCTEXT("PhotoMapClient", "Photoreal map (set by host)"), OnOff(PhotoGS && PhotoGS->bPhotoMap), nullptr, nullptr);
-		}
-		else
-		{
-			Add(LOCTEXT("PhotoMap", "Photoreal map (Google 3D tiles)"),
-				!AMRPhotoLayer::IsAvailable() ? LOCTEXT("PhotoNoPlugin", "needs the Cesium plugin")
-					: (P->bPhotoMap && P->PhotoMapToken.IsEmpty() ? LOCTEXT("PhotoNeedsToken", "On (paste a token below)") : OnOff(P->bPhotoMap)), nullptr,
-				[P, PhotoGS](int32)
-				{
-					if (!AMRPhotoLayer::IsAvailable()) return;
-					P->bPhotoMap = !P->bPhotoMap;
-					if (PhotoGS) PhotoGS->SetPhotoMap(P->bPhotoMap, P->PhotoMapToken);
-				});
-			Add(LOCTEXT("PhotoToken", "Cesium ion token (A: paste)"),
-				bPhotoTokenPasteFailed ? LOCTEXT("PhotoTokenBad", "clipboard has no token - copy it on ion.cesium.com, then press A again")
-					: P->PhotoMapToken.IsEmpty() ? LOCTEXT("PhotoTokenNone", "not set - copy your token, then press A")
-					: FText::FromString(FString::Printf(TEXT("set (...%s)"), *P->PhotoMapToken.Right(4))),
-				[this, P, PhotoGS]()
-				{
-					const FString Tok = PasteLong();
-					// Cesium ion tokens are JWTs: three base64url parts starting "eyJ".
-					bPhotoTokenPasteFailed = !(Tok.StartsWith(TEXT("eyJ")) && Tok.Len() > 100 && !Tok.Contains(TEXT(" ")));
-					if (bPhotoTokenPasteFailed) return;
-					P->PhotoMapToken = Tok;
-					SaveProfile();
-					if (P->bPhotoMap && PhotoGS) PhotoGS->SetPhotoMap(true, Tok);
-				});
-		}
-		if (bHost)
-		{
-			const AMRWorldEnvironment* Env = AMRWorldEnvironment::Get(this);
-			const int32 W = Env ? static_cast<int32>(Env->GetWeather()) : 0;
-			const float H = Env ? Env->GetTimeOfDayHours() : 12.f;
-			Add(LOCTEXT("Weather", "Weather (host)"), Env ? AMRWorldEnvironment::WeatherName(Env->GetWeather()) : FText::GetEmpty(), nullptr,
-				[this, W](int32 D) { ServerSetEnvironment((W + D + 7) % 7, -1.f); });
-			Add(LOCTEXT("Time", "Time of day (host)"), FText::Format(LOCTEXT("TimeFmt", "{0}:00"), Num(FMath::FloorToFloat(H))), nullptr,
-				[this, H](int32 D) { ServerSetEnvironment(-1, FMath::Fmod(FMath::FloorToFloat(H) + D + 24.f, 24.f)); });
-		}
-		break;
-	}
-
-	case EMRMenuScreen::Controls:
-	{
-		Title = LOCTEXT("TitleControls", "CONTROLS");
-		if (IsSoloDrive()) Info(FText::FromString(TEXT("Drive By: hold aim, then use. Scroll or hold the tool wheel to switch.")));
-		UMRInputConfig* C = UMRInputConfig::Get();
-		for (const UMRInputConfig::FBindable& B : C->GetBindables())
-		{
-			if(B.Action==C->Trainer && !CanPlaySolo()) continue;
-			if(B.bCombat && !IsSoloDrive()) continue;
-			if(B.Action==C->Trainer)
-			{
-				Info(FText::FromString(TEXT("Solo only. Type a code while riding or use Enter a code in trainer.")));
-				Info(FText::FromString(TEXT("Camera: WASD + QE or sticks + bumpers. Wheel / D-pad adjusts FOV.")));
-				Info(FText::FromString(TEXT("Enter / A captures. Esc / B exits. Photo mode hides HUD and slows time.")));
-			}
-			if(B.Action==C->Handset) Info(FText::FromString(TEXT("Park to open your phone. Media keys also work with the phone closed.")));
-			if(B.Action==C->StuntWheel) Info(FText::FromString(TEXT("TRICKS & STUNTS  /  Select a binding to change it")));
-			const FName Name = B.Name;
-			const FText Value = (bAwaitingKey && RebindAction == Name) ? LOCTEXT("PressKey", "press a key or button... (Esc cancels)")
-				: FText::Format(LOCTEXT("KeyFmt", "{0}   /   {1}"), C->GetKeyboardKey(Name).GetDisplayName(), C->GetGamepadKey(Name).GetDisplayName());
-			Add(B.Label, Value, [this, Name]() { bAwaitingKey = true; RebindAction = Name; });
-		}
-		Info(FText::FromString(TEXT("Hold wheel + aim mouse / right stick. Release to pick. Tap to cancel.")));
-		Info(FText::FromString(TEXT("Next changes page. Camera on pages 1/3, Replay on page 2.")));
-		Add(FText::FromString(TEXT("Freestyle scoring")),FText::FromString(P->bFreestyle?TEXT("On"):TEXT("Off")),[P](){P->bFreestyle=!P->bFreestyle;});
-		if(P->TrickSlots.Num()!=6) P->TrickSlots={1,2,3,4,5,6};
-		for(int I=0;I<6;++I)
-		{
-			int Id=FMath::Clamp(P->TrickSlots[I],1,30);
-			Add(FText::FromString(FString::Printf(TEXT("Favourite %d"),I+1)),FText::FromString(MRStunts::List[Id].Label),nullptr,
-				[P,I,Id](int32 Dir){P->TrickSlots[I]=1+(Id-1+Dir+30)%30;});
-		}
-		for(int I=1;I<=30;++I)
-		{
-			const auto& D=MRStunts::List[I];
-			Add(FText::FromString(FString::Printf(TEXT("%s%d   %s"),I<=10?TEXT(""):I<=20?TEXT("Alt + "):TEXT("Ctrl + Alt + "),I%10,D.Label)),FText::FromString(FString::Printf(TEXT("%s  /  %d pts"),MRStunts::FitText(D.Fit),D.Points)),nullptr);
-		}
-		Info(LOCTEXT("Fixed", "Steer: A/D or left stick X.  Lean back/forward: Up/Down or left stick Y.  Look: mouse or right stick."));
-		Add(LOCTEXT("ResetKeys", "Reset all to defaults"), FText::GetEmpty(), [this, P]() { P->KeyBindings.Reset(); UMRInputConfig::Get()->Rebuild(P->KeyBindings, P->bInvertLookY); ApplyInputContexts(); });
-		Footer = LOCTEXT("ControlsFooter", "A / Enter: rebind (keyboard key sets keyboard, pad button sets pad)");
-		break;
-	}
-
-	case EMRMenuScreen::Mods:
-	{
-		Title = LOCTEXT("ModsTitle", "Mods & custom maps");
-		Footer = LOCTEXT("ModsFooter", "Put .pak files in Mods/. Custom maps are local/private only.");
-		Add(LOCTEXT("ModStatus", "Mounted client mods"), FText::FromString(FMRModManager::GetStatus()), nullptr);
-		Add(LOCTEXT("ModDocs", "Build a mod"), LOCTEXT("ModDocsHint", "Use Tools/mods/build_mod.ps1 with UnrealPak"), nullptr);
-		Add(LOCTEXT("ModMapHint", "Custom map command"), LOCTEXT("ModMapCommand", "MRMap Mods/YourMap"), nullptr);
-		break;
-	}
-
-	case EMRMenuScreen::Credits:
-		Title = LOCTEXT("TitleCredits", "CREDITS");
-		Info(LOCTEXT("C1", "Manchester Riding Simulator - an open-world riding project"));
-		Info(LOCTEXT("C2", "Built with Unreal Engine 5"));
-		Info(LOCTEXT("C3", "Map data (c) OpenStreetMap contributors, available under the ODbL"));
-		Info(LOCTEXT("C3b", "Photo textures: ambientCG.com (CC0 public domain)"));
-		Info(LOCTEXT("C3b", "Terrain: Tilezen Terrain Tiles (AWS Open Data), derived from SRTM / EU-DEM"));
-		Info(LOCTEXT("C4", "Multiplayer tunnelling: Playit.gg (no affiliation)"));
-		Info(LOCTEXT("C5", "All vehicles are free."));
-		Info(LOCTEXT("C6", "Vehicle brand and model names are trademarks of their owners, used for identification only."));
-		Info(LOCTEXT("C7", "No affiliation or endorsement. Handling figures are modelled on each type, not manufacturer data."));
-		break;
-
-	default:
-		break;
-	}
-
-	if (const UMRGameInstance* G = GI; G->GetLastError() != EMRConnectError::None && (Screen == EMRMenuScreen::Multiplayer || Screen == EMRMenuScreen::Join || Screen == EMRMenuScreen::Browser))
-	{
-		Info(LOCTEXT("Error", "Error"), G->GetLastErrorText());
-	}
-	if (const UMRServerClient* SC = GetServer(); SC && (Screen == EMRMenuScreen::Server || Screen == EMRMenuScreen::ServerLogin || Screen == EMRMenuScreen::ServerRegister))
-	{
-		if (!LocalFormError.IsEmpty()) Info(LocalFormError);
-		else if (SC->GetState() == EMRServerState::Failed && !SC->GetErrorText().IsEmpty()) Info(SC->GetErrorText());
-	}
-	if (!Items.IsValidIndex(Selected) || !Items[Selected].bEnabled)
-	{
-		Selected = Items.IndexOfByPredicate([](const FMRMenuItem& I) { return I.bEnabled; });
-		if (Selected == INDEX_NONE) Selected = 0;
 	}
 }
 

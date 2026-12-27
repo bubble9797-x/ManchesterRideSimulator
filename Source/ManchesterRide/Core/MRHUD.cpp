@@ -89,7 +89,7 @@ void AMRHUD::DrawHUD()
 	}
 
 	AMRRideVehicle* V = PC->GetVehicle();
-	if (V && PC->GetMenuScreen() != EMRMenuScreen::Garage && PC->GetMenuScreen() != EMRMenuScreen::Rider)
+	if (V && (!PC->IsMenuOpen() || PC->GetMenuScreen() == EMRMenuScreen::Phone))
 	{
 		DrawNameTags(V);
 		if (!PC->IsMenuOpen())
@@ -104,11 +104,14 @@ void AMRHUD::DrawHUD()
 		return;
 	}
 	if (PC->IsSoloDrive() && !PC->IsMenuOpen()) DrawDriveBy(PC);
-	DrawSessionInfo(PC);
-	DrawCompetition();
+	if (!PC->IsMenuOpen() || PC->GetMenuScreen()==EMRMenuScreen::Phone)
+	{
+		DrawSessionInfo(PC);
+		DrawCompetition();
+	}
 	const UMRServerClient* SC = UMRServerClient::Get(this);
 	if (PC->IsPlayerListHeld()) { if (SC && SC->IsOnline()) DrawServerPlayerList(); else DrawPlayerList(); }
-	if (SC && SC->IsOnline())
+	if (SC && SC->IsOnline() && (!PC->IsMenuOpen() || PC->GetMenuScreen()==EMRMenuScreen::Phone))
 	{
 		DrawVoice();
 		if (!PC->IsMenuOpen()) DrawChat(PC);
@@ -124,11 +127,7 @@ void AMRHUD::DrawHUD()
 	DrawIntro();
 	if (PC->NoticeUntil>FPlatformTime::Seconds() && !PC->IsChatOpen() && PC->GetMenuScreen()!=EMRMenuScreen::Phone)
 	{
-		float Wide=0,High=0;
-		GetTextSize(PC->NoticeText,Wide,High,GEngine->GetMediumFont(),.85f*S);
-		const float Half=FMath::Max(190*S,Wide*.5f+24*S);
-		Panel(Canvas->ClipX*.5f-Half,Canvas->ClipY*.80f,Half*2,42*S,UI::PanelBg);
-		Text(PC->NoticeText,Canvas->ClipX*.5f,Canvas->ClipY*.80f+6*S,UI::White,.85f,false,true);
+		DrawNotice(PC->NoticeText, PC->IsMenuOpen()?122.f:154.f);
 	}
 }
 
@@ -409,59 +408,6 @@ void AMRHUD::DrawPhone(AMRPlayerController* PC,float Slide,bool Closing)
 	Rect(Width*.5f-67,827,134,5,Ink);
 }
 
-void AMRHUD::DrawMenu(AMRPlayerController* PC)
-{
-	if (PC->GetMenuScreen()==EMRMenuScreen::Phone) {DrawPhone(PC,PC->PhoneSlide());return;}
-	const bool bGarage = PC->GetMenuScreen() == EMRMenuScreen::Garage || PC->GetMenuScreen() == EMRMenuScreen::Rider; // side panel so the rider preview stays visible
-	const TArray<FMRMenuItem>& Items = PC->GetMenuItems();
-	const float RowH = 40.f * S;
-	const float W = (bGarage ? 760.f : 1000.f) * S;
-	const int32 VisibleRows = FMath::Min(16, Items.Num());
-	const int32 StartRow = FMath::Clamp(PC->GetMenuSelection() - VisibleRows + 1, 0, FMath::Max(0, Items.Num() - VisibleRows));
-	const float H = (110.f + VisibleRows * 40.f + 60.f) * S;
-	const float X = bGarage ? 60.f * S : (Canvas->ClipX - W) * 0.5f; // garage panel on the left so the bike is visible
-	const float Y = FMath::Max(40.f * S, (Canvas->ClipY - H) * 0.5f)+PC->PhoneSlide()*S;
-
-	if (!bGarage) Panel(0, 0, Canvas->ClipX, Canvas->ClipY, FLinearColor(0, 0, 0, 0.35f));
-	Panel(X, Y, W, H, UI::PanelBg);
-	Panel(X, Y, W, 4.f * S, UI::Accent);
-	Text(PC->GetMenuTitle().ToString(), X + 30.f * S, Y + 28.f * S, UI::Accent, 1.4f, false, false, GEngine->GetLargeFont());
-
-	float RY = Y + 100.f * S;
-	for (int32 i = StartRow; i < FMath::Min(Items.Num(), StartRow + VisibleRows); ++i)
-	{
-		const FMRMenuItem& I = Items[i];
-		const bool bSel = i == PC->GetMenuSelection() && I.bEnabled;
-		Panel(X + 16.f*S, RY - 4.f*S, W - 32.f*S, RowH - 3.f*S,
-			bSel ? UI::Row : FLinearColor(0.035f,0.05f,0.085f,0.64f));
-		if (bSel) Panel(X+16.f*S, RY-4.f*S, 4.f*S, RowH-3.f*S, UI::Accent);
-		const FLinearColor LabelCol = !I.bEnabled ? UI::Dim : (bSel ? UI::Accent : UI::White);
-		Text(I.Label.ToString(), X + 30.f * S, RY + 4.f * S, LabelCol, 1.05f);
-		if (I.EditText)
-		{
-			// Text box: what you've typed (dots for passwords), a blinking cursor while it's selected.
-			const float BX = X + W * 0.42f, BW = W * 0.58f - 30.f * S;
-			Panel(BX, RY - 1.f * S, BW, RowH - 6.f * S, bSel ? FLinearColor(0, 0, 0, 0.75f) : FLinearColor(0, 0, 0, 0.45f));
-			if (bSel) Panel(BX, RY + RowH - 9.f * S, BW, 2.f * S, UI::Accent);
-			FString Shown = I.bPassword ? FString::ChrN(I.EditText->Len(), TEXT('*')) : *I.EditText;
-			if (Shown.Len() > 40) Shown = TEXT("...") + Shown.Right(37);
-			const bool bCaret = bSel && FMath::Fmod(FPlatformTime::Seconds(), 1.0) < 0.55;
-			if (Shown.IsEmpty() && !bSel) Text(I.Value.ToString(), BX + 10.f * S, RY + 4.f * S, UI::Dim, 0.9f);
-			else Text(Shown + (bCaret ? TEXT("_") : TEXT("")), BX + 10.f * S, RY + 4.f * S, UI::White, 0.95f);
-		}
-		else if (!I.Value.IsEmpty())
-		{
-			FString Value = I.Value.ToString();
-			if (Value.Len() > 70) Value = Value.Left(67) + TEXT("...");
-			Text(Value, X + W - 30.f * S, RY + 4.f * S, I.bEnabled ? UI::White : UI::Dim, 0.95f, true);
-		}
-		RY += RowH;
-	}
-	if (Items.Num() > VisibleRows)
-		Text(FString::Printf(TEXT("Scroll  %d–%d / %d"), StartRow + 1, FMath::Min(Items.Num(), StartRow + VisibleRows), Items.Num()), X + W - 30.f*S, Y + 34.f*S, UI::Dim, .8f, true);
-	Text(PC->GetMenuFooter().ToString(), X + 30.f * S, Y + H - 40.f * S, UI::Dim, 0.85f);
-}
-
 void AMRHUD::DrawRidingHUD(AMRPlayerController* PC, AMRRideVehicle* V)
 {
 	const MRSim::FRideState& Sim = V->GetSimState();
@@ -736,20 +682,19 @@ void AMRHUD::DrawMinimap(AMRRideVehicle* Self)
 	}
 }
 
-void AMRHUD::DrawFullMap(AMRPlayerController* PC)
+void AMRHUD::DrawMapArea(AMRPlayerController* PC, const FBox2D& Area, const FVector2D& C, float Cpp)
 {
-	const float W = Canvas->ClipX, H = Canvas->ClipY;
-	DrawRect(FLinearColor(0.93f, 0.92f, 0.89f, 1.f), 0, 0, W, H); // paper
-	const FVector2D C = PC->GetMapCentre();
-	const float Cpp = PC->GetMapCmPerPixel(); // cm per screen pixel
+	const float W = float(Area.GetSize().X), H = float(Area.GetSize().Y);
+	const FVector2D O = Area.Min, Mid = Area.GetCenter();
+	DrawRect(FLinearColor(0.93f, 0.92f, 0.89f, 1.f), O.X, O.Y, W, H); // paper
 	const float Mpp = Cpp / 100.f;
-	auto ToScreen = [&](const FVector2f& P) { return FVector2D(W * 0.5f + (P.X - C.X) / Cpp, H * 0.5f + (P.Y - C.Y) / Cpp); };
+	auto ToScreen = [&](const FVector2f& P) { return FVector2D(Mid.X + (P.X - C.X) / Cpp, Mid.Y + (P.Y - C.Y) / Cpp); };
 	const FBox2f View(FVector2f(C.X - W * 0.5f * Cpp, C.Y - H * 0.5f * Cpp), FVector2f(C.X + W * 0.5f * Cpp, C.Y + H * 0.5f * Cpp));
 
 	const TSharedPtr<const FMRMapData> Map = FMRMapData::Get();
 	if (!Map.IsValid())
 	{
-		Text(TEXT("Loading the map of Greater Manchester..."), W * 0.5f, H * 0.5f, FLinearColor(0.1f, 0.1f, 0.12f), 1.4f, false, true);
+		Text(TEXT("Loading the map of Greater Manchester..."), Mid.X, Mid.Y, FLinearColor(0.1f, 0.1f, 0.12f), 1.4f, false, true);
 		return;
 	}
 
@@ -832,7 +777,12 @@ void AMRHUD::DrawFullMap(AMRPlayerController* PC)
 			float Tw = 0.f, Th = 0.f;
 			GetTextSize(Pl.Name, Tw, Th, Font, Scale * S);
 			if (!Claim(P, Tw * 0.5f, Th * 0.5f)) continue;
-			Text(Pl.Name.ToUpper(), P.X, P.Y - Th * 0.5f, Rank <= 1 ? FLinearColor(0.12f, 0.12f, 0.15f) : FLinearColor(0.3f, 0.3f, 0.35f), Scale, false, true, Font);
+			const FString Name = Pl.Name.ToUpper();
+			GetTextSize(Name, Tw, Th, Font, Scale * S);
+			const float Halo = FMath::Max(1.f, 1.5f * S);
+			for (const FVector2D& Off : { FVector2D(-1, 0), FVector2D(1, 0), FVector2D(0, -1), FVector2D(0, 1) }) // paper-coloured edge, so roads do not cross the letters
+				DrawText(Name, FLinearColor(0.93f, 0.92f, 0.89f, 0.9f), P.X - Tw * 0.5f + Off.X * Halo, P.Y - Th * 0.5f + Off.Y * Halo, Font, Scale * S);
+			DrawText(Name, Rank <= 1 ? FLinearColor(0.05f, 0.05f, 0.07f) : FLinearColor(0.16f, 0.16f, 0.2f), P.X - Tw * 0.5f, P.Y - Th * 0.5f, Font, Scale * S);
 		}
 	}
 	// Street names along the road.
@@ -850,19 +800,6 @@ void AMRHUD::DrawFullMap(AMRPlayerController* PC)
 			DrawText(L.Name, FLinearColor(0.15f, 0.15f, 0.18f), P.X - Tw * 0.5f, P.Y - Th * 0.5f, Font, 0.7f * S);
 		});
 	}
-	// Activity locations are always available on the map, including dedicated-server multiplayer.
-	auto Venue = [&](const FVector2D& World, const TCHAR* Name, const FLinearColor& Colour, const TCHAR* Glyph)
-	{
-		const FVector2D P = ToScreen(FVector2f(World));
-		if (P.X < -80.f || P.X > W + 80.f || P.Y < -80.f || P.Y > H + 80.f) return;
-		DrawRect(FLinearColor(0.02f,0.03f,0.05f,0.86f), P.X - 42.f*S, P.Y - 42.f*S, 84.f*S, 30.f*S);
-		DrawRect(Colour, P.X - 36.f*S, P.Y - 36.f*S, 24.f*S, 24.f*S);
-		Text(Glyph, P.X - 30.f*S, P.Y - 34.f*S, FLinearColor::White, 0.9f*S, false, true);
-		Text(Name, P.X - 4.f*S, P.Y - 34.f*S, Colour, 0.7f*S, false, false);
-	};
-	Venue(FVector2D(-3059200.f,-268800.f), TEXT("RACE TRACK"), UI::Route, TEXT("R"));
-	Venue(FVector2D(2163200.f,-755200.f), TEXT("DIRT PARK"), FLinearColor(0.68f,0.38f,0.12f), TEXT("D"));
-
 	// Waypoint route: a blue line along the roads from where you are, with a white edge so it reads over any road colour.
 	if (PC->HasWaypoint())
 	{
@@ -878,7 +815,7 @@ void AMRHUD::DrawFullMap(AMRPlayerController* PC)
 				for (int32 i = PC->GetRouteProgressSeg() + 1; i < R.Num(); ++i)
 				{
 					const FVector2D P = ToScreen(R[i]);
-					const bool bOff = (Prev.X < -Margin && P.X < -Margin) || (Prev.X > W + Margin && P.X > W + Margin) || (Prev.Y < -Margin && P.Y < -Margin) || (Prev.Y > H + Margin && P.Y > H + Margin);
+					const bool bOff = (Prev.X < O.X - Margin && P.X < O.X - Margin) || (Prev.X > O.X + W + Margin && P.X > O.X + W + Margin) || (Prev.Y < O.Y - Margin && P.Y < O.Y - Margin) || (Prev.Y > O.Y + H + Margin && P.Y > O.Y + H + Margin);
 					if (!bOff) DrawLine(Prev.X, Prev.Y, P.X, P.Y, Col, Wd);
 					Prev = P;
 				}
@@ -895,14 +832,14 @@ void AMRHUD::DrawFullMap(AMRPlayerController* PC)
 		for(const auto& Stop:MRService::Stops)
 		{
 			const FVector2D Pin=ToScreen(FVector2f(Stop.Location));
-			if(Pin.X<14*S || Pin.X>W-14*S || Pin.Y<45*S || Pin.Y>H-55*S) continue;
+			if(Pin.X<O.X+14*S || Pin.X>O.X+W-14*S || Pin.Y<O.Y+45*S || Pin.Y>O.Y+H-55*S) continue;
 			DrawRect(FLinearColor(.02f,.24f,.19f),Pin.X-10*S,Pin.Y-10*S,20*S,20*S);
 			Text(TEXT("G"),Pin.X,Pin.Y-9*S,FLinearColor::White,.8f,false,true);
 		}
 	}
 	// Crosshair: Enter / X drops the waypoint here.
-	DrawLine(W * 0.5f - 10.f * S, H * 0.5f, W * 0.5f + 10.f * S, H * 0.5f, FLinearColor(0.1f, 0.1f, 0.1f, 0.7f), 1.5f);
-	DrawLine(W * 0.5f, H * 0.5f - 10.f * S, W * 0.5f, H * 0.5f + 10.f * S, FLinearColor(0.1f, 0.1f, 0.1f, 0.7f), 1.5f);
+	DrawLine(Mid.X - 10.f * S, Mid.Y, Mid.X + 10.f * S, Mid.Y, FLinearColor(0.1f, 0.1f, 0.1f, 0.7f), 1.5f);
+	DrawLine(Mid.X, Mid.Y - 10.f * S, Mid.X, Mid.Y + 10.f * S, FLinearColor(0.1f, 0.1f, 0.1f, 0.7f), 1.5f);
 
 	// Riders: you (arrow) and everyone else (dots with names).
 	for (TActorIterator<AMRRideVehicle> It(GetWorld()); It; ++It)
@@ -941,6 +878,40 @@ void AMRHUD::DrawFullMap(AMRPlayerController* PC)
 			Text(Rider.Name, P.X, P.Y+8*S, FLinearColor(0.1f, 0.2f, 0.6f), 0.75f, false, true);
 		}
 	}
+	// Scale bar: a round distance about 150 px long.
+	{
+		const float Target = 150.f * S * Mpp;
+		const float Steps[] = { 10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000, 50000 };
+		float Len = Steps[0];
+		for (const float St : Steps) if (St <= Target) Len = St;
+		const float Px = Len / Mpp;
+		const float X0 = O.X + 30.f * S, Y0 = O.Y + H - 50.f * S;
+		DrawRect(FLinearColor(0.1f, 0.1f, 0.1f), X0, Y0, Px, 4.f * S);
+		Text(Len >= 1000.f ? FString::Printf(TEXT("%.0f km"), Len / 1000.f) : FString::Printf(TEXT("%.0f m"), Len), X0 + Px + 10.f * S, Y0 - 10.f * S, FLinearColor(0.1f, 0.1f, 0.1f), 0.9f);
+	}
+}
+
+void AMRHUD::DrawFullMap(AMRPlayerController* PC)
+{
+	const float W = Canvas->ClipX, H = Canvas->ClipY;
+	const FVector2D C = PC->GetMapCentre();
+	const float Cpp = PC->GetMapCmPerPixel();
+	DrawMapArea(PC, FBox2D(FVector2D(0, 0), FVector2D(W, H)), C, Cpp);
+	if (!FMRMapData::Get().IsValid()) return;
+	auto ToScreen = [&](const FVector2f& P) { return FVector2D(W * 0.5f + (P.X - C.X) / Cpp, H * 0.5f + (P.Y - C.Y) / Cpp); };
+	// Activity locations are always available on the map, including dedicated-server multiplayer.
+	auto Venue = [&](const FVector2D& World, const TCHAR* Name, const FLinearColor& Colour, const TCHAR* Glyph)
+	{
+		const FVector2D P = ToScreen(FVector2f(World));
+		if (P.X < -80.f || P.X > W + 80.f || P.Y < -80.f || P.Y > H + 80.f) return;
+		DrawRect(FLinearColor(0.02f,0.03f,0.05f,0.86f), P.X - 42.f*S, P.Y - 42.f*S, 84.f*S, 30.f*S);
+		DrawRect(Colour, P.X - 36.f*S, P.Y - 36.f*S, 24.f*S, 24.f*S);
+		Text(Glyph, P.X - 30.f*S, P.Y - 34.f*S, FLinearColor::White, 0.9f*S, false, true);
+		Text(Name, P.X - 4.f*S, P.Y - 34.f*S, Colour, 0.7f*S, false, false);
+	};
+	Venue(FVector2D(-3059200.f,-268800.f), TEXT("RACE TRACK"), UI::Route, TEXT("R"));
+	Venue(FVector2D(2163200.f,-755200.f), TEXT("DIRT PARK"), FLinearColor(0.68f,0.38f,0.12f), TEXT("D"));
+
 	// Frame: title, where you are, scale bar, north arrow, controls.
 	Panel(0, 0, W, 70.f * S, FLinearColor(0.02f, 0.025f, 0.03f, 0.85f));
 	Text(TEXT("GREATER MANCHESTER"), 30.f * S, 16.f * S, UI::Accent, 1.5f);
@@ -950,17 +921,6 @@ void AMRHUD::DrawFullMap(AMRPlayerController* PC)
 		for (TActorIterator<AMRGeoWorld> It(GetWorld()); It; ++It) Near = It->GetNearestPlaceName(Me->GetActorLocation());
 		const MRGeo::FLatLon LL = MRGeo::ToLatLon(MRGeo::UnrealToLocal(Me->GetActorLocation().X, Me->GetActorLocation().Y));
 		Text(FString::Printf(TEXT("You are near %s   %.5f N  %.5f W"), Near.IsEmpty() ? TEXT("Manchester") : *Near, LL.Lat, -LL.Lon), W - 30.f * S, 22.f * S, UI::White, 0.95f, true);
-	}
-	// Scale bar: a round distance about 150 px long.
-	{
-		const float Target = 150.f * S * Mpp;
-		const float Steps[] = { 10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000, 50000 };
-		float Len = Steps[0];
-		for (const float St : Steps) if (St <= Target) Len = St;
-		const float Px = Len / Mpp;
-		const float X0 = 30.f * S, Y0 = H - 50.f * S;
-		DrawRect(FLinearColor(0.1f, 0.1f, 0.1f), X0, Y0, Px, 4.f * S);
-		Text(Len >= 1000.f ? FString::Printf(TEXT("%.0f km"), Len / 1000.f) : FString::Printf(TEXT("%.0f m"), Len), X0 + Px + 10.f * S, Y0 - 10.f * S, FLinearColor(0.1f, 0.1f, 0.1f), 0.9f);
 	}
 	Text(TEXT("N ^"), W - 50.f * S, 90.f * S, FLinearColor(0.1f, 0.1f, 0.1f), 1.1f, false, true);
 	if (PC->HasWaypoint())

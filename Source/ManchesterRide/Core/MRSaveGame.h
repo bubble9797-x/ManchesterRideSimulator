@@ -201,6 +201,8 @@ public:
 	UPROPERTY() float RainVolume=.55f;
 	UPROPERTY() int32 WeatherDetail=2;
 	UPROPERTY() bool bRainStreaks=true;
+	UPROPERTY() int32 MenuTextSize=100;    // percent
+	UPROPERTY() bool bMenuMotion=true;
 	UPROPERTY() bool bPhoneLight=false;
 	UPROPERTY() bool bPhoneBlur=true;      // soften the street behind the phone
 	UPROPERTY() int32 LightningFlash=1;    // 0 off, 1 soft, 2 bright

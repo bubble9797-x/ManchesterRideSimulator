@@ -2232,6 +2232,15 @@ void AMRRideVehicle::SetCameraMode(EMRCameraMode Mode)
 	FirstPersonCamera->SetActive(bFirst);
 	ThirdPersonCamera->SetActive(!bFirst);
 	LookOffset = FRotator::ZeroRotator;
+	if (Mode != EMRCameraMode::GaragePreview) SetPreview(0);
+}
+
+void AMRRideVehicle::SetPreview(int32 Style)
+{
+	if (Style != PreviewStyle) PreviewTurn = FRotator::ZeroRotator;
+	PreviewStyle = Style;
+	const bool bHideRider = Style == 1 && !bOnFoot;
+	for (USceneComponent* Seg : RiderSegs) if (Seg) Seg->SetHiddenInGame(bHideRider, true);
 }
 
 void AMRRideVehicle::UpdateCamera(float DeltaSeconds)
@@ -2282,10 +2291,22 @@ void AMRRideVehicle::UpdateCamera(float DeltaSeconds)
 	}
 	if (CameraMode == EMRCameraMode::GaragePreview)
 	{
-		GarageOrbitYaw = FRotator::NormalizeAxis(GarageOrbitYaw + DeltaSeconds * 20.f);
-		CameraBoom->SetRelativeRotation(FRotator(-15.f, GarageOrbitYaw + LookOffset.Yaw, 0.f));
-		CameraBoom->TargetArmLength = IsMotorised(Params.Category) ? 330.f : 260.f;
-		ThirdPersonCamera->SetFieldOfView(70.f);
+		static const float Yaws[] = { 128.f, 112.f, 152.f, 52.f, -126.f };
+		const bool bMotor = IsMotorised(Params.Category);
+		const bool bClose = PreviewStyle == 2;
+		const float Height = bClose ? RiderDims.Height * (bOnFoot ? .82f : .72f) : PreviewStyle == 1 ? 58.f : 84.f;
+		const float Arm = bClose ? 235.f : bMotor ? (PreviewStyle == 1 ? 480.f : 540.f) : (PreviewStyle == 1 ? 400.f : 470.f);
+		// The designs are 16:9 with a 45 degree view. Wider screens see more at the sides, not a closer bike.
+		FVector2D View(16, 9);
+		if (GEngine && GEngine->GameViewport) GEngine->GameViewport->GetViewportSize(View);
+		const float HalfWidth = FMath::Tan(FMath::DegreesToRadians(22.5f)) * FMath::Max(1.f, float(View.X / FMath::Max(1., View.Y)) / (16.f / 9.f));
+		CameraBoom->SetRelativeLocation(FVector(0.f, 0.f, Height - ContactToCenterUpCm));
+		CameraBoom->SetRelativeRotation(FRotator(-7.f, Yaws[FMath::Clamp(PreviewStyle, 0, 4)], 0.f) + PreviewTurn);
+		CameraBoom->TargetArmLength = Arm;
+		CameraBoom->SocketOffset = FVector(0.f, -.37f * Arm * HalfWidth, 0.f); // the bike sits at 69% of the width, clear of the menu
+		CameraBoom->CameraRotationLagSpeed = 9.f;
+		ThirdPersonCamera->SetRelativeRotation(FRotator::ZeroRotator);
+		ThirdPersonCamera->SetFieldOfView(FMath::RadiansToDegrees(2.f * FMath::Atan(HalfWidth)));
 		return;
 	}
 

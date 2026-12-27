@@ -85,7 +85,8 @@ void AMRPlayerController::TickLocalSystems(float Dt)
 	}
 	TickRadio(Dt);
 	if (auto* Env=AMRWorldEnvironment::Get(this); Env && P)
-		Env->SetLocalView(P->LightningFlash,P->CameraEffects,Screen==EMRMenuScreen::Phone && P->bPhoneBlur);
+		Env->SetLocalView(P->LightningFlash,P->CameraEffects,Screen==EMRMenuScreen::Phone && P->bPhoneBlur,
+			P->GraphicsPreset>0 && (Screen==EMRMenuScreen::Settings || Screen==EMRMenuScreen::Controls || Screen==EMRMenuScreen::Trainer || Screen==EMRMenuScreen::Codes || Screen==EMRMenuScreen::Credits));
 	if (!V || !P || !CanPlaySolo())
 	{
 		if (bTrainerDirty) ResetTrainer();
@@ -384,7 +385,7 @@ void AMRPlayerController::BuildLocalMenu()
 	auto Slider=[&](FString Name,float& Property,float Low,float High,float Step)
 	{
 		float* Ptr=&Property;
-		Row(Name,FString::Printf(TEXT("< %.2f >"),Property),{},[this,Ptr,Low,High,Step](int D){
+		Row(Name,(Screen==EMRMenuScreen::Phone?FString::Printf(TEXT("< %.2f >"),Property):FString::Printf(TEXT("%.2f"),Property)),{},[this,Ptr,Low,High,Step](int D){
 			*Ptr=FMath::Clamp(*Ptr+D*Step,Low,High);
 			if (Screen==EMRMenuScreen::Trainer) bTrainerDirty=true;
 		});
@@ -464,12 +465,12 @@ void AMRPlayerController::BuildLocalMenu()
 	#if SINGLE_PLAYER_OFFLINE
 	if (Screen==EMRMenuScreen::Codes)
 	{
-		Title=FText::FromString(TEXT("TRAINER   /   CODE PHRASES"));
+		Title=FText::FromString(TEXT("Cheat codes"));
 		Row(TEXT("Restore default codes"),TEXT("Reset all"),[P](){P->SoloCodes.Reset();});
 		for (auto* Code:Commands) P->SoloCodes.FindOrAdd(Code);
 		for (auto* Code:Commands)
 		{
-			Row(Code,Code,[](){});
+			Row(Code,Code,[this](){MoveSelection(1);});
 			auto& Item=Items.Last();
 			Item.EditText=P->SoloCodes.Find(Code);
 			Item.MaxLen=16;
@@ -479,7 +480,7 @@ void AMRPlayerController::BuildLocalMenu()
 	}
 #endif
 	const bool Trainer=Screen==EMRMenuScreen::Trainer;
-	Title=FText::FromString(Trainer?TEXT("OFFLINE   /   TRAINER"):TEXT("SERVICE   /   CONDITION"));
+	Title=FText::FromString(Trainer?TEXT("Offline trainer"):TEXT("Condition & repairs"));
 	auto Repair=[this,P,Id](){P->RepairBike(Id);SaveProfile();LocalNotice(TEXT("Vehicle repaired"));};
 	auto Heal=[this,P](){P->ResetCondition(); SaveProfile(); LocalNotice(TEXT("Recovered"));};
 	auto Clean=[this,P](){P->ClothingDirt=0; SaveProfile(); LocalNotice(TEXT("Clothing cleaned"));};
@@ -521,7 +522,7 @@ void AMRPlayerController::BuildLocalMenu()
 		else
 			Row(TEXT("Route to garage (G)"),FString::Printf(TEXT("%s / %.0f m"),Stop.Street,DistanceCm*.01),
 				[this,Target=Stop.Location](){SetWaypoint(Target);CloseMenu();});
-		const FVector2D Centres[]={{127000,186000},{48500,229000},{-55500,262000}};
+		const auto& Centres=MRService::Clinics;
 		int Nearest=0;
 		for(int I=1;I<3;++I) if(FVector2D::Distance(Here,Centres[I])<FVector2D::Distance(Here,Centres[Nearest])) Nearest=I;
 		const FVector2D Facility=Centres[Nearest];
@@ -619,9 +620,9 @@ void AMRPlayerController::BuildLocalMenu()
 		if (Unknown) Row(TEXT("Undiscovered landmarks"),FString::Printf(TEXT("%d to find, ride near them"),Unknown));
 	}
 	Row(TEXT("World & damage"),TEXT("Density / recovery"),[this](){OpenMenu(EMRMenuScreen::Condition);});
-	FString Hints=TEXT("Solo");
-	for (auto* Default:Commands) Hints+=TEXT("   ")+Phrase(P,Default);
-	Footer=FText::FromString(Hints.Left(85));
+	FString Phrases=TEXT("Codes to type while riding:");
+	for (auto* Default:Commands) Phrases+=TEXT("  ")+Phrase(P,Default);
+	Footer=FText::FromString(Phrases.Left(160));
 #endif
 }
 
@@ -907,8 +908,9 @@ void AMRPlayerController::CheckOfflineSystems()
 		{
 		case 591:
 		{
-			// Open it the way a controller player does, from the main menu.
+			// Open it the way a controller player does, from the More page.
 			OpenMenu(EMRMenuScreen::Main);
+			OpenMenu(EMRMenuScreen::More);
 			const auto* Row_=Items.FindByPredicate([](const FMRMenuItem& Item){return Item.Label.ToString()==TEXT("Smartphone");});
 			const auto Confirm=Row_?Row_->OnConfirm:TFunction<void()>();
 			if(Confirm) Confirm();
@@ -1113,8 +1115,8 @@ void AMRPlayerController::CheckOfflineSystems()
 		SetSoloDrive(false);
 		Check(!Arena && !DriveSave && (!Gone.IsValid() || Gone->IsActorBeingDestroyed()) && !Input->HasMappingContext(Keys->CombatContext) &&
 			!DriveAssist.FullCharge && UGameplayStatics::GetGlobalTimeDilation(this)==1.f,TEXT("leaving drive by removes everything"));
-		const auto* Kept=Cast<UMRDriveBySave>(UGameplayStatics::LoadGameFromSlot(UMRDriveBySave::SlotName,0));
-		Check(Kept && Kept->BestScore==750 && Kept->Career==750 && P->BestTrickScore==RidingBest,TEXT("drive by progress is separate"));
+		const auto* SavedDrive=Cast<UMRDriveBySave>(UGameplayStatics::LoadGameFromSlot(UMRDriveBySave::SlotName,0));
+		Check(SavedDrive && SavedDrive->BestScore==750 && SavedDrive->Career==750 && P->BestTrickScore==RidingBest,TEXT("drive by progress is separate"));
 		OpenMenu(EMRMenuScreen::Trainer);
 		Check(Listed && !Combat(),TEXT("combat trainer rows only in drive by"));
 		CloseMenu();

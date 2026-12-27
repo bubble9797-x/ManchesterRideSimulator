@@ -37,6 +37,8 @@ enum class EMRMenuScreen : uint8
 	ServerLogin,
 	ServerRegister,
 	Trainer, Phone, Condition, Codes,
+	Map, More, Customise, Designs, Voice, RideOuts,
+	Friends, AddFriend, Riders,
 };
 
 /** One row in the canvas menu (drawn by AMRHUD). Left/Right adjust, Confirm activates. */
@@ -50,6 +52,30 @@ struct FMRMenuItem
 	FString* EditText = nullptr; // set: a text box you type into while it's selected
 	bool bPassword = false;
 	int32 MaxLen = 64;
+	TFunction<void()> OnEdit;    // after the text in EditText changes
+	// Presentation only
+	FString Icon;
+	FString Help;                // one sentence shown while the row is selected
+	FString Extra;               // second column (controller binding) or a small tag beside the label
+	bool bKeys = false;          // Value and Extra are key caps
+	bool bRule = false;          // a dividing line above
+	bool bHeading = false;
+	bool bOpens = false;         // leads to another page
+	TOptional<FVector2D> Point;  // shown on the map page
+	FString PointName;
+	bool bPinned = false;        // the map label shows even when the row is not selected
+	TArray<FLinearColor> Swatches;
+	int32 Swatch = -1;
+	TFunction<void(int32)> OnSwatch;
+};
+
+/** A shortcut shown in the menu footer. It works by key, by button and by click. */
+struct FMRMenuHint
+{
+	FKey Key, Pad;
+	FString Label;
+	TFunction<void()> Run;       // empty: explanation only
+	FString Icon;                // instead of a key cap
 };
 
 class UMRServerClient;
@@ -88,6 +114,23 @@ public:
 	FText GetMenuFooter() const { return Footer; }
 	bool IsAwaitingKey() const { return bAwaitingKey; }
 	bool IsPlayerListHeld() const { return bPlayerListHeld; }
+	const TArray<FString>& GetMenuTabs() const { return TabNames; }
+	int32 GetMenuTab() const { return Tabs.FindRef(Screen); }
+	const TArray<FMRMenuHint>& GetMenuHints() const { return Hints; }
+	const FString& GetMenuStatus() const { return StatusText; }
+	const FString& GetMenuStatusIcon() const { return StatusIcon; }
+	const FString& GetConfirmHint() const { return ConfirmHint; }
+	const FString& GetBackHint() const { return BackHint; }
+	bool IsMenuPad() const { return bMenuPad; }
+	/** The row whose colours are offered as swatches, or -1. */
+	int32 SwatchRow() const;
+	/** How far a page with nothing to select has been scrolled, in design units. */
+	float NoteScroll = 0.f;
+	FVector2D GetHubCentre() const { return HubCentre; }
+	float GetHubCmPerPixel() const { return HubCmPerPixel; }
+	/** Pages that show the bike or rider beside the menu. */
+	static bool IsPreviewScreen(EMRMenuScreen S);
+	static bool IsNetworkScreen(EMRMenuScreen S);
 
 	// ---- Typing: chat (T / Enter / '/') and the login screen's text boxes ----
 	/** A typed character from UMRViewportClient. True if it was used. */
@@ -208,6 +251,7 @@ private:
 	void CheckOfflineSystems();
 	void CheckLocalRelay();
 	void CheckCityTraffic();
+	void CheckMenus();
 	int32 CheckPhase=0;
 	bool bCheckSettled=false;
 	void TickLocalSystems(float Dt);
@@ -282,8 +326,14 @@ private:
 	void UpdateRidingInput(float DeltaTime);
 	void ApplyProfileToVehicle();
 	void RebuildMenu();
-	template <typename FAddFn, typename FInfoFn, typename FGoFn> void BuildServerMenu(FAddFn& Add, FInfoFn& Info, FGoFn& Go);
 	void MoveSelection(int32 Dir);
+	void SelectTab(int32 Index);
+	void EditedText();
+	bool MenuPointer(const FKey& K, EInputEvent Event);
+	void TickMenu(float DeltaTime);
+	void LeaveRider(bool bKeep);
+	void BeginRebind(FName Action);
+	bool FinishRebind(const FKey& Key);
 	void ApplyCustomisation(bool bRespawnVehicle);
 	void SaveProfile();
 
@@ -291,13 +341,28 @@ private:
 	TArray<EMRMenuScreen> ScreenStack;
 	TArray<FMRMenuItem> Items;
 	FText Title, Footer;
+	TArray<FString> TabNames;
+	TMap<EMRMenuScreen, int32> Tabs, Kept; // open tab and last selected row of each page
+	TArray<FMRMenuHint> Hints;
+	FString StatusText, StatusIcon, ConfirmHint, BackHint, RebindError;
+	bool bMenuPad = false, bMenuReturning = false;
+	int32 WorldPick = -1, ServicePick = -1, ClinicPick = 0;
+	double ResetArmed = 0;
+	// Map page and preview dragging
+	FVector2D HubCentre = FVector2D::ZeroVector, PointerAt = FVector2D::ZeroVector, PointerFrom = FVector2D::ZeroVector;
+	float HubCmPerPixel = 0.f;
+	bool bPointerHeld = false, bPointerMap = false, bPointerMoved = false;
+	// The rider as it was when the editor opened, for cancelling
+	bool bRiderOpen = false;
+	FMRRiderLook RiderBefore;
+	FLinearColor JacketBefore, HelmetBefore;
 	int32 Selected = 0;
 	bool bAwaitingKey = false;
 	FName RebindAction;
 	bool bPlayerListHeld = false;
 
 	FString JoinAddressDraft;
-	FString JoinPasswordDraft;
+	FString JoinPasswordDraft, AllowDraft;
 
 	bool bChatOpen = false;
 	FString ChatDraft;
