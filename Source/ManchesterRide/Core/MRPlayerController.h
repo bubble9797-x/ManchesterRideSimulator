@@ -255,6 +255,9 @@ private:
 	// Drive By (MRSoloDrive.cpp). Arena and DriveSave exist only while the mode is on.
 	void BankDriveRun();
 	void SetDriveSlow(bool Slow);
+	void RunPerfCapture();
+	void OpenPhone();
+	UPROPERTY(Transient) TObjectPtr<ACameraActor> PerfCamera;
 	UPROPERTY(Transient) TObjectPtr<AMRDriveByArena> Arena;
 	UPROPERTY(Transient) TObjectPtr<UMRDriveBySave> DriveSave;
 	MRDrive::FSettings DriveAssist;

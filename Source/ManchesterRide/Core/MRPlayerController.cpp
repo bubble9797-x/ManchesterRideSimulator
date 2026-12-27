@@ -575,6 +575,10 @@ void AMRPlayerController::PlayerTick(float DeltaTime)
 	else if (FParse::Param(FCommandLine::Get(),TEXT("MRRelayCheck")) && FParse::Param(FCommandLine::Get(),TEXT("NoMenu"))
 		&& V && GetWorld()->GetTimeSeconds()>3.f)
 		CheckLocalRelay();
+#if CSV_PROFILER
+	else if (int32 Preset=0; FParse::Value(FCommandLine::Get(),TEXT("MRPerf="),Preset) && FParse::Param(FCommandLine::Get(),TEXT("NoMenu")) &&
+		FCString::Strifind(FCommandLine::Get(),TEXT("-UserDir="))) RunPerfCapture();
+#endif
 	else if (FParse::Param(FCommandLine::Get(),TEXT("MRCityCheck")) && FParse::Param(FCommandLine::Get(),TEXT("NoMenu")) &&
 		FString(FCommandLine::Get()).Contains(TEXT("-UserDir=")) && V && GetWorld()->GetTimeSeconds()>3.f)
 		CheckCityTraffic();
@@ -1407,6 +1411,7 @@ void AMRPlayerController::RebuildMenu()
 		}
 		if (CanPlaySolo())
 		{
+			Add(FText::FromString(TEXT("Smartphone")),FText::GetEmpty(),[this]() { CloseMenu(); OpenPhone(); });
 			Add(FText::FromString(TEXT("Rider condition & repairs")),FText::GetEmpty(),Go(EMRMenuScreen::Condition));
 #if SINGLE_PLAYER_OFFLINE
 			Add(FText::FromString(TEXT("Offline trainer")),FText::GetEmpty(),Go(EMRMenuScreen::Trainer));

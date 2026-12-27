@@ -182,7 +182,8 @@ procedural meshes with instanced modular UK building kits and landmark models.
 ## 7. Input
 
 Enhanced Input actions and contexts are created in `UMRInputConfig`. There are two
-contexts, riding and menu, swapped when the menu opens. All single-key actions are
+contexts, riding and menu, swapped when the menu opens. A third, combat, sits above
+riding only while Drive By is on. All single-key actions are
 rebindable separately for keyboard and gamepad (Settings → Controls, or
 `MRBind`). Overrides are stored in the save game. Steering has a progressive curve
 plus ramping for keyboard input; sensitivities are configurable. Vibration uses

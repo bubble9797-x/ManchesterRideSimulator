@@ -93,12 +93,12 @@ bool AMRRideVehicle::CheckPanelRepair()
 	LocalRide.Fx=1;
 	UpdatePanelDamage();
 	UpdateDamageEffects(.1f);
-	const bool Damaged=Clean.Num()>0 && Clean!=Read() && DamageMist && DamageMist->IsVisible() &&
+	const bool Damaged=Clean.Num()>0 && LooseParts()>0 && Clean!=Read() && DamageMist && DamageMist->IsVisible() &&
 		DamageMist->GetNumSections()==1 && DamageMist->GetProcMeshSection(0)->ProcVertexBuffer.Num()==108;
 	LocalRide.Parts={};
 	UpdatePanelDamage();
 	UpdateDamageEffects(.1f);
-	const bool Repaired=Clean==Read() && DamageMist && !DamageMist->IsVisible();
+	const bool Repaired=Clean==Read() && LooseParts()==0 && DamageMist && !DamageMist->IsVisible();
 	VehicleId=Previous;
 	ApplyVehicleConfig();
 	return Damaged && Repaired;

@@ -24,7 +24,10 @@ while(!$listen.HasExited -and $timer.Elapsed.TotalSeconds -lt 90) {
 if($listen.HasExited -or $timer.Elapsed.TotalSeconds -ge 90){throw "Listen host unavailable. See $dir/host.log"}
 $endpoint=Get-NetUDPEndpoint -OwningProcess $listen.Id -LocalPort $Port
 if($endpoint.LocalAddress -ne '127.0.0.1'){throw 'Expected loopback binding'}
-$peer=Start-RideInstance 'peer' "127.0.0.1:$Port" 16
+# The game adds its protocol version to every join; a bare address is refused by design.
+$ini=Select-String -Path "$root/Config/DefaultGame.ini" -Pattern '^ProtocolVersion=(\d+)$'
+if(!$ini){throw 'Protocol version not found in DefaultGame.ini'}
+$peer=Start-RideInstance 'peer' "127.0.0.1:$Port`?ver=$($ini.Matches[0].Groups[1].Value)" 16
 if(!$peer.WaitForExit(100000) -or !$listen.WaitForExit(100000)){throw 'Native session timed out'}
 if($peer.ExitCode -or $listen.ExitCode){throw 'Native instance failed'}
 $spawns=@(Select-String -Path "$dir/host.log" -Pattern 'Spawning player ')

@@ -4,6 +4,7 @@
 #include "Vehicles/MRRideVehicle.h"
 #include "World/MRTramRoute.h"
 #include "World/MRSignals.h"
+#include "World/MRWorldEnvironment.h"
 #include "Core/MRPlayerController.h"
 #include "Core/MRSaveGame.h"
 #include "Components/InstancedStaticMeshComponent.h"
@@ -28,6 +29,7 @@ struct FMRCityPool
 		bool OnRoad=false;
 		float Along2=0;           // walkers: distance walked across the road
 		float Side=1, Lateral=0;  // walkers: pavement (1 = left of travel) and position across the road
+		float Dodge=0, Startled=0; // walkers: step out of a rider's way (+ = away from the road), seconds left
 		MRCity::FApproach Junction;
 		FVector Pos=FVector::ZeroVector, Forward=FVector::ForwardVector;
 	};
@@ -46,9 +48,12 @@ struct FMRCityPool
 	TSharedPtr<const FMRSignals> Signals;
 	double Now=0;
 	FVector Rider=FVector::ZeroVector, RiderVelocity=FVector::ZeroVector;
+	bool RiderDown=false;     // crashed: people nearby stop and look
+	float Rain=0;             // 0..1: umbrellas and brisker walking
 	AMRGeoWorld::FCityStats Stats;
 	FRandomStream Random{583};
 	TMap<int32,int32> BusSides;
+	TArray<TArray<FVector2D>> Platforms;
 	void LoadLanes(const FMRRouteGraph& Graph)
 	{
 		FString Text;
@@ -70,6 +75,60 @@ struct FMRCityPool
 				BusSides.Add(V[0],V[1]);
 		}
 		UE_LOG(LogTemp,Display,TEXT("Transit reservations loaded: %d"),BusSides.Num());
+	}
+	void LoadPlatforms()
+	{
+		FString Text;
+		TSharedPtr<FJsonObject> Data;
+		const TArray<TSharedPtr<FJsonValue>>* Stops=nullptr;
+		if (!FFileHelper::LoadFileToString(Text,*FPaths::Combine(AMRGeoWorld::GeoDataDir(),TEXT("transit.json"))) ||
+			!FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Text),Data) || !Data ||
+			!Data->TryGetArrayField(TEXT("platforms"),Stops)) return;
+		for (const auto& Stop:*Stops)
+		{
+			const TSharedPtr<FJsonObject>* Obj=nullptr;
+			const TArray<TSharedPtr<FJsonValue>>* Ring=nullptr;
+			if (!Stop->TryGetObject(Obj) || !(*Obj)->TryGetArrayField(TEXT("ring"),Ring) || Ring->Num()<3 || Ring->Num()>128) continue;
+			TArray<FVector2D> P;
+			for (const auto& V:*Ring)
+			{
+				const TArray<TSharedPtr<FJsonValue>>* XY=nullptr;
+				double X=0,Y=0;
+				if (V->TryGetArray(XY) && XY->Num()==2 && (*XY)[0]->TryGetNumber(X) && (*XY)[1]->TryGetNumber(Y)) P.Emplace(X,Y);
+			}
+			if (P.Num()==Ring->Num()) Platforms.Add(MoveTemp(P));
+		}
+	}
+	/** People waiting on tram platforms. While a tram stands alongside, half of them have boarded. */
+	int32 WaitingPassengers(AMRGeoWorld* World,const FVector& View,int32 Percent)
+	{
+		int32 Shown=0;
+		for (const auto& Ring:Platforms)
+		{
+			FVector2D C(0,0);
+			for (const auto& P:Ring) C+=P/Ring.Num();
+			if (FVector2D::DistSquared(C,FVector2D(View))>FMath::Square(15000.)) continue;
+			const bool Boarding=TramSections.ContainsByPredicate([&](const FVector& Tram){return FVector2D::Distance(FVector2D(Tram),C)<900;});
+			const int32 People=FMath::DivideAndRoundUp((Boarding?4:9)*Percent,100);
+			for (int32 I=0;I<People;++I)
+			{
+				// Spread along the ring, well inside the edge line.
+				const double At=I*double(Ring.Num())/9.;
+				const int32 K=int32(At);
+				const FVector2D P=FMath::Lerp(FMath::Lerp(Ring[K%Ring.Num()],Ring[(K+1)%Ring.Num()],At-K),C,.45+.06*(I%4));
+				float Ground=0;
+				if (!World->GetGroundHeight(P.X,P.Y,Ground)) continue;
+				FAgent A;
+				A.Code=I*2; A.Model=I%4;
+				A.Pos=FVector(P,Ground+57);
+				if (!World->IsGroundReadyAt(A.Pos)) continue;
+				A.Forward=FRotator(0,I*77.+12*FMath::Sin(Now*.2+I),0).Vector();
+				A.Far=FVector::DistSquared(A.Pos,View)>FMath::Square(9000.);
+				Draw(A,true);
+				++Shown;
+			}
+		}
+		return Shown;
 	}
 	bool Lane(const FMRRouteGraph& G,int32 Code,bool Bus,float& Offset) const
 	{
@@ -123,13 +182,22 @@ struct FMRCityPool
 			const double Bob=FMath::Abs(Swing)*3;
 			Part(2+A.Model,{0,0,110+Bob},{31,46,67});
 			Part(9,{2,0,158+Bob},{25,24,30});
+			// About two in three people carry an umbrella; which ones depends on where they started.
+			if (Rain>.15f && (A.Code/2+A.Model)%3)
+			{
+				Part(2+(A.Code/2+A.Model*2)%4,{8,0,212+Bob},{104,104,5});
+				Part(2+(A.Code/2+A.Model*2)%4,{8,0,217+Bob},{66,66,5});
+				if (!A.Far) Part(0,{8,0,170+Bob},{3,3,84});
+			}
 			if (A.Far) { Part(0,{0,0,40},{19,35,80}); return; }
 			for (int Side : {-1,1})
 			{
 				const double Angle=Side*Swing;
 				Part(0,{Angle*14,Side*11.,40},{17,17,80},FRotator(Angle*20,0,0).Quaternion());
 				Part(0,{Angle*27+6,Side*11.,6},{27,17,11});
-				Part(2+A.Model,{-Angle*12,Side*28.,108+Bob},{14,13,63},FRotator(-Angle*22,0,0).Quaternion());
+				// Startled people throw their arms up.
+				if (A.Startled>0) Part(2+A.Model,{16,Side*27.,148},{14,13,58},FRotator(35,0,0).Quaternion());
+				else Part(2+A.Model,{-Angle*12,Side*28.,108+Bob},{14,13,63},FRotator(-Angle*22,0,0).Quaternion());
 			}
 			return;
 		}
@@ -286,7 +354,7 @@ struct FMRCityPool
 	void ObeySignals(const FMRRouteGraph& G,FAgent& A)
 	{
 		if (!Signals) return;
-		float Base=0;
+		float Base=0, BlockedBox=-1;
 		int32 Code=A.Code;
 		float S=AlongRoad(G,A);
 		for (int Road=0;Road<4 && Code>=0;++Road)
@@ -299,10 +367,13 @@ struct FMRCityPool
 				const auto& Stop=Signals->Stops[It.Value()];
 				if (Stop.bForward!=Forward) continue;
 				const float D=Gap(Stop.S);
+				// Keep the junction clear: on green, wait at the line while the road beyond is full.
+				if (D>0 && D<1500 && D>A.Speed*A.Speed/1300.f && Road<3 && A.Next[Road]>=0) BlockedBox=D;
 				if (D>3500 || !MRCity::MustStop(Stop.Plan().Light(Stop.Phase,Now),D,A.Speed)) continue;
 				// Watch the light every tick. At the slower distant rate a car can pass the whole
 				// stretch between "start braking" and "too late to stop" without looking.
 				A.Think=.05f;
+				BlockedBox=-1;
 				const float Limit=MRCity::ApproachSpeed(D-40,A.Desired);
 				if (Limit<A.Desired) { A.Desired=Limit; A.Held=true; }
 			}
@@ -314,6 +385,21 @@ struct FMRCityPool
 				// Give way unless it is too late to stop comfortably.
 				if (D<A.Speed*A.Speed/1300.f-50) continue;
 				A.Desired=MRCity::ApproachSpeed(D,A.Desired);
+			}
+			if (BlockedBox>=0)
+			{
+				const int32 Exit=A.Next[Road];
+				for (const auto& Other:Cars)
+				{
+					if (&Other==&A || Other.Code!=Exit) continue;
+					const float In=(Exit&1)?AlongRoad(G,Other):G.Edges[Exit/2].Len-AlongRoad(G,Other);
+					if (!MRCity::ExitBlocked(In-Nose(Other),Other.Speed,Nose(A)*2)) continue;
+					A.Desired=MRCity::ApproachSpeed(BlockedBox-40,A.Desired);
+					A.Think=.05f;
+					if (A.Speed<30) ++Stats.BoxWaits;
+					break;
+				}
+				BlockedBox=-1;
 			}
 			Base+=Forward?E.Len-S:S;
 			Code=Road<3?A.Next[Road]:-1;
@@ -440,7 +526,7 @@ struct FMRCityPool
 				PlanAhead(G,A,Walk,false);
 			}
 			const MRCity::FRoad Road{G.Edges[A.Code/2].Flags};
-			const float Cruise=Walk?128.f:Road.Cruise(A.Model==3);
+			const float Cruise=Walk?128.f*(1+.3f*Rain):Road.Cruise(A.Model==3);
 			A.Think-=Elapsed;
 			A.Age+=Elapsed;
 			const int32 WasCode=A.Code;
@@ -509,6 +595,30 @@ struct FMRCityPool
 				ObeySignals(G,A);
 				if (A.Held) {A.Code=-1;continue;}
 			}
+			if (Walk && !Fresh && A.Cross<0)
+			{
+				const FVector2D V(RiderVelocity), Way=V.GetSafeNormal(), D(A.Pos-Rider);
+				const float Off=float(D.X*Way.Y-D.Y*Way.X);
+				const float Step=FMath::Abs(Rider.Z-A.Pos.Z)>300?0.f:MRCity::StepAside(float(D|Way),Off,float(V.Size()));
+				if (Step>0 && A.Startled<=0)
+				{
+					// Away from the rider, but never more than a small step towards the road.
+					const FVector2D Left(A.Forward.Y,-A.Forward.X);
+					const bool Outside=-(D|Left)*A.Side>0;
+					A.Dodge=Outside?-35.f:Step;
+					++Stats.SteppedAside;
+				}
+				if (Step>0) A.Startled=1.1f;
+				else if ((A.Startled-=Elapsed)<=0) { A.Startled=0; A.Dodge=0; }
+				if (RiderDown && D.SizeSquared()<FMath::Square(1400.))
+				{
+					A.Desired=0; A.Waiting=0; A.Think=.05f;
+					A.Forward=FMath::VInterpTo(A.Forward,FVector(-D.GetSafeNormal(),0),Elapsed,5.f).GetSafeNormal();
+					A.Speed=0;
+					Draw(A,true);
+					continue;
+				}
+			}
 			const float Speed=FMath::Min(Cruise,A.Desired);
 			A.Waiting=Speed==0 && !A.Held?A.Waiting+Elapsed:0;
 			if (A.Waiting>9) {A.Code=-1;continue;}
@@ -535,7 +645,7 @@ struct FMRCityPool
 				if (A.Along>=Len || Len<1) {A.Along=FMath::Max(0.f,A.Along-Len);A.Segment=Next;continue;}
 				const FVector2D Dir=D/Len;
 				const MRCity::FRoad SegmentRoad{E.Flags};
-				float Offset=SegmentRoad.Offset(Walk)*A.Side;
+				float Offset=(SegmentRoad.Offset(Walk)+A.Dodge)*A.Side;
 				if (!Walk && !Lane(G,A.Code,A.Model==3,Offset)) break;
 				A.Lateral=Offset;
 				FVector2D XY=P+Dir*A.Along+FVector2D(Dir.Y,-Dir.X)*Offset;
@@ -543,7 +653,7 @@ struct FMRCityPool
 				if (Walk && !Fresh)
 				{
 					const FVector2D Gap=XY-FVector2D(A.Pos);
-					const double Budget=A.Speed*Elapsed;
+					const double Budget=FMath::Max(A.Speed,A.Startled>0?330.f:0.f)*Elapsed;
 					A.Turning=Gap.SizeSquared()>FMath::Square(Budget+.1);
 					if (A.Turning)
 					{
@@ -617,6 +727,7 @@ void AMRGeoWorld::TickCity(float Dt)
 		City=MakeShared<FMRCityPool>();
 		if (!City->Init(this)) {City.Reset();return;}
 		City->LoadLanes(*Graph);
+		City->LoadPlatforms();
 	}
 	City->Elapsed+=Dt;
 	if (City->Elapsed<.05f) return;
@@ -632,9 +743,22 @@ void AMRGeoWorld::TickCity(float Dt)
 	const auto* Ride=PC->GetVehicle();
 	City->RiderVelocity=Ride?Ride->GetActorForwardVector()*Ride->GetSpeedMps()*100.:FVector::ZeroVector;
 	const bool Solo=PC->CanPlaySolo();
+	City->RiderDown=Ride && Ride->GetSimState().bCrashed;
+#if WITH_EDITOR
+	// Scripted check: an imaginary rider comes up behind each walker in turn at 9 m/s.
+	static const bool bProbe=FParse::Param(FCommandLine::Get(),TEXT("MRPedestrianProbe"));
+	if (bProbe && City->Walkers.Num())
+	{
+		const auto& W=City->Walkers[int32(City->Now/3)%City->Walkers.Num()];
+		if (W.Code>=0 && W.Cross<0) { City->Rider=W.Pos-W.Forward*500+FVector(W.Forward.Y,-W.Forward.X,0)*40; City->RiderVelocity=W.Forward*900; }
+	}
+#endif
+	const auto* Env=AMRWorldEnvironment::Get(this);
+	City->Rain=Env?FMath::Clamp(Env->RainLevel(),0.f,1.f):0.f;
 	City->RunTrams(this,View,Solo?FMath::Clamp(Profile->TramFrequency,0,3):0);
 	City->Update(this,*Graph,View,Solo && !PC->TrafficHidden()?FMath::Clamp(Profile->TrafficPercent,0,100)*24/100:0,false);
 	City->Update(this,*Graph,View,Solo?FMath::Clamp(Profile->PedestrianPercent,0,100)*40/100:0,true);
+	City->Stats.Waiting=Solo?City->WaitingPassengers(this,View,FMath::Clamp(Profile->PedestrianPercent,0,100)):0;
 	City->Flush();
 	int32 Queue=0;
 	for (const auto& A:City->Cars) Queue+=A.Code>=0 && A.Held && A.Speed<30;
@@ -645,8 +769,8 @@ void AMRGeoWorld::TickCity(float Dt)
 		const auto Counts=ActiveCityCounts();
 		UE_LOG(LogTemp,Display,TEXT("City pool: %d cars, %d pedestrians"),Counts.X,Counts.Y);
 		const auto& S=City->Stats;
-		UE_LOG(LogTemp,Display,TEXT("City signals: %d stops at red, %d run, %d passed on green, %d crossed, %d unsafe, most held at once %d, %d heads lit"),
-			S.StopsAtRed,S.RedLightsRun,S.PassedOnGreen,S.Crossed,S.UnsafeCrossings,S.MaxQueue,LitHeads);
+		UE_LOG(LogTemp,Display,TEXT("City signals: %d stops at red, %d run, %d passed on green, %d crossed, %d unsafe, most held at once %d, %d heads lit, %d waits for a clear exit, %d stepped aside, %d on platforms"),
+			S.StopsAtRed,S.RedLightsRun,S.PassedOnGreen,S.Crossed,S.UnsafeCrossings,S.MaxQueue,LitHeads,S.BoxWaits,S.SteppedAside,S.Waiting);
 		City->Report=0;
 	}
 	City->Elapsed=0;

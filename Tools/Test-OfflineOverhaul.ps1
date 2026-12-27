@@ -78,7 +78,7 @@ foreach($job in $headless) {
 }
 foreach($check in $running){Complete-RideCheck $check}
 
-Complete-RideCheck (Start-RideCheck 'Phone' ($common+@('-MROfflineCheck','-MRPhoneShot','-windowed','-ResX=1280','-ResY=720','-benchmarkseconds=32','-fps=30')) 'OfflineCheck PASS' 74)
+Complete-RideCheck (Start-RideCheck 'Phone' ($common+@('-MROfflineCheck','-MRPhoneShot','-windowed','-ResX=1280','-ResY=720','-benchmarkseconds=32','-fps=30')) 'OfflineCheck PASS' 75)
 if(!$SkipRelay) {
     try { & "$PSScriptRoot/server/test_editor_relay.ps1" }
     catch { Write-Warning $_; $failed.Add('Relay') }

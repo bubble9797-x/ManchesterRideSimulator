@@ -888,6 +888,228 @@ namespace GeoBuild
 		}
 	};
 
+	/** A box fixed to a wall: front, top and sides only. Out is the wall's outward direction. A third fewer vertices than a full box. */
+	void WallBox(FSec& S, const FVector& C, const FQuat& Q, const FVector& H, const FVector& Out)
+	{
+		// Outlines run either way round, so the local Y axis may point into the wall.
+		const FVector X = Q.GetAxisX() * H.X, Y = Q.GetAxisY() * ((Q.GetAxisY() | Out) < 0.0 ? -H.Y : H.Y), Z = Q.GetAxisZ() * H.Z;
+		auto Face = [&](const FVector& N, const FVector& U, const FVector& V)
+		{
+			const FVector A = C + N - U - V, B = C + N + U - V, D = C + N - U + V;
+			const bool bSwap = (FVector::DotProduct(FVector::CrossProduct(B - D, A - D), N) < 0.f) != GFlipWinding;
+			const int32 I = S.V.Num();
+			S.V.Append({ A, B, C + N + U + V, D });
+			const FVector Dir = N.GetSafeNormal();
+			S.N.Append({ Dir, Dir, Dir, Dir });
+			if (bSwap) S.T.Append({ I, I + 3, I + 1, I + 1, I + 3, I + 2 }); else S.T.Append({ I, I + 1, I + 3, I + 1, I + 2, I + 3 });
+		};
+		Face(Y, X, Z); Face(Z, X, Y); Face(X, Y, Z); Face(-X, Y, Z);
+	}
+
+	/** Storey height used by the facade shader for each wall material. */
+	float FloorHeight(int32 G) { return G == Brick ? 300.f : G == Industrial ? 650.f : 380.f; }
+
+	/** What a building looks like at street level. Chosen from its OSM style, size and district. */
+	enum class EFront : uint8 { None, Terrace, Semi, Shop, Mill, Tower, Civic, Flats };
+
+	/**
+	 * Street-level kit on the walls that face a road: doors, bays, garden walls, bins and chimneys on
+	 * houses, shopfronts, warehouse loading bays, tower canopies and civic cornices. Everything is
+	 * invented from the footprint and its position, never surveyed. Returns the boxes used.
+	 */
+	int32 StreetFront(FSec* Secs, const FMRTerrain* T, const TArray<FVector2D>& Ring, EFront Kind, float Top, const FSegGrid& Roads, int32 Budget, float Rich, double Storey)
+	{
+		struct FFace { FVector2D A, U, Out; double Len, Set; };
+		TArray<FFace> Faces;
+		const bool bCCW = SignedArea(Ring) > 0.0;
+		for (int32 i = 0; i < Ring.Num(); ++i)
+		{
+			const FVector2D A = Ring[i], B = Ring[(i + 1) % Ring.Num()], U = (B - A).GetSafeNormal();
+			const double Len = FVector2D::Distance(A, B);
+			if (Len < 330.0) continue;
+			const FVector2D Out = bCCW ? FVector2D(U.Y, -U.X) : FVector2D(-U.Y, U.X), Mid = (A + B) * 0.5;
+			// Walk out from the wall until a carriageway edge is reached.
+			double Set = -1.0;
+			for (double D = 0.0; D <= 1200.0; D += 60.0)
+				if (Roads.Clearance(Mid + Out * D) <= 40.0) { Set = D; break; }
+			if (Set > 60.0) Faces.Add({ A, U, Out, Len, Set });
+		}
+		if (Faces.IsEmpty()) return 0;
+		Faces.Sort([](const FFace& X, const FFace& Y) { return X.Set - X.Len * 0.1 < Y.Set - Y.Len * 0.1; });
+		int32 Used = 0;
+		auto Put = [&](int32 G, const FFace& F, double Along, double Off, double Z, double HalfU, double HalfOut, double HalfZ, double Tilt = 0.0)
+		{
+			const FVector2D P = F.A + F.U * Along + F.Out * Off;
+			const FQuat Q = FRotationMatrix::MakeFromXZ(FVector(F.U, 0), FVector::UpVector).ToQuat() * FQuat(FVector::ForwardVector, bCCW ? -Tilt : Tilt);
+			// Anything standing clear of the wall can be seen from behind or below.
+			if (Off <= HalfOut + 20.0 && Tilt == 0.0) WallBox(Secs[G], FVector(P.X, P.Y, Z), Q, FVector(HalfU, HalfOut, HalfZ), FVector(F.Out, 0));
+			else MRMeshKit::Box(Secs[G], FVector(P.X, P.Y, Z), Q, FVector(HalfU, HalfOut, HalfZ));
+			++Used;
+		};
+		auto Ground = [&](const FFace& F, double Along, double Off) { const FVector2D P = F.A + F.U * Along + F.Out * Off; return double(GroundAt(T, P.X, P.Y)); };
+		// The facade shader repeats windows every storey of world height; this is the bare wall between rows.
+		auto Band = [Storey](double Z) { return (FMath::CeilToDouble(Z / Storey) + 0.07) * Storey; };
+		constexpr int32 Paint[4] = { PropRed, PropBlue, PropWhite, PropMetal };
+		const FFace Main = Faces[0];
+		for (const FFace& F : Faces)
+		{
+			if (Used >= Budget) break;
+			const bool bMain = FVector2D::DotProduct(F.Out, Main.Out) > 0.95 && F.Set < Main.Set + 250.0;
+			const bool bHouse = Kind == EFront::Terrace || Kind == EFront::Semi;
+			if (bHouse && !bMain) continue; // houses have one front
+			const double Unit = Kind == EFront::Terrace ? 500.0 : Kind == EFront::Semi ? 680.0 : Kind == EFront::Shop ? 620.0 : F.Len;
+			const int32 N = FMath::Max(1, FMath::RoundToInt32(F.Len / Unit));
+			const double W = F.Len / N;
+			for (int32 k = 0; k < N && Used < Budget; ++k)
+			{
+				const double C = (k + 0.5) * W, Z = Ground(F, C, 20.0);
+				const FVector2D Seed = F.A + F.U * C;
+				const float R1 = Hash01(Seed.X, Seed.Y, 41), R2 = Hash01(Seed.X, Seed.Y, 42), R3 = Hash01(Seed.X, Seed.Y, 43);
+				if (Top - Z < 230.0) continue;
+				const bool bPlain = Rich < 1.f;
+				if (bHouse)
+				{
+					const double Hand = Kind == EFront::Terrace ? 1.0 : (k % 2 ? 1.0 : -1.0); // semis mirror each other
+					const double Door = C + Hand * W * 0.27, Bay = C - Hand * W * 0.17;
+					Put(Paint[int32(R1 * 3.99f)], F, Door, 3.0, Z + 112.0, 43.0, 5.0, 100.0);
+					if (!bPlain) Put(PropConcrete, F, Door, 18.0, Z + 5.0, 55.0, 20.0, 9.0);
+					if (Hash01(Seed.X, Seed.Y, 46) > Rich) continue; // just a door on some houses of a dense estate
+					// Space for a yard: 2 m of pavement plus at least 1.2 m.
+					const double Yard = F.Set - 215.0;
+					if (Yard > 130.0 && (Kind == EFront::Semi || R2 < 0.6f))
+					{
+						const double Deep = FMath::Min(38.0, Yard * 0.25);
+						Put(PropBrick, F, Bay, Deep, Z + 40.0, 105.0, Deep, 52.0);
+						Put(PropMetal, F, Bay, Deep, Z + 160.0, 98.0, Deep - 4.0, 70.0);
+						Put(PropWhite, F, Bay, Deep, Z + 238.0, 112.0, Deep + 6.0, 9.0);
+						if (!bPlain) for (const double M : { -99.0, -34.0, 34.0, 99.0 }) Put(PropWhite, F, Bay + M, Deep * 2.0 - 4.0, Z + 160.0, 5.0, 5.0, 70.0);
+					}
+					if (Yard > 130.0)
+					{
+						const double Off = FMath::Min(Yard, 620.0), Gz = Ground(F, C, Off);
+						// Low wall with a gap for the gate opposite the door.
+						const double G0 = Door - 55.0, G1 = Door + 55.0, L0 = C - W * 0.5, L1 = C + W * 0.5;
+						if (G0 - L0 > 40.0) Put(PropBrick, F, (L0 + G0) * 0.5, Off, Gz + 30.0, (G0 - L0) * 0.5, 11.0, 50.0);
+						if (L1 - G1 > 40.0) Put(PropBrick, F, (G1 + L1) * 0.5, Off, Gz + 30.0, (L1 - G1) * 0.5, 11.0, 50.0);
+						if (R3 < (bPlain ? 0.25f : 0.55f))
+						{
+							const double Bz = Ground(F, Door - Hand * 80.0, 60.0);
+							Put(PropMetal, F, Door - Hand * 80.0, Yard > 260.0 ? 120.0 : 60.0, Bz + 50.0, 28.0, 34.0, 50.0);
+							Put(R1 < 0.5f ? PropBlue : PropMetal, F, Door - Hand * 80.0, Yard > 260.0 ? 120.0 : 60.0, Bz + 104.0, 31.0, 38.0, 4.0);
+						}
+					}
+				}
+				else if (Kind == EFront::Shop)
+				{
+					const double Half = W * 0.5 - 14.0, Head = FMath::Min(Top - Z - 25.0, 335.0);
+					if (F.Len < 420.0 || Head < 240.0) break;
+					Put(Paint[int32(R3 * 3.99f)], F, C, 4.0, Z + 25.0, Half, 7.0, 30.0);
+					Put(PropMetal, F, C, 3.0, Z + (55.0 + Head - 55.0) * 0.5 + 27.0, Half, 5.0, (Head - 110.0) * 0.5);
+					Put(Paint[int32(R1 * 3.99f)], F, C, 10.0, Z + Head - 27.0, Half + 8.0, 13.0, 27.0);
+					Put(PropWhite, F, C - Half, 6.0, Z + Head * 0.5, 8.0, 9.0, Head * 0.5);
+					Put(PropWhite, F, C - W * 0.12, 6.0, Z + Head * 0.5, 3.5, 7.0, Head * 0.5 - 30.0);
+					Put(Paint[int32(R2 * 3.99f)], F, C + W * 0.27, 8.0, Z + 112.0, 46.0, 6.0, 104.0);
+					Put(LampHead, F, C, 15.0, Z + Head - 57.0, Half - 20.0, 7.0, 2.5); // lights the window after dark
+					if (R2 < 0.35f && F.Set > 330.0) Put(Paint[int32(R3 * 2.99f)], F, C, 62.0, Z + Head - 74.0, Half - 10.0, 62.0, 3.0, -0.42);
+				}
+				else if (Kind == EFront::Mill)
+				{
+					// A stack of loading doors under a hoist beam, and stone bands at each floor.
+					const double High = Top - Z;
+					if (High < 700.0 || F.Len < 900.0) break;
+					for (double Up = 0.0; Up + 260.0 < High - 90.0 && Up < 2200.0; Up += 380.0) Put(R1 < 0.5f ? PropMetal : PropBlue, F, C, 4.0, Z + Up + 125.0, 85.0, 7.0, 120.0);
+					Put(PropMetal, F, C, 75.0, Top - 45.0, 9.0, 80.0, 12.0);
+					if (R2 < 0.5f && F.Len > 1300.0 && F.Set > 260.0)
+					{
+						// Iron fire escape: a landing per storey joined by flights that alternate direction.
+						const double X0 = F.Len * 0.22;
+						auto At = [&](double Along, double Off, double Up) { const FVector2D P = F.A + F.U * Along + F.Out * Off; return FVector(P.X, P.Y, Z + Up); };
+						double Low = 300.0;
+						for (int32 i = 0; Low + 200.0 < High && i < 6; ++i, Low += Storey)
+						{
+							Put(PropMetal, F, X0, 58.0, Z + Low, 170.0, 52.0, 4.0);
+							MRMeshKit::Tube(Secs[PropMetal], At(X0 - 170.0, 108.0, Low + 100.0), At(X0 + 170.0, 108.0, Low + 100.0), 2.5f, 2.5f, 4, false);
+							for (const double Post : { -168.0, 0.0, 168.0 }) MRMeshKit::Tube(Secs[PropMetal], At(X0 + Post, 108.0, Low), At(X0 + Post, 108.0, Low + 100.0), 2.f, 2.f, 4, false);
+							const double Dir = i % 2 ? 1.0 : -1.0, Drop = i ? Storey : 240.0;
+							for (const double Rail : { 72.0, 104.0 }) MRMeshKit::Tube(Secs[PropMetal], At(X0 + Dir * 140.0, Rail, Low), At(X0 - Dir * 110.0, Rail, Low - Drop), 4.f, 4.f, 4, false);
+							Used += 4;
+						}
+					}
+					if (!bMain && F.Len > 700.0 && R3 < 0.45f)
+					{
+						// Street art: an abstract painted panel of our own on a side wall.
+						const double Hw = FMath::Min(F.Len * 0.36, 420.0), Hh = FMath::Min(High * 0.32, 300.0), Cz = Z + 60.0 + Hh;
+						Put(Paint[int32(R1 * 2.99f)], F, C, 2.0, Cz, Hw, 3.0, Hh);
+						for (int32 i = 0; i < 7; ++i)
+						{
+							const float Ra = Hash01(Seed.X + i * 97, Seed.Y, 51), Rb = Hash01(Seed.X, Seed.Y + i * 97, 52), Rc = Hash01(Seed.X + i * 31, Seed.Y, 53);
+							const double Sw = Hw * (0.08 + 0.2 * Ra), Sh = Hh * (0.1 + 0.3 * Rc);
+							Put(i % 3 == 0 ? MarkYellow : Paint[int32(Rc * 3.99f)], F, C + (Rb * 2.0 - 1.0) * (Hw - Sw), 5.0 + i * 0.4, Cz + (Ra * 2.0 - 1.0) * (Hh - Sh), Sw, 1.5, Sh);
+						}
+					}
+					Put(PropConcrete, F, C, 6.0, Band(Z + 260.0), F.Len * 0.5, 9.0, 12.0);
+					Put(PropConcrete, F, C, 10.0, Top - 8.0, F.Len * 0.5, 16.0, 16.0);
+				}
+				else if (Kind == EFront::Tower)
+				{
+					if (F.Len < 1000.0) break;
+					if (bMain && F.Set > 420.0)
+					{
+						Put(PropMetal, F, C, 95.0, Z + 372.0, FMath::Min(F.Len * 0.2, 420.0), 100.0, 11.0);
+						Put(LampHead, F, C, 95.0, Z + 359.0, FMath::Min(F.Len * 0.17, 360.0), 70.0, 2.0);
+					}
+					const int32 Fins = FMath::Clamp(int32(F.Len / 420.0), 2, 12);
+					for (int32 i = 0; i <= Fins; ++i) Put(PropWhite, F, F.Len * i / Fins, 12.0, (Z + 460.0 + Top) * 0.5, 7.0, 14.0, (Top - Z - 460.0) * 0.5);
+				}
+				else if (Kind == EFront::Flats)
+				{
+					// Balconies stacked over the main front.
+					if (!bMain || F.Len < 800.0) break;
+					const int32 Bays = FMath::Clamp(int32(F.Len / 700.0), 1, bPlain ? 2 : 5);
+					const double First = (FMath::CeilToDouble((Z + 200.0) / Storey) + 0.05) * Storey;
+					int32 Floor = 0;
+					for (double Bz = First; Bz + 230.0 < Top && Floor < 8; Bz += Storey, ++Floor)
+						for (int32 i = 0; i < Bays; ++i)
+						{
+							const double X = F.Len * (i + 0.5) / Bays;
+							Put(PropConcrete, F, X, 62.0, Bz, 150.0, 65.0, 8.0);
+							Put(PropGlass, F, X, 124.0, Bz + 58.0, 148.0, 2.5, 48.0);
+						}
+				}
+				else if (Kind == EFront::Civic)
+				{
+					if (F.Len < 600.0 || Top - Z < 700.0) break;
+					Put(PropConcrete, F, C, 14.0, Top - 22.0, F.Len * 0.5 + 14.0, 22.0, 22.0);
+					Put(PropConcrete, F, C, 7.0, Band(Z + 260.0), F.Len * 0.5 + 6.0, 11.0, 13.0);
+					Put(PropConcrete, F, C, 6.0, Z + 30.0, F.Len * 0.5 + 6.0, 10.0, 45.0);
+				}
+			}
+		}
+		// Party-wall chimney stacks along the ridge.
+		if ((Kind == EFront::Terrace || Kind == EFront::Semi) && Used < Budget)
+		{
+			const FRect Foot = MinRect(Ring);
+			if (Foot.HB >= 150.0 && Foot.HB < 700.0)
+			{
+				const FQuat Q = FRotationMatrix::MakeFromX(FVector(Foot.U, 0)).ToQuat();
+				const bool bRow = FMath::Abs(FVector2D::DotProduct(Foot.U, Main.U)) > 0.7;
+				const int32 N = bRow ? FMath::Max(1, FMath::RoundToInt32(Foot.HA * 2.0 / (Kind == EFront::Terrace ? 1000.0 : 1360.0))) : 1;
+				for (int32 i = 0; i < N && Used < Budget; ++i)
+				{
+					const double S = bRow ? -Foot.HA + (i + 0.5) * Foot.HA * 2.0 / N : Foot.HA * 0.55;
+					const FVector2D P = Foot.C + Foot.U * S;
+					const double Rz = Top + FMath::Min(Foot.HB * 0.7, 450.0);
+					MRMeshKit::Box(Secs[PropBrick], FVector(P.X, P.Y, Rz + 15.0), Q, FVector(32.0, 48.0, 85.0));
+					++Used;
+					if (Rich < 1.f) continue;
+					for (const double Pot : { -22.0, 22.0 })
+						MRMeshKit::Box(Secs[PropBrick], FVector(P.X, P.Y, Rz + 118.0) + Q.RotateVector(FVector(0, Pot, 0)), Q, FVector(9.0, 9.0, 20.0));
+					Used += 2;
+				}
+			}
+		}
+		return Used;
+	}
 	/**
 	 * Raised pavements with kerbs along both sides of a street: a 12 cm kerb face at the road edge, a
 	 * kerb stone, 2 m of flags and a short bevel back down to the ground. The kerb drops to road level
@@ -1623,6 +1845,31 @@ namespace GeoBuild
 						}
 					}
 				}
+				if (Kind == TEXT("waterway:canal") && Deck.IsEmpty())
+				{
+					// Moored narrowboats, 16 m long, on straight stretches clear of bridges.
+					Dashes(Pts, Deck, 1700.0, 2600.0, [&](const TArray<FVector2D>& Sub, const TArray<float>&)
+					{
+						const FVector2D A = Sub[0], B = Sub.Last(), Mid = (A + B) * 0.5, U = (B - A).GetSafeNormal();
+						const float R1 = Hash01(Mid.X, Mid.Y, 61), R2 = Hash01(Mid.X, Mid.Y, 62);
+						if (R1 > 0.45f || FVector2D::Distance(A, B) < 1660.0) return;
+						const FVector2D Side = FVector2D(-U.Y, U.X) * (R2 < 0.5f ? 340.0 : -340.0), C = Mid + Side;
+						for (const double S : { -800.0, -400.0, 0.0, 400.0, 800.0 }) if (Carriage.Clearance(C + U * S) < 250.0) return;
+						const FQuat Q = FRotationMatrix::MakeFromX(FVector(U, 0)).ToQuat();
+						const FVector O = At3(T, C, Z);
+						constexpr int32 Hues[4] = { PropRed, PropBlue, PropMetal, PropBrick };
+						const int32 Hull = Hues[int32(R2 * 3.99f)], Cabin = Hues[int32(R1 / 0.45f * 3.99f) % 4];
+						auto Part = [&](int32 Sec, double X, double Y, double Up, double Hx, double Hy, double Hz) { MRMeshKit::Box(Secs[Sec], O + Q.RotateVector(FVector(X, Y, Up)), Q, FVector(Hx, Hy, Hz)); };
+						Part(PropMetal, 0, 0, 28, 690, 104, 30);
+						Part(Hull, 0, 0, 66, 700, 106, 9);
+						Part(PropMetal, 745, 0, 32, 60, 66, 32);
+						Part(PropMetal, -735, 0, 30, 48, 82, 28);
+						Part(Cabin, -40, 0, 118, 520, 82, 46);
+						Part(PropWhite, -40, 0, 167, 528, 88, 4);
+						for (int32 i = -3; i <= 3; ++i) Part(PropGlass, -40 + i * 140.0, 0, 126, 30, 84, 17);
+						Part(PropMetal, 260, 0, 196, 9, 9, 28);
+					});
+				}
 				if (G == MajorRoad || G == MinorRoad || G == Paving || G == CycleLane || G == Cobbles)
 					for (int32 i = 0; i + 1 < Pts.Num(); ++i) RoadSegs.Add({ Pts[i], Pts[i + 1], HalfW, Z });
 				bool bBridge=false;
@@ -1657,7 +1904,26 @@ namespace GeoBuild
 							[&](const TArray<FVector2D>& Sub, const TArray<float>& SubZ) { Ribbon(Secs[MarkWhite], Sub, SubZ, 0.12f, MZ, T); });
 					if (G == MajorRoad)
 						for (const double Side : { -1.0, 1.0 })
-							Ribbon(Secs[MarkWhite], OffsetLine(Pts, Side * (HalfW - 35.0)), Deck, 0.1f, MZ, T);
+						{
+							// Break the line where another carriageway joins: just outside our own edge is inside theirs.
+							const TArray<FVector2D> Inner = OffsetLine(Pts, Side * (HalfW - 35.0)), Outer = OffsetLine(Pts, Side * (HalfW + 45.0));
+							if (Inner.Num() != Outer.Num()) continue;
+							TArray<FVector2D> Run;
+							auto Paint = [&] { if (Run.Num() >= 2) Ribbon(Secs[MarkWhite], Run, {}, 0.1f, MZ, T); Run.Reset(); };
+							for (int32 i = 0; i + 1 < Inner.Num(); ++i)
+							{
+								const int32 Steps = FMath::Max(1, FMath::CeilToInt32(FVector2D::Distance(Inner[i], Inner[i + 1]) / 150.0));
+								for (int32 k = 0; k <= Steps; ++k)
+								{
+									const double F = double(k) / Steps;
+									if (Carriage.Clearance(FMath::Lerp(Outer[i], Outer[i + 1], F)) < 0.0) { Paint(); continue; }
+									// Keep only the ends of each straight, so unbroken lines cost no more than before.
+									const FVector2D Q = FMath::Lerp(Inner[i], Inner[i + 1], F);
+									if (k > 1 && Run.Num() >= 2) Run.Last() = Q; else if (Run.IsEmpty() || !Run.Last().Equals(Q, 1.0)) Run.Add(Q);
+								}
+							}
+							Paint();
+						}
 				}
 				// Bridges and viaducts: brick piers and a solid deck under railways (Stockport Viaduct,
 				// Castlefield's arches), concrete piers under road bridges, wherever the deck is well above ground.
@@ -1711,9 +1977,18 @@ namespace GeoBuild
 				AddMapLine(MapLines, Pts, LineKind);
 			}
 		}
+		// Street-level detail is capped per cell; the densest estates (500 houses) mix full and simple houses.
+#if WITH_EDITOR
+		static const int32 MaxFrontBoxes = FParse::Param(FCommandLine::Get(), TEXT("MRNoFronts")) ? 0 : 1800; // to measure their cost
+#else
+		constexpr int32 MaxFrontBoxes = 1800;
+#endif
+		int32 FrontBoxes = 0; float Rich = 1.f;
 		const TArray<TSharedPtr<FJsonValue>>* Buildings;
 		if (Root->TryGetArrayField(TEXT("buildings"), Buildings))
 		{
+			// About 2 boxes for a simple house and 7 for a full one.
+			if (Buildings->Num() > 160) Rich = FMath::Clamp((MaxFrontBoxes / float(Buildings->Num()) - 2.f) / 5.f, 0.15f, 0.99f);
 			for (const TSharedPtr<FJsonValue>& V : *Buildings)
 			{
 				const TSharedPtr<FJsonObject>& B = V->AsObject();
@@ -1836,6 +2111,24 @@ namespace GeoBuild
 						Detail(PropBrick,Foot.HA*.45,0,420,94,94,420);
 						Detail(PropMetal,Foot.HA*.45,0,844,103,103,20);
 					}
+				}
+				if (!bOpenUnder && MinH <= 0.0 && !Central && !Station && !Hall && FrontBoxes < MaxFrontBoxes)
+				{
+					// District kits. Boundaries are approximate, in cm from the Town Hall.
+					const bool bSpinningfields = Midpoint.X > -55000 && Midpoint.X < -22000 && Midpoint.Y > -30000 && Midpoint.Y < 15000;
+					const bool bCentre = Midpoint.SizeSquared() < FMath::Square(130000.0);
+					const bool bHome = Style == TEXT("terraced") || Style == TEXT("semi") || Style == TEXT("house") || Style == TEXT("detached")
+						|| (!bCentre && Style == TEXT("generic") && AreaM2 > 35.0 && AreaM2 < 160.0 && H > 5.0 && H < 10.0);
+					// A few end terraces are corner shops.
+					const bool bCornerShop = Style == TEXT("terraced") && Hash01(Cen.X, Cen.Y, 44) < 0.05f;
+					EFront Front = EFront::None;
+					if (MillQuarter || Style == TEXT("mill")) Front = EFront::Mill;
+					else if (bCornerShop || (BG != Glass && H < 26.0 && (Style == TEXT("retail") || (bCentre && Style == TEXT("commercial"))) && AreaM2 < 2500.0)) Front = EFront::Shop;
+					else if (bHome && H < 14.0) Front = Style == TEXT("terraced") || (Style != TEXT("semi") && Style != TEXT("detached") && AreaM2 < 75.0) ? EFront::Terrace : EFront::Semi;
+					else if (Style == TEXT("apartments") && H > 8.0 && H < 60.0 && Hash01(Cen.X, Cen.Y, 45) < 0.6f) Front = EFront::Flats;
+					else if (BG == Glass && H > 18.0 && (bSpinningfields || TowerCluster)) Front = EFront::Tower;
+					else if (bCentre && BG == Stone && Style != TEXT("stadium")) Front = EFront::Civic;
+					if (Front != EFront::None) FrontBoxes += StreetFront(Secs, T, Ring, Front, Top, Carriage, MaxFrontBoxes - FrontBoxes, Rich, FloorHeight(BG));
 				}
 				const FVector2D First = Ring[0];
 				Ring.Add(First); // closed outline (copy first: adding an element of the same array asserts)
@@ -2383,7 +2676,7 @@ void AMRGeoWorld::BeginPlay()
 			MID->SetScalarParameterValue(TEXT("Glass"), GlassShare);
 			// Wall photo texture: 0 red brick, 1 sandstone (render on pale buildings), 2 concrete, 3 corrugated steel.
 			MID->SetScalarParameterValue(TEXT("Wall"), G == Brick ? 0.f : G == Stone ? 1.f : G == GeoBuild::Glass ? 2.f : 3.f);
-			MID->SetScalarParameterValue(TEXT("FloorHeight"), G == Brick ? 300.f : G == Industrial ? 650.f : 380.f);
+			MID->SetScalarParameterValue(TEXT("FloorHeight"), FloorHeight(G));
 			MID->SetScalarParameterValue(TEXT("BaySpacing"), G == Brick ? 260.f : G == Industrial ? 700.f : G == GeoBuild::Glass ? 160.f : 320.f);
 			NightFacades.Add(MID);
 		}

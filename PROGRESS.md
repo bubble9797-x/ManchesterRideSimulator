@@ -106,3 +106,11 @@ Status: implemented with stated limitation.
 - Win64 Shipping compiled and BuildCookRun archived to Saved/ServiceQA/Windows. Verified 21,136 cell names and sizes, SHA-256 for 8 other geographic files and 6 browser files, and staged vs archived shipping executable. First launch harness counted an earlier window and failed to close the eventual game window. Closed that test process via its main window. Updated Tools/Test-StagedCity.ps1 to skip the splash and wait for the game title.
 - Source branch pushed and draft PR #2 opened against ride/windows-update. No production deployment, release, updater changes or merge. Check the packaged garage interaction and actual traffic clearance, complete remaining work in docs/OVERHAUL-NEXT.md, then test the new client and server together before rollout.
 - Diagnosed the earlier window as the RX 570 driver warning. No driver changes made. The archive passed 30 consecutive responsive game window samples, exit 0 and unchanged profile hash after dismissing the warning. Repeated successfully with -unattended in the harness. All five staged Pak and IoStore file hashes matched the archive. Normal interactive launches may still show the driver warning.
+
+### 27 December 2026 | Drive By, living city and measurements
+
+- Drive By rebuilt as an isolated mode with its own rules, input, save and trainer rows. Sim/PlayMode.h decides what each mode allows.
+- Radio stations, storms, stamina, box junctions, street-level building kits, loose bike parts, injury posture and pedestrian reactions added.
+- First measured frame times: docs/PERFORMANCE.md. Street detail was slimmed after its first version cost 650 MB in dense terraces.
+- The native host and client test passes for the first time after its join address was corrected.
+- Requirement by requirement state: MASTER_CHECKLIST.md. Known issues and next steps: docs/OVERHAUL-NEXT.md.

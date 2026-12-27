@@ -1,4 +1,9 @@
 #include "Core/MRPlayerController.h"
+#include "Camera/CameraActor.h"
+#include "Camera/CameraComponent.h"
+#include "ProfilingDebugging/CsvProfiler.h"
+#include "HAL/PlatformMemory.h"
+#include "RHI.h"
 #include "Core/MRSaveGame.h"
 #include "Input/MRInputConfig.h"
 #include "Vehicles/MRPhone.h"
@@ -94,6 +99,7 @@ void AMRPlayerController::TickLocalSystems(float Dt)
 	auto& T=V->LocalRide;
 	T.SuppressRecords=bTrainerDirty || !GetRules().Records;
 	T.TrackImpacts=!V->IsReplayPlaying();
+	for(int32 I=0;I<5;++I) T.Hurt[I]=P->RegionHours.IsValidIndex(I)?MRSim::Soreness(P->RegionHours[I]):0.f;
 	T.Walk=1.f;
 	const auto Id=V->GetVehicleId();
 #if SINGLE_PLAYER_OFFLINE
@@ -272,17 +278,19 @@ bool AMRPlayerController::RunCode(const FString& Text,bool Exact)
 	return false;
 }
 
+void AMRPlayerController::OpenPhone()
+{
+	if (!GetVehicle() || FMath::Abs(GetVehicle()->GetSpeedMps())>.5f || !GetRules().Phone) LocalNotice(TEXT("Park in free roam to open phone"));
+	else OpenMenu(EMRMenuScreen::Phone);
+}
+
 void AMRPlayerController::InvokeSoloShortcut()
 {
 	const FName Action=PendingShortcut;
 	ShortcutDue=0; PendingShortcut=NAME_None; Typed.Reset();
 	if (!CanPlaySolo() || IsMenuOpen() || bMapOpen || bChatOpen || !GetVehicle()) return;
 	if (Action=="Map") OnOpenMap(FInputActionValue());
-	else if (Action=="Phone")
-	{
-		if (FMath::Abs(GetVehicle()->GetSpeedMps())>.5f || !GetRules().Phone) LocalNotice(TEXT("Park in free roam to open phone"));
-		else OpenMenu(EMRMenuScreen::Phone);
-	}
+	else if (Action=="Phone") OpenPhone();
 	else if (Action=="MediaNext" || Action=="MediaPause") Media(Action=="MediaNext");
 }
 
@@ -347,8 +355,7 @@ bool AMRPlayerController::LocalKey(const FKey& Key)
 #endif
 	if (Is("Phone"))
 	{
-		if (FMath::Abs(GetVehicle()->GetSpeedMps())>.5f || !GetRules().Phone) LocalNotice(TEXT("Park in free roam to open phone"));
-		else OpenMenu(EMRMenuScreen::Phone);
+		OpenPhone();
 		return true;
 	}
 	if (Is("MediaNext") || Is("MediaPause")) {Media(Is("MediaNext"));return true;}
@@ -682,6 +689,60 @@ void AMRPlayerController::CheckLocalRelay()
 	CheckPhase=-1;
 }
 
+#if CSV_PROFILER
+// Repeatable camera glide with full traffic for Tools/Measure-Performance.ps1. Isolated -UserDir only.
+void AMRPlayerController::RunPerfCapture()
+{
+	auto* P=GetProfile();
+	auto* Geo=AMRGeoWorld::Find(this);
+	auto* Ride=GetVehicle();
+	if(!P || !Geo || !Ride || CheckPhase<0) return;
+	static double Began=0;
+	static FVector From;
+	if(CheckPhase==0)
+	{
+		if(!Geo->SettleStreaming(120)) { UE_LOG(LogTemp,Error,TEXT("MRPerf: streaming did not settle")); FPlatformMisc::RequestExit(false); return; }
+		P->TrafficPercent=P->PedestrianPercent=100;
+		int32 Preset=2,Sky=1;
+		FParse::Value(FCommandLine::Get(),TEXT("MRPerf="),Preset);
+		FParse::Value(FCommandLine::Get(),TEXT("ShotWeather="),Sky);
+		GetMRGameInstance()->ApplyGraphicsPreset(FMath::Clamp(Preset,0,4));
+		if(auto* Env=AMRWorldEnvironment::Get(this)) Env->SetWeather(EMRWeather(FMath::Clamp(Sky,0,6)),true);
+		ConsoleCommand(TEXT("r.VSync 0"));
+		ConsoleCommand(TEXT("t.MaxFPS 0"));
+		From=Ride->GetActorLocation()+FVector(0,0,260);
+		PerfCamera=GetWorld()->SpawnActor<ACameraActor>(From,FRotator::ZeroRotator);
+		PerfCamera->GetCameraComponent()->bConstrainAspectRatio=false;
+		SetViewTarget(PerfCamera);
+		Began=FPlatformTime::Seconds();
+		CheckPhase=1;
+	}
+	const double T=FPlatformTime::Seconds()-Began;
+	// One full turn every 20 s while drifting 60 m along the street and back.
+	const FVector Along=Ride->GetActorForwardVector();
+	PerfCamera->SetActorLocationAndRotation(From+Along*3000*(1-FMath::Cos(T*2*PI/40)),FRotator(-6,Along.Rotation().Yaw+T*18,0));
+	if(CheckPhase==1 && T>12) // shaders, streaming and exposure have settled
+	{
+		int32 Frames=900;
+		FParse::Value(FCommandLine::Get(),TEXT("MRPerfFrames="),Frames);
+		FCsvProfiler::Get()->BeginCapture(Frames);
+		CheckPhase=2;
+	}
+	else if(CheckPhase==2 && T>13 && !FCsvProfiler::Get()->IsCapturing())
+	{
+		const auto Memory=FPlatformMemory::GetStats();
+		FTextureMemoryStats Video;
+		RHIGetTextureMemoryStats(Video);
+		int32 W=0,H=0;
+		GetViewportSize(W,H);
+		UE_LOG(LogTemp,Display,TEXT("MRPerf: %dx%d, RAM %llu MB (peak %llu), streamed textures %lld MB, card %lld MB"),W,H,
+			Memory.UsedPhysical>>20,Memory.PeakUsedPhysical>>20,Video.StreamingMemorySize>>20,Video.DedicatedVideoMemory>>20);
+		CheckPhase=-1;
+		FPlatformMisc::RequestExit(false);
+	}
+}
+#endif
+
 // Watches full-density traffic for two complete signal cycles. Isolated -UserDir only.
 void AMRPlayerController::CheckCityTraffic()
 {
@@ -824,8 +885,15 @@ void AMRPlayerController::CheckOfflineSystems()
 		switch (CheckPhase++)
 		{
 		case 591:
-			OpenMenu(EMRMenuScreen::Phone);
+		{
+			// Open it the way a controller player does, from the main menu.
+			OpenMenu(EMRMenuScreen::Main);
+			const auto* Row_=Items.FindByPredicate([](const FMRMenuItem& Item){return Item.Label.ToString()==TEXT("Smartphone");});
+			const auto Confirm=Row_?Row_->OnConfirm:TFunction<void()>();
+			if(Confirm) Confirm();
+			Check(Screen==EMRMenuScreen::Phone,TEXT("phone opens from the menu"));
 			Check(PhoneHome() && Items.Num()==6,TEXT("phone home grid"));
+		}
 			break;
 		case 615:
 			Check(V->HasHandsetMesh() && V->GetCameraMode()==EMRCameraMode::FirstPerson,TEXT("phone case and first-person view"));

@@ -184,6 +184,9 @@ protected:
 	MRSim::FPartWear DisplayedWear;
 	float DisplayedFx=0;
 	void UpdatePanelDamage();
+	void ThrowPart(const FTransform& Frame,const FBox& Bounds);
+	int32 LooseParts() const;
+	float ArmNurse[2]={};
 	UPROPERTY(Transient) TObjectPtr<UProceduralMeshComponent> DamageMist;
 	float MistDelay=0;
 	void UpdateDamageEffects(float Dt);

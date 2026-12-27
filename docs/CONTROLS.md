@@ -19,6 +19,26 @@
 | Look | Right stick | Right stick | Mouse |
 | Menu | Menu | Options | Esc |
 
+## Solo play
+
+| Action | Controller | Keyboard / mouse |
+|---|---|---|
+| Smartphone (when stopped) | Main menu | P |
+| Next track / pause or resume | Phone radio page | N / L |
+| Trainer | Main menu | F5 |
+| Stand on pegs; sprint on foot | See Settings → Controls | See Settings → Controls |
+
+These appear in Settings → Controls only while Drive By is on:
+
+| Drive By action | Controller | Keyboard / mouse |
+|---|---|---|
+| Aim (hold) | LB | Right mouse |
+| Use tool | RB | Left mouse |
+| Tool wheel (hold) | D-pad → | Middle mouse; scroll to step |
+| Slow motion (hold) | D-pad ↓ | V |
+
+Riding buttons that share a key come back as soon as you leave the mode.
+
 Menus: D-pad / arrows / WASD to move, A / Enter / Space to confirm, B / Esc / Backspace to go back.
 
 ## Riding tips

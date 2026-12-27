@@ -14,6 +14,14 @@ inline float Recover(float hours, float gameMinutes, float factor)
 	return std::max(0.f,hours-std::max(0.f,gameMinutes)*std::clamp(factor,.25f,4.f)/60.f);
 }
 
+// How sore a region looks from its remaining recovery time. Fades over the last hours.
+inline float Soreness(float hours) { return std::clamp(hours/18.f,0.f,1.f); }
+// Share (0..1) of holding a hurt arm against the body: only when barely moving and off the brakes.
+inline float NurseArm(float hurt,float speed,float brake)
+{
+	return std::clamp((hurt-.25f)*2.f,0.f,1.f)*std::clamp(1.f-std::abs(speed)/3.f,0.f,1.f)*(brake>.05f?0.f:1.f);
+}
+
 // Sampled once on the fixed simulation step where the crash starts. Speeds are m/s.
 struct FRideImpact
 {
@@ -50,6 +58,12 @@ struct FPartWear
 		default: return 0;
 		}
 	}
+	// Small bolted-on parts come off altogether. Repairing the bike puts them back.
+	bool Loose(EPanel part,int side=0) const
+	{
+		const bool bolted=part==EPanel::Mirror || part==EPanel::Plate || part==EPanel::Indicator || part==EPanel::Screen;
+		return bolted && Panel(part,side)>=.8f;
+	}
 	static FPartWear Legacy(float wear)
 	{
 		const float d=std::clamp(wear,0.f,1.f);
@@ -76,6 +90,7 @@ struct FLocalRide
 	FPartWear Parts;
 	float Dirt=0;
 	float Legs=1; // share of pedal power left by stamina
+	float Hurt[5]={}; // torso, left arm, right arm, legs, back: 0 fine .. 1 badly hurt
 	float Fx=0, GravityScale=1, Alignment=0, Grip=1, Spring=1, Mass=1, Jump=1, Walk=1, FovOffset=0;
 	bool NoFall=false, Instant=false, SuppressRecords=false, TrackImpacts=false;
 #if SINGLE_PLAYER_OFFLINE

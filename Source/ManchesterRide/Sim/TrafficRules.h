@@ -72,6 +72,19 @@ struct FApproach
 		return Distance!=other.Distance?Distance>other.Distance:Slot>other.Slot;
 	}
 };
+// How far (cm) a walker steps out of a rider's way. Ahead and side are the walker's position
+// relative to the rider's direction of travel, speed is cm/s. Zero when there is no danger.
+inline float StepAside(float ahead,float side,float speed)
+{
+	const float reach=std::min(speed*1.4f,2200.f);
+	if (speed<280.f || ahead<0.f || ahead>reach || std::abs(side)>=190.f) return 0;
+	return std::clamp(190.f-std::abs(side),45.f,130.f);
+}
+// A car may enter a junction only if it can clear it: room for its own length past the exit.
+inline bool ExitBlocked(float tailOfNextCar,float nextSpeed,float ownLength)
+{
+	return nextSpeed<150.f && tailOfNextCar<ownLength+150.f;
+}
 inline float ApproachSpeed(float gap,float cruise)
 {
 	return std::min(cruise,std::sqrt(2.f*650.f*std::max(0.f,gap)));

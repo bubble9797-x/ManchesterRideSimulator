@@ -1,8 +1,33 @@
-# Remaining work
+# Known issues and remaining work
 
-1. Check MRWeb from the packaged phone and verify window focus, scaling, the external fallback and controller use. Apple Music login, DRM playback, Bluetooth pairing, keyboard media delivery and audio quality need independent verification. The case and hand are now 3D. The screen is still canvas-based with a separate owned web window and no metadata feed.
-2. Test native listen-host, remote join, interrupted login, dismount, instant remount and vehicle change with a disposable profile. Check race-track and dirt-park arrivals and moving traffic. The standalone relay test is local. Keep combat out of multiplayer. The development mode is currently an abstract solo ring challenge. Review this scope change with the owner before any release.
-3. Exercise actual crashes on different bikes and inspect damage visually. Panel ranges, effects, restoration and region timers have automated coverage. Service locations have map pins but no bespoke workshop buildings. Detachments and region-specific animations remain incomplete. No stamina system exists.
-4. Improve junction priority, tram platform art, curvature and collision behaviour. Verify speed cushion and bollard clearances beyond the Sherratt Street probe. The route graph uses imported widths where available and pipeline defaults elsewhere. The tram pilot covers only a central section. The schedule is fictional. Signals and crossings work on the tested route. Check roundabouts, bus lanes, district details and landmarks.
-5. Refine phone/camera transitions, accessibility and material appearance. Test screenshot files, raw hardware input, custom code collisions and the browser UI. Verify rain and reflections with sound and varied graphics presets. Profile sustained CPU/GPU/RAM/VRAM under realistic workloads on target hardware. No World Partition conversion or target FPS claim.
-6. Re-read REQUEST.txt against the implemented systems. Update the progress log and local handover with the next checkpoint. Do not publish, merge, spend or touch production from this test branch.
+Updated 27 December 2026. `MASTER_CHECKLIST.md` lists every requirement and its state.
+
+## Needs the owner
+
+1. **Apple Music**: sign in on the phone's web page with your own account, then check playback with the phone closed.
+2. **A real controller, headphones and a person riding**: sound balance, vibration and feel have not been judged by anyone.
+3. **Target PC**: run `Tools/Measure-Performance.ps1` on the Ryzen 5 5600G / RTX 3060.
+4. **Release**: Build 15 has not been built, numbered or approved.
+
+## Known issues
+
+- Water edges are jagged where canals and ponds cross the coarse ground grid.
+- Traffic, pedestrians and trams are simple shapes and have no collision. Trams run on one central section with an invented timetable.
+- Box junctions, a few manholes, shopfronts, bays, balconies and murals are placed by rule, not surveyed. District boundaries are approximate.
+- The browser opens in its own window rather than on the phone screen, because Unreal 5.5's embedded browser runs without a sandbox here.
+- Cars cannot be ridden.
+- Handlebars and wheels do not visibly bend. Clinics and garages are map pins without buildings.
+- Bus interchanges have shelters but no station layout. Towpaths have no furniture.
+- AMD driver 22.20.27.09 on the test PC has known D3D12 faults, and an earlier long run ended in a device reset. Update it before long tests.
+
+## Not yet checked by eye
+
+Fire escapes, murals, corner shops, umbrellas, people on tram platforms, a part falling off in a real
+crash, injured posture, Drive By in first person, and wet cobbles.
+
+## Next engineering steps
+
+1. Shipping client from this commit, then a staged check with a disposable profile.
+2. Windows and Linux servers, installer, checksum files, and update tests from Build 3 upward.
+3. Long ride for memory growth, and measurements in rain and at night.
+4. Smooth water edges in BuildCell.

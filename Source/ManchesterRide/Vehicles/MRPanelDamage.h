@@ -15,6 +15,11 @@ struct FMRPanelRange
 	{
 		const double Amount=FMath::Clamp(Fx*Parts.Panel(Panel,Side),0.f,1.f);
 		if(Amount<=0 || First<0 || First+Count>V.Num() || N.Num()!=V.Num()) return;
+		if(Parts.Loose(Panel,Side))
+		{
+			for(int32 I=First;I<First+Count;++I) V[I]=Pivot; // no area, so nothing is drawn
+			return;
+		}
 		const FQuat Q=(Bend*Amount).Quaternion();
 		const FVector Scale=Panel==MRSim::EPanel::Tank?FVector(1-.10*Amount,1-.12*Amount,1-.22*Amount):
 			Panel==MRSim::EPanel::Fairing?FVector(1-.17*Amount,1-.08*Amount,1):FVector::OneVector;

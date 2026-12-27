@@ -1,4 +1,5 @@
 #include "Vehicles/MRRideVehicle.h"
+#include "Engine/StaticMeshActor.h"
 #include "Core/MRPlayerController.h"
 #include "Vehicles/MRStunts.h"
 #include "Core/MRGameInstance.h"
@@ -379,6 +380,39 @@ void AMRRideVehicle::AddVehicleMesh(USceneComponent* Parent, const FMRPartMesh& 
 	VehicleMeshes.Add(PMC);
 }
 
+void AMRRideVehicle::ThrowPart(const FTransform& Frame,const FBox& Bounds)
+{
+	FActorSpawnParameters Spawn;
+	Spawn.ObjectFlags|=RF_Transient;
+	Spawn.SpawnCollisionHandlingOverride=ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+	auto* Part=GetWorld()->SpawnActor<AStaticMeshActor>(Frame.TransformPosition(Bounds.GetCenter()),Frame.Rotator(),Spawn);
+	if(!Part) return;
+	auto* C=Part->GetStaticMeshComponent();
+	C->SetMobility(EComponentMobility::Movable);
+	C->SetStaticMesh(CubeMesh);
+	const FVector Size=Bounds.GetSize();
+	Part->SetActorScale3D(FVector(FMath::Clamp(Size.X,3.,60.),FMath::Clamp(Size.Y,3.,60.),FMath::Clamp(Size.Z,3.,60.))*.01);
+	if(auto* Paint=UMaterialInstanceDynamic::Create(BaseMaterial,Part))
+	{
+		Paint->SetVectorParameterValue(TEXT("Color"),FLinearColor(.03f,.03f,.035f));
+		C->SetMaterial(0,Paint);
+	}
+	C->SetCollisionProfileName(TEXT("PhysicsActor"));
+	C->SetCollisionResponseToChannel(ECC_Pawn,ECR_Ignore);
+	C->SetCollisionResponseToChannel(ECC_Vehicle,ECR_Ignore);
+	C->SetSimulatePhysics(true);
+	C->SetPhysicsLinearVelocity(GetActorForwardVector()*GetSpeedMps()*60+FMath::VRand()*160+FVector(0,0,220));
+	C->SetPhysicsAngularVelocityInDegrees(FMath::VRand()*540);
+	Part->SetLifeSpan(25);
+}
+
+int32 AMRRideVehicle::LooseParts() const
+{
+	int32 N=0;
+	for(const auto& Panel:PanelSections) for(const auto& R:Panel.Ranges) N+=LocalRide.Fx>0 && LocalRide.Parts.Loose(R.Panel,R.Side);
+	return N;
+}
+
 void AMRRideVehicle::UpdatePanelDamage()
 {
 	if(PanelSections.IsEmpty()) return;
@@ -407,7 +441,17 @@ void AMRRideVehicle::UpdatePanelDamage()
 		}
 		auto Positions=Panel.Original;
 		auto Normals=Panel.Normals;
-		for(const auto& Range:Panel.Ranges) Range.Apply(W,Fx,Positions,Normals);
+		for(const auto& Range:Panel.Ranges)
+		{
+			// Throw the part clear if it came off in this crash, not when loading an old one.
+			if(Fx>0 && W.Loose(Range.Panel,Range.Side) && !DisplayedWear.Loose(Range.Panel,Range.Side) && Sim.bCrashed)
+			{
+				FBox Bounds(ForceInit);
+				for(int32 I=Range.First;I<Range.First+Range.Count && I<Panel.Original.Num();++I) Bounds+=Panel.Original[I];
+				if(Bounds.IsValid) ThrowPart(Mesh->GetComponentTransform(),Bounds);
+			}
+			Range.Apply(W,Fx,Positions,Normals);
+		}
 		Mesh->UpdateMeshSection_LinearColor(Panel.Section,Positions,Normals,TArray<FVector2D>(),TArray<FLinearColor>(),TArray<FProcMeshTangent>());
 		if(Fx==0 || (W.Average()==0 && W.Left==0 && W.Right==0))
 		{
@@ -415,6 +459,8 @@ void AMRRideVehicle::UpdatePanelDamage()
 			Panel.Normals.Empty();
 		}
 	}
+	// A battered front end dims the headlight, then puts it out.
+	if(Headlight) Headlight->SetIntensity((IsMotorised(Params.Category)?2500.f:350.f)*(W.Front>.9f?0.f:W.Front>.55f?.35f:1.f));
 	DisplayedWear=W;
 	DisplayedFx=Fx;
 }
@@ -1058,6 +1104,24 @@ void AMRRideVehicle::UpdateRiderPose(float DeltaSeconds)
 		const FVector Lift = Hip + FVector(10, 22, RiderDims.Torso + Drift + PulseFlash * 4.f);
 		T.Grip[1] = FMath::Lerp(T.Grip[1], Lift + Reach * (50.f - PulseFlash * 9.f), Raise);
 		T.BodyRoll += 0.08f * Raise * Reach.Y;
+	}
+	// Carry injuries: hunch over a sore torso or back, nurse a hurt arm at rest, favour the legs on foot.
+	if (bLocal && LocalRide.Fx > 0.f)
+	{
+		const float* Hurt = LocalRide.Hurt;
+		const float Show = FMath::Min(LocalRide.Fx, 1.f), Core = FMath::Max(Hurt[0], Hurt[4]) * Show;
+		T.TorsoBias += 0.2f * Core;
+		T.HeadPitch += 0.16f * Core;
+		T.BodyRoll += 0.07f * Show * (Hurt[2] - Hurt[1]);
+		const float Limp = Hurt[3] * Show * (bOnFoot ? FMath::Min(FMath::Abs(Spd) / 1.2f, 1.f) : 0.f);
+		T.BodyRoll += 0.1f * Limp * FMath::Sin(GetWorld()->GetTimeSeconds() * 7.f);
+		const float Brakes = FMath::Max(Input.FrontBrake, Input.RearBrake);
+		for (int32 s = 0; s < 2; ++s)
+		{
+			const float Goal = Raise > 0.f || StuntBlend > 0.f ? 0.f : MRSim::NurseArm(Hurt[1 + s] * Show, Spd, Brakes);
+			ArmNurse[s] = FMath::FInterpTo(ArmNurse[s], Goal, Dt, 3.f);
+			T.Grip[s] = FMath::Lerp(T.Grip[s], Hip + FVector(17.f, s ? -3.f : 3.f, RiderDims.Torso * 0.42f), FMath::SmoothStep(0.f, 1.f, ArmNurse[s]));
+		}
 	}
 	T.Hip = Hip;
 	T.HeadHint = Head;

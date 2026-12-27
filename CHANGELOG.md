@@ -2,6 +2,15 @@
 
 ## Unreleased — offline city branch
 
+- Rebuilt Drive By as its own solo mode: drones, six energy tools with unlocks, a tool wheel, optional slow motion and separate progress, controls and trainer options. Nothing from it stays loaded in other modes.
+- Added four radio stations with three tracks each and news bulletins, helmet and bike-speaker sound, and N to skip.
+- Added thunderstorms with lightning (can be turned off), steam from street covers, clearer storm daylight and brighter street lights.
+- Added rider stamina, landmark discovery for the teleport list and more accessibility settings.
+- Added street-level building detail: bay windows, doors, garden walls, bins and chimneys on houses, shopfronts, warehouse loading bays, fire escapes and painted walls, balconies, tower canopies, stone cornices and moored narrowboats.
+- Added yellow box junctions, clean UK asphalt, and edge lines that stop at side roads. Mapped footways no longer cover the road.
+- Cars wait for a clear exit before entering a junction. Pedestrians step aside from a fast rider, stop to look at a crash, use umbrellas in rain and wait on tram platforms.
+- Mirrors, plate, indicators and screen now come off a badly damaged motorcycle, and the headlight dims and fails. Repair restores them. An injured rider hunches, nurses a hurt arm when stopped and limps on foot.
+- Added Tools/Measure-Performance.ps1 for repeatable frame-time measurements.
 - Added directional motorcycle wear, deforming body panels and fittings, and a repair path that restores original geometry. Heavy damage can show mist and fluid drops. Effect intensity also controls these visuals.
 - Added offline drift under power and stunt balance and landing assistance to the trainer. Overrides clear on multiplayer entry.
 - Added a phone case, camera blend and right-hand pose. Phone notifications share the footer. The screen still uses the HUD and the browser runs in its own window.

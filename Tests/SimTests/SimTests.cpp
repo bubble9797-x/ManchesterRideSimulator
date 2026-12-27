@@ -579,6 +579,20 @@ static void TestStamina()
 	CHECK(std::fabs(A.Throttle-.6f)<.001f && B.Throttle==1,"only leg-powered vehicles tire");
 }
 
+static void TestLooseParts()
+{
+	using namespace MRSim;
+	FPartWear W;
+	for (int P=0;P<int(EPanel::Count);++P) CHECK(!W.Loose(EPanel(P)), "part %d fell off a new bike", P);
+	CHECK(Soreness(0)==0 && Soreness(100)==1 && Soreness(6)<Soreness(12), "soreness");
+	CHECK(NurseArm(1,0,0)==1 && NurseArm(1,5,0)==0 && NurseArm(1,0,.5f)==0 && NurseArm(.2f,0,0)==0, "a hurt arm still rides and brakes");
+	W=FPartWear::Legacy(1);
+	CHECK(W.Loose(EPanel::Mirror,1) && W.Loose(EPanel::Plate) && W.Loose(EPanel::Screen) && W.Loose(EPanel::Indicator,-1), "wrecked bike kept its small parts");
+	CHECK(!W.Loose(EPanel::Tank) && !W.Loose(EPanel::Exhaust) && !W.Loose(EPanel::Lever,1), "a structural part came off");
+	FPartWear Left; Left.Left=1; Left.Front=.6f;
+	CHECK(Left.Loose(EPanel::Mirror,-1) && !Left.Loose(EPanel::Mirror,1), "wrong mirror came off");
+}
+
 static void TestPlayModes()
 {
 	using namespace MRSim;
@@ -847,6 +861,10 @@ int main(int Argc, char** Argv)
 		const FApproach Enter{1,2,520,1}, Circle{1,0,850,2}, Equal{1,2,520,2}, Remote{3,0,50,3};
 		CHECK(Enter.YieldsTo(Circle) && !Circle.YieldsTo(Enter),"give way to circulating traffic");
 		CHECK(Equal.YieldsTo(Enter) && !Enter.YieldsTo(Equal),"stable merge order");
+		CHECK(StepAside(500,30,900)>40 && StepAside(500,-30,900)>40, "in the way of a rider");
+		CHECK(StepAside(-50,0,900)==0 && StepAside(500,200,900)==0 && StepAside(500,0,150)==0 && StepAside(2000,0,900)==0, "no danger");
+		for (float Side=0; Side<190; Side+=10) CHECK(Side+StepAside(400,Side,900)>=130, "still in the way at %.0f cm", Side);
+		CHECK(ExitBlocked(200,0,470) && !ExitBlocked(200,600,470) && !ExitBlocked(700,0,470), "junction exit");
 		CHECK(!Enter.YieldsTo(Remote) && ApproachSpeed(-10,800)==0 && ApproachSpeed(200,800)<800,"junction distance and stop");
 	}
 	{
@@ -1017,6 +1035,7 @@ int main(int Argc, char** Argv)
 	TestGeo();
 	TestStamina();
 	TestRadio();
+	TestLooseParts();
 	TestPlayModes();
 	TestDriveBy();
 	std::printf("\n%d checks, %d failures\n", GChecks, GFailures);
