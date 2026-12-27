@@ -185,8 +185,8 @@ The mode is fictional: energy tools against drones. No people are targets and no
 - [V] Native host and join: pair
 - [~] Browser interaction: companion self-test only, not driven from the phone by hand
 - [B] Apple Music: see section 5
-- [ ] Update from Build 3 and later to Build 15: needs the Build 15 installer
-- [~] Shipping package: commit d38f9d61 compiled, packaged (890 MB) and passed the staged launch check with a disposable profile. Not repeated for later commits, and not an installer
+- [ ] Update from Build 3 and later to Build 15: needs a Build 15 installer, and its checksum published on main and ride/windows-update, which needs the owner's approval
+- [V] Shipping package: commit 36b74ae4 compiled, packaged and passed the staged launch check with a disposable profile. A private test package, not an installer
 
 ## 9. Deliverables
 - [V] 1 Architecture document: `docs/ARCHITECTURE.md`, `docs/OVERHAUL.md`

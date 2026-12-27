@@ -27,7 +27,7 @@ first person, and wet cobbles.
 
 ## Next engineering steps
 
-1. Shipping client from the release commit. A private package of d38f9d61 passed the staged check.
+1. Shipping client from the release commit. A private package of 36b74ae4 passed the staged check.
 2. Windows and Linux servers, installer, checksum files, and update tests from Build 3 upward.
 3. Long ride for memory growth, and measurements in rain and at night.
 4. Smooth water edges in BuildCell.
