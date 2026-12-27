@@ -1,19 +1,51 @@
-# Manchester Ride Simulator â€¢ Build 9
-**Tricks & Stunts | Whatâ€™s changed since Build 6**
+# Discord announcement, Build 15
 
-The new freestyle wheel has **30 tricks**. Try Seat Stand, Bar Stand or Superman, then mix in can-cans, heel clicks, side-saddle poses and a wave. BMX and scooter riders also get airborne barspins and tailwhips.
+Draft. Post only after the update is live. Each part fits in one Discord message.
 
-**Pick your controls**
-Hold **B** or **View / Back**, aim with the mouse or right stick and release. Tap with the stick centred to cancel. Hold **1â€“6** for favourites. Change them in **Controls â†’ Tricks & Stunts**. Camera and replay are also on the wheel.
+## Part 1
 
-**Ride together**
-Friends can see trick changes. Chain different tricks for up to **5Ã—** and compare your relay score with the session leader. Casual ride? Hide freestyle scoring in Controls. Switching gestures now preserves the previous qualifying wheelie trick.
+# Manchester Ride Simulator: Build 15
+**New menus, friends, ride-outs and a much livelier Manchester**
 
-**Also new since Build 6**
-- Chaos rider falls, impact marks and a follow camera. Fender scrapes and sparks on 185 supported bikes, plus brake recovery fixes.
-- Find **Dirt Park** on the map for a banked circuit and four progression lanes.
-- Opt-in **Drive By** pulse tag, first to ten. Nearby riders receive priority for movement updates. Distant map updates, paged pings and a scrolling roster help with larger groups.
+**Every menu is new**
+- New Home, Garage, Rider, Map, Controls, Multiplayer and Settings, drawn over your bike in the live game
+- Search all 543 vehicles by brand or model
+- Zoom and drag the whole county map, then click to set a waypoint
+- Mouse, keyboard and controller. Text size from 80 to 140%
 
-**Known limits** Some tricks need a specific vehicle or airtime. Local and relay scores can differ. Some pose and terrain clipping may remain.
+**Friends**
+- Add someone by their exact name, or from the list of riders here now
+- See when friends are online
+- Requests wait for people who are offline
+- Remove or block anyone. Blocking also stops their chat, messages and voice reaching you
 
-**Availability** The server is running Build 9. Windows players on earlier builds can join the usual server and accept the update (about 486 MB). We verified a local login and a full download on the host. Public tunnel access still needs an off-site check.
+**Ride-outs**
+Set a waypoint, open Multiplayer, Ride-outs, and invite your friends. If they accept, the meeting point goes on their map. Nobody gets teleported.
+
+## Part 2
+
+**The city**
+- House fronts, shopfronts, fire escapes, balconies, canal banks and narrowboats
+- Tram platforms, bus lanes, yellow boxes, speed humps and manholes
+- 674 closed roads are open again, including Bollin Square
+- Traffic waits for a clear exit. Pedestrians step aside, use umbrellas and stop to look at crashes
+- Thunderstorms with lightning, which you can turn off
+
+**Riding**
+- Damage you can see: bent motorcycle bars and wheels, broken lights, lost mirrors and worn tyres
+- Injuries that heal, stamina, and four service stops marked with a green G
+- Getting off and walking works properly now
+- Four radio stations with news. Press N to skip
+- Solo trainer and codes, and a phone with a camera
+
+**Drive By is now solo only.** Clear the drones with six energy tools. It no longer runs on the server.
+
+## Part 3
+
+**How to update**
+Join the Manchester server as usual and accept the update. It is about {SIZE} MB. Your profile, bikes and login are kept. Friends need everyone on Build 15.
+
+**Good to know**
+- We've only tested the new menus with simulated controller input. Tell us if a button feels wrong
+- Apple Music isn't connected yet
+- Blocked riders can still be seen on the road

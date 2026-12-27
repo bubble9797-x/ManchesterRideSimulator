@@ -1,8 +1,8 @@
 # Manchester Riding Simulator
 
-## Offline city development branch
+## Build 15 candidate
 
-This is work in progress based on Build 14. Do not distribute the QA package as an update.
+Not released yet. Production is Build 14. Do not distribute QA packages as an update.
 See [the service guide](docs/SERVICE.md), [street data import](Tools/geo_pipeline/README.md)
 and [outstanding work](docs/OVERHAUL-NEXT.md).
 
@@ -17,6 +17,9 @@ Park and press **P** for the phone. **N** and **L** control the selected radio o
 system media commands. Apple Music opens externally. **F5** opens the offline trainer
 with drift, balance and landing options. **Rider condition & repairs** shows side wear
 and routes to a service stop. Repairs restore the original mesh and handling.
+
+**Menus** are explained in [docs/MENUS.md](docs/MENUS.md). **Friends and ride-outs** are under Multiplayer once you are signed in
+to the Manchester server; see [the server guide](docs/DEDICATED_SERVER.md).
 
 ## Build 9 · Tricks & Stunts
 
@@ -42,8 +45,8 @@ and friends join through Playit.gg.
 > ([day](docs/screenshot_piccadilly_day.png), [night](docs/screenshot_piccadilly_night.png),
 > [vehicles](docs/screenshot_vehicles.png)). The whole county's roads, buildings, areas and
 > real terrain are imported, with windowed faÃ§ades, road markings, street furniture and trees.
-> Buildings are still flat-roofed extrusions, and there's no traffic, pedestrians or landmark
-> models yet. Vehicle names are real models; their handling is modelled per type.
+> Traffic, pedestrians and trams are simple shapes.
+> Vehicle names are real models; their handling is modelled per type.
 
 ## Quick start
 
