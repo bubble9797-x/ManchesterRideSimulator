@@ -1,6 +1,6 @@
 # Discord announcement, Build 15
 
-Draft. Post only after the update is live. Each part fits in one Discord message.
+The update is live. Not posted yet. Each part fits in one Discord message.
 
 ## Part 1
 

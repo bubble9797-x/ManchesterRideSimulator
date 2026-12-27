@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.15.0, Build 15 (candidate)
+## 0.15.0, Build 15 (27 December 2026)
 
 - Redesigned every menu: new home, garage, rider, map, controls, multiplayer, more and settings pages with icons, live previews, sections, search and colour swatches. Mouse, keyboard and controller all work everywhere.
 - Added a zoomable county map to the menus, menu text size, a menu movement switch, and key rebinding that swaps clashing keys.

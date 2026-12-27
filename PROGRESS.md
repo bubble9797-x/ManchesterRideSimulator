@@ -1,6 +1,6 @@
-# Build 15 candidate, 27 December 2026
+# Build 15, released 27 December 2026
 
-Branch `ride/menus-friends`, draft pull request 3, game source `4338c3a7`. Production is still Build 14.
+Branch `ride/menus-friends`, draft pull request 3, game source `4338c3a7`. Live since 21:14 on 27 December.
 Exact files, release steps and rollback are in `HANDOVER.md`.
 
 ## What was tested
@@ -26,11 +26,27 @@ The upgrade test runs the installer's own update code on temporary copies (`Tool
 The real installer was also run silently into a temporary folder. Two copies of that installed game became friends on a
 throwaway relay, and the uninstaller then removed everything. Medium at 1080p in Piccadilly averages 58.4 fps, the same as before.
 
+## Release
+
+| Check on the live service | Result |
+|---|---|
+| Checksum records on `main` and `ride/windows-update` | both match the installer |
+| Live relay offers to builds 1 to 14; full Build 3 protocol download | pass |
+| Offers to builds 3 and 14 through the public Playit address | pass |
+| Packaged Build 15 game, graphics off, at its built-in public address | server answers in about half a second, 4 of 4 |
+| Accounts, server identity, settings, operators | unchanged, 8 accounts |
+
+Build 15 first went live at 21:00 and was withdrawn at 21:08, because the packaged game got no replies through Playit.
+Build 14 did the same. While either game renders on the hosting PC, that PC loses its internet connection: pings to
+other sites fail too, and return when the game closes. Loopback keeps working and the CPU is about 25% busy.
+The PC uses a USB Wi-Fi adapter. The same files went back live at 21:14. Nobody was connected at any point.
+
 ## Not tested
 
+- A signed-in rider on the live server with Build 15. No test account was made there
 - A physical controller, and sound by ear
 - The game from the Build 3 installer: that file is not on this PC. Only its protocol was tested
-- Playit from outside this PC, and the public checksum records. Both need the release
+- Playit from another internet connection
 - Friends with more than three riders
 
 ## Earlier notes

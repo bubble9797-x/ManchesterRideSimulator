@@ -1,9 +1,9 @@
 # Handover
 
 Updated 27 December 2026. Branch `ride/menus-friends`, draft pull request 3 (stacked on pull request 2,
-`ride/offline-city-overhaul`). Production is Build 14 and has not been touched.
+`ride/offline-city-overhaul`). Production is Build 15.
 
-## Build 15 candidate
+## Build 15
 
 | | |
 |---|---|
@@ -15,20 +15,17 @@ Updated 27 December 2026. Branch `ride/menus-friends`, draft pull request 3 (sta
 
 Evidence is at the top of `PROGRESS.md`.
 
-## Release steps, only after the owner approves
+## Live state
 
-1. Fast-forward `ride/windows-update` to this branch plus one commit adding `updates/15.sha256` from `Saved/Deploy15`.
-   The branch is a direct descendant, so nothing is rewritten. The workflow copies the record to `main` for Build 3.
-2. Wait for the workflow, then run `Tools/server/test_update_compatibility.ps1 -Installer <frozen installer>`.
-3. Ask riders to pause. Type `stop` in the live relay's console window. It runs from the `outputs` folder outside this
-   repository, with data in `%LOCALAPPDATA%/ManchesterRideServer` and UDP 127.0.0.1:9010 behind Playit.
-4. Copy the whole data folder again. A first backup with the old relay EXE is in the folder `MR-Backup-Before15` beside this
-   checkout, but players may have changed things since.
-5. Replace only the relay EXE. Copy the installer into `updates` as `.tmp`, check its hash, clear the read-only flag,
-   set its modified time to now and rename it to `ManchesterRide-Setup-15.exe`.
-6. Start the relay from Explorer so it keeps its own console. The log must say it offers 0.15.0 (build 15).
-7. Run the compatibility test again with `-CheckRelay -DownloadBuild3 -Port 9010`. Then join with an updated game.
-
+- Build 15 and relay 1.3.0 went live on 27 December 2026 with the owner's approval. Checks are in `PROGRESS.md`.
+- The relay runs from the `outputs` folder outside this repository, with data in `%LOCALAPPDATA%/ManchesterRideServer`
+  and UDP 127.0.0.1:9010 behind Playit. It has its own console window.
+- Backups are in `MR-Backup-Before15` beside this checkout: the old relay EXE, and data copies in `data`, `at-release`
+  and `at-release-2` (newest).
+- **Hosting PC problem, not caused by Build 15:** its internet connection drops while the game renders on it, so other
+  riders lose the server. Seen with Builds 14 and 15. Try a network cable, or another USB port away from USB 3 devices.
+  To test sign-in through Playit on that PC, run the game with `-nullrhi`.
+- Next release: use Build 16. Follow `docs/DEDICATED_SERVER.md` and get the owner's approval first.
 **Rollback:** `update off` in the console stops the offer at once. Then `stop`, move `ManchesterRide-Setup-15.exe` out of
 `updates`, put the old relay EXE back and start it. Keep the current data folder: the old relay ignores `friends.json`.
 Do not restore old accounts over newer ones. Players already on Build 15 can still join, without friends. Do not

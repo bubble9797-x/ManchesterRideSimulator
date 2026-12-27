@@ -1,8 +1,8 @@
 # Manchester Riding Simulator
 
-## Build 15 candidate
+## Build 15
 
-Not released yet. Production is Build 14. Do not distribute QA packages as an update.
+Released 27 December 2026 (0.15.0, relay 1.3.0). Do not distribute QA packages as an update.
 See [the service guide](docs/SERVICE.md), [street data import](Tools/geo_pipeline/README.md)
 and [outstanding work](docs/OVERHAUL-NEXT.md).
 
