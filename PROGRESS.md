@@ -1,3 +1,20 @@
+# Build 16, released 27 December 2026
+
+Rider Down and solo Run Over shipped to the Windows updater. See [HANDOVER.md](HANDOVER.md) for the exact installer, source, backup and rollback. The next changed installer needs Build 17 or higher.
+
+| Test | Observed result |
+|---|---|
+| UE 5.5.4 | Shipping compiled. Editor captures covered live falls, automatic recovery, enlarged prompts with reduced motion, simulated respawn and solo retry. |
+| Packaged game | Signed in to an isolated 1.3.0 relay. The initial benchmark run timed out. A normal headless run stayed connected until test shutdown after 45 seconds. |
+| Installer payload comparison | Hashed each of 21,182 files in each archive. Only the Shipping executable differed, and its SHA-256 matched the compiled file. |
+| Map and browser | 21,136 cell names and sizes matched. Other map and browser file hashes matched after verifying three JSON files against their Git blobs with original line endings. |
+| Windows installer | 21,185 files on fresh extraction. A temporary Build 15 installation upgraded with matching game files, preserved test save, mod and notes, and zero obsolete files. |
+| Publisher | Both public checksum URLs matched the exact installer. The live disk copy also matched. |
+| Production | Local offers for build numbers 1 through 15 matched. The full Build 3 protocol download matched SHA-256. Playit returned the right offer for 3 and 15 from the host. |
+| Server state | Six server account, settings and identity files matched the backup after activation. The process stayed running. |
+
+The protocol checks do not run a historical Build 3 installation. No external connection, signed-in production user, physical controller or rendered Shipping session was tested for this release. The hosting PC has a history of Wi-Fi interruptions while rendering, so the packaged session ran with graphics disabled.
+
 # Build 15, released 27 December 2026
 
 Branch `ride/menus-friends`, draft pull request 3, game source `4338c3a7`. Live since 21:14 on 27 December.
