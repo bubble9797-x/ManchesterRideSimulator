@@ -64,6 +64,8 @@ FMRRiderMesh MRBuildRiderMesh(const FMRRiderLook& Look, bool bMotoGear);
 /** Where the rider has to put their hands and feet (vehicle body space). Index 0 = left (-Y), 1 = right (+Y). */
 struct FMRRiderTargets
 {
+	float HandsetLift=0;
+	FVector HandsetFromEye=FVector::ZeroVector;
 	FVector Hip = FVector::ZeroVector;      // hip-joint centre
 	FVector HeadHint = FVector::ZeroVector; // rough head position for the vehicle's riding position
 	FVector Grip[2];

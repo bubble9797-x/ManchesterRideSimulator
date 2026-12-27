@@ -647,6 +647,7 @@ void AMRPlayerController::CheckOfflineSystems()
 			Check(PhoneHome() && Items.Num()==6,TEXT("phone home grid"));
 			break;
 		case 615:
+			Check(V->HasHandsetMesh() && V->GetCameraMode()==EMRCameraMode::FirstPerson,TEXT("phone case and first-person view"));
 			if (FParse::Param(FCommandLine::Get(),TEXT("MRPhoneShot")))
 				FScreenshotRequest::RequestScreenshot(FPaths::Combine(FPaths::ProjectSavedDir(),TEXT("PhoneQA.png")),false,false);
 			break;

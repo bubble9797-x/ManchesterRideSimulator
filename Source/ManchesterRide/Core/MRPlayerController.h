@@ -64,6 +64,13 @@ public:
 
 	// ---- Menu model for the HUD ----
 	EMRMenuScreen GetMenuScreen() const { return Screen; }
+	float HandsetOffset() const
+	{
+		if(Screen==EMRMenuScreen::Phone) return PhoneSlide();
+		if(PhoneClosed<0 || Screen!=EMRMenuScreen::None) return -1;
+		const float T=FMath::Clamp(float(FPlatformTime::Seconds()-PhoneClosed)*4.5f,0.f,1.f);
+		return T<1?1050.f*T*T:-1.f;
+	}
 	bool CanPlaySolo() const;
 	bool TrafficHidden() const { return bHideTraffic && CanPlaySolo(); }
 	bool IsSoloDrive() const { return bSoloDrive && CanPlaySolo(); }

@@ -1061,6 +1061,17 @@ void AMRRideVehicle::UpdateRiderPose(float DeltaSeconds)
 	else StuntClock += DeltaSeconds;
 	StuntBlend = FMath::FInterpConstantTo(StuntBlend, DisplayStunt && DisplayStunt == StuntId ? 1.f : 0.f, DeltaSeconds, 4.f);
 	MRStunts::Pose(T, DisplayStunt, FMath::SmoothStep(0.f,1.f,StuntBlend), StuntClock, Hgt, RigSeat, RigBars);
+	if(bLocal && !bReplayPlaying && !bCrashedNow)
+	{
+		const auto* OwnerPC=Cast<AMRPlayerController>(GetController());
+		const float Offset=OwnerPC?OwnerPC->HandsetOffset():-1.f;
+		if(Offset>=0)
+		{
+			T.HandsetLift=1.f-FMath::Clamp(Offset/850.f,0.f,1.f);
+			T.HandsetFromEye=FVector(1.5,0,0)+FirstPersonCamera->GetRelativeRotation().RotateVector(
+				FVector(23,8.5,-6-Offset*.025));
+		}
+	}
 
 	FMRRiderPose Pose;
 	MRSolveRiderPose(RiderDims, T, Pose);
@@ -1103,7 +1114,7 @@ void AMRRideVehicle::UpdateRiderPose(float DeltaSeconds)
 	// In first person the camera sits in the head: hide the head (and helmet) for the local player.
 	if (USceneComponent* HeadSeg = RiderSegs[static_cast<int32>(EMRRiderSeg::Head)])
 	{
-		const bool bShow = !(bLocal && CameraMode == EMRCameraMode::FirstPerson);
+		const bool bShow = !(bLocal && (CameraMode == EMRCameraMode::FirstPerson || HandsetBlendStart>=0));
 		if (HeadSeg->IsVisible() != bShow) HeadSeg->SetVisibility(bShow, true);
 	}
 }

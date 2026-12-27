@@ -1000,6 +1000,7 @@ void AMRPlayerController::OpenMenu(EMRMenuScreen NewScreen)
 	}
 	Typed.Reset(); ShortcutDue=0; PendingShortcut=NAME_None;
 	if (NewScreen == EMRMenuScreen::None) { CloseMenu(); return; }
+	if(Screen==EMRMenuScreen::Phone && NewScreen!=Screen && GetVehicle()) GetVehicle()->EndHandsetView();
 	if (Screen != EMRMenuScreen::None && Screen != NewScreen) ScreenStack.Push(Screen);
 	if (NewScreen == EMRMenuScreen::Garage && GetProfile()) { GarageVehicle = GetProfile()->VehicleId; GarageQuery.Reset(); }
 	Screen = NewScreen;
@@ -1009,7 +1010,7 @@ void AMRPlayerController::OpenMenu(EMRMenuScreen NewScreen)
 		PhoneClosed=-1;
 		if (ScreenStack.Num()==0) {PhonePage=MRHandset::EPage::Home; LastApp=0;}
 	}
-	if (Screen==EMRMenuScreen::Phone && GetVehicle()) GetVehicle()->SetCameraMode(EMRCameraMode::FirstPerson);
+	if (Screen==EMRMenuScreen::Phone && GetVehicle()) GetVehicle()->BeginHandsetView();
 	Selected = 0;
 	RebuildMenu();
 	ApplyInputContexts();
@@ -1029,7 +1030,8 @@ void AMRPlayerController::CloseMenu()
 {
 	// A failed handshake closed the transport. Dismiss its error on returning to play.
 	if (auto* Relay=GetServer(); Relay && Relay->GetState()==EMRServerState::Failed) Relay->Disconnect();
-	if (Screen==EMRMenuScreen::Phone) PhoneClosed=FPlatformTime::Seconds();
+	const bool LeavingPhone=Screen==EMRMenuScreen::Phone;
+	if (LeavingPhone) PhoneClosed=FPlatformTime::Seconds();
 	CodeDraft.Reset();
 	Screen = EMRMenuScreen::None;
 	ScreenStack.Reset();
@@ -1040,6 +1042,7 @@ void AMRPlayerController::CloseMenu()
 	bShowMouseCursor = false;
 	SetInputMode(FInputModeGameOnly());
 	ApplyProfileToVehicle();
+	if(LeavingPhone && GetVehicle()) GetVehicle()->EndHandsetView();
 }
 
 void AMRPlayerController::ShowPhoneHome()

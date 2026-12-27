@@ -136,13 +136,13 @@ void AMRHUD::DrawHUD()
 	if (PC->IsMenuOpen()) DrawMenu(PC);
 	else if (PC->PhoneClosed>=0)
 	{
-		const float T=FMath::Clamp(float(FPlatformTime::Seconds()-PC->PhoneClosed)*4.5f,0.f,1.f);
-		if (T<1) DrawPhone(PC,1050.f*T*T,true);
+		const float Offset=PC->HandsetOffset();
+		if (Offset>=0) DrawPhone(PC,Offset,true);
 		else PC->PhoneClosed=-1;
 	}
 	if (SC && SC->GetState() == EMRServerState::Updating && !PC->IsMenuOpen()) DrawUpdate();
 	DrawIntro();
-	if (PC->NoticeUntil>FPlatformTime::Seconds() && !PC->IsChatOpen())
+	if (PC->NoticeUntil>FPlatformTime::Seconds() && !PC->IsChatOpen() && PC->GetMenuScreen()!=EMRMenuScreen::Phone)
 	{
 		Panel(Canvas->ClipX*.5f-190*S,Canvas->ClipY*.80f,380*S,42*S,UI::PanelBg);
 		Text(PC->NoticeText,Canvas->ClipX*.5f,Canvas->ClipY*.80f+6*S,UI::White,.85f,false,true);
@@ -421,7 +421,8 @@ void AMRHUD::DrawPhone(AMRPlayerController* PC,float Slide,bool Closing)
 			Rect(5+J*157%464,V,2,5+J%7,FLinearColor(1,1,1,.23f));
 		}
 	}
-	Label(PC->GetMenuFooter().ToString(),Width*.5f,778,.94f,Secondary,380,true);
+	const bool Notice=PC->NoticeUntil>FPlatformTime::Seconds();
+	Label(Notice?PC->NoticeText:PC->GetMenuFooter().ToString(),Width*.5f,778,.94f,Secondary,380,true);
 	Rect(Width*.5f-67,827,134,5,Ink);
 }
 

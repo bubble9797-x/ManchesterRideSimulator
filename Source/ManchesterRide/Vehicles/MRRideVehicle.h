@@ -93,6 +93,10 @@ public:
 
 	UFUNCTION(BlueprintCallable, Category = "Camera") void CycleCameraMode();
 	void SetCameraMode(EMRCameraMode Mode);
+	virtual void CalcCamera(float DeltaTime,FMinimalViewInfo& OutResult) override;
+	void BeginHandsetView();
+	void EndHandsetView();
+	bool HasHandsetMesh() const;
 	EMRCameraMode GetCameraMode() const { return CameraMode; }
 	void AddLookInput(FVector2D Delta);
 	void ToggleReplay();
@@ -310,6 +314,15 @@ private:
 
 	// Camera
 	EMRCameraMode CameraMode = EMRCameraMode::ThirdPerson;
+	EMRCameraMode BeforeHandset=EMRCameraMode::ThirdPerson;
+	bool bHandsetView=false;
+	double HandsetBlendStart=-1;
+	FVector HandsetFrom=FVector::ZeroVector;
+	FQuat HandsetRotation=FQuat::Identity;
+	float HandsetFov=90;
+	UPROPERTY(Transient) TObjectPtr<UProceduralMeshComponent> HandsetCase;
+	void StartHandsetBlend();
+	void BuildHandsetCase();
 	FRotator LookOffset = FRotator::ZeroRotator;
 	float LookIdleTime = 0.f;
 	float CameraSensitivity = 1.f;

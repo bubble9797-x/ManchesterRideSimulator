@@ -768,14 +768,19 @@ void MRSolveRiderPose(const FMRRiderDims& D, const FMRRiderTargets& T, FMRRiderP
 		const float Side = s == 0 ? -1.f : 1.f;
 		const FVector Sj = Sc + Y * (Side * D.ShoulderHalf);
 		FVector WristAt;
-		const FVector Elbow = TwoBone(Sj, Wrist[s], D.UpperArm, D.Forearm, RollQ.RotateVector(FVector(-0.3f, Side * 0.75f, -0.6f)), WristAt);
+		// Anchor to the solved eye, after torso reach, so changing riders cannot shift the phone grip.
+		const float Lift=s==1?T.HandsetLift:0.f;
+		const FVector Palm=FMath::Lerp(T.Grip[s],Out.Eye+T.HandsetFromEye,Lift);
+		const FVector Target=Lift>0?Palm+FMath::Lerp(HandBack,FVector(-.12,.38,-.917)*D.Hand,Lift).GetSafeNormal()*D.Hand:Wrist[s];
+		const FVector Elbow = TwoBone(Sj, Target, D.UpperArm, D.Forearm, RollQ.RotateVector(FVector(-0.3f, Side * 0.75f, -0.6f)), WristAt);
+		const FVector Fingers=WristAt+(Palm-Target);
 		Out.Seg[static_cast<int32>(s == 0 ? EMRRiderSeg::UpperArmL : EMRRiderSeg::UpperArmR)] = Bone(Sj, Elbow);
 		Out.Seg[static_cast<int32>(s == 0 ? EMRRiderSeg::ForearmL : EMRRiderSeg::ForearmR)] = Bone(Elbow, WristAt);
-		Out.Seg[static_cast<int32>(s == 0 ? EMRRiderSeg::HandL : EMRRiderSeg::HandR)] = Bone(WristAt, WristAt + (T.Grip[s] - Wrist[s]));
+		Out.Seg[static_cast<int32>(s == 0 ? EMRRiderSeg::HandL : EMRRiderSeg::HandR)] = Bone(WristAt,Fingers);
 		J(s == 0 ? EMRRiderJoint::ShL : EMRRiderJoint::ShR) = Sj;
 		J(s == 0 ? EMRRiderJoint::ElbowL : EMRRiderJoint::ElbowR) = Elbow;
 		J(s == 0 ? EMRRiderJoint::WristL : EMRRiderJoint::WristR) = WristAt;
-		J(s == 0 ? EMRRiderJoint::HandL : EMRRiderJoint::HandR) = WristAt + (T.Grip[s] - Wrist[s]);
+		J(s == 0 ? EMRRiderJoint::HandL : EMRRiderJoint::HandR) = Fingers;
 	}
 
 	// Legs: ball of the foot on the target; point the toes down further if the leg can't reach (ankling).
