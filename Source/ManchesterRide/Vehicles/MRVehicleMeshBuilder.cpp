@@ -1,4 +1,5 @@
 #include "Vehicles/MRVehicleMeshBuilder.h"
+#include "Sim/VehicleCatalog.h"
 
 using MRSim::EVehicleCategory;
 using MRSim::ETyre;
@@ -346,6 +347,7 @@ namespace
 				TubeRaw(W[EMRVisMat::Chrome], HubP, RimP, S.SpokeR, S.SpokeR, 4);
 			}
 		}
+		Tube(W[EMRVisMat::Chrome], FVector(RimIn - 2.6f, 0.f, 0.f), FVector(RimIn + 0.4f, 0.f, 0.f), 0.32f, 0.38f, 6, true); // valve
 		if (S.CastArms > 0)
 		{
 			for (int32 k = 0; k < S.CastArms; ++k)
@@ -393,6 +395,36 @@ namespace
 
 	bool Has(const FString& Id, const TCHAR* Key) { return Id.Contains(Key, ESearchCase::IgnoreCase); }
 
+	/**
+	 * What makes each vehicle its own model. Its place among the vehicles of its category is read as
+	 * digits, one per feature, so two vehicles of a category never share the same set of features.
+	 * Vary() adds small differences in size on top.
+	 */
+	struct FStyle
+	{
+		int32 Slot = 0;
+		uint32 Seed = 0;
+		explicit FStyle(const FString& Id)
+		{
+			static const TMap<FString, int32> Places = []()
+			{
+				TMap<FString, int32> Out;
+				int32 Next[16] = {};
+				for (const MRSim::FVehicleEntry& E : MRSim::FVehicleCatalog::All()) Out.Add(UTF8_TO_TCHAR(E.Id.c_str()), Next[int32(E.Params.Category)]++);
+				return Out;
+			}();
+			Slot = Places.FindRef(Id);
+			Seed = FCrc::StrCrc32(*Id.ToLower());
+		}
+		/** The next feature: a number from 0 to Options - 1. Call in the same order every time. */
+		int32 Pick(int32 Options) { const int32 D = Slot % Options; Slot /= Options; return D; }
+		float Vary(int32 Which, float Low, float High) const
+		{
+			const uint32 H = HashCombineFast(Seed, uint32(Which) * 2654435761u);
+			return FMath::Lerp(Low, High, float(H % 1009) / 1008.f);
+		}
+	};
+
 	// ------------------------------------------------------------------ bicycles / e-bikes / BMX
 	void BuildBicycle(FMRVehicleVisual& V, const MRSim::FVehicleParams& P, const FString& Id)
 	{
@@ -437,13 +469,34 @@ namespace
 		const FVector SaddleP = BB + SDir * SH;
 		const float RTube = bBmx ? 1.4f : bDh ? 2.5f : bDrop ? 1.8f : 2.1f;
 		const float RDown = bEbike ? 3.3f : bBmx ? 1.6f : bDh ? 3.f : bDrop ? 2.1f : 2.5f;
+		FStyle Style(Id);
+		const int32 FrameKind = Style.Pick(6), SaddleKind = Style.Pick(4), RimKind = Style.Pick(3), TrimKind = Style.Pick(4);
+		const int32 Kit = P.ConversionKit;
 		const float HubHalf = bDrop || bCommuter ? 5.f : bBmx ? 5.5f : 7.4f;
 
 		FMRPartMesh& B = V.Body;
 		// Main triangle
 		Tube(B[EMRVisMat::Paint], HeadLow - D * 1.5f, HeadTop + D * 1.5f, 2.3f, 2.3f, 16, true);                  // head tube
 		Disc(B[EMRVisMat::Black], HeadTop + D * 1.6f, D, 1.6f, 2.5f, 0.8f, 20);                                   // headset cup
-		Tube(B[EMRVisMat::Paint], HeadLow + D * 1.5f, BB + FVector(1.f, 0, 1.f), RDown, RDown * 0.95f, 14, false); // down tube
+		{
+			const FVector DownA = HeadLow + D * 1.5f, DownB = BB + FVector(1.f, 0, 1.f);
+			const FVector Over = FVector::CrossProduct((DownB - DownA).GetSafeNormal(), AxisY).GetSafeNormal() * (((DownB - DownA) ^ AxisY).Z < 0.f ? -1.f : 1.f);
+			if (FrameKind == 1) PathTube(B[EMRVisMat::Paint], { DownA, FMath::Lerp(DownA, DownB, 0.22f) + Over * 1.6f, FMath::Lerp(DownA, DownB, 0.6f) + Over * 0.9f, DownB }, RDown * 1.04f, 14, false); // hydroformed curve
+			else if (FrameKind == 4) Bar(B[EMRVisMat::Paint], DownA, DownB, RDown * 1.7f, RDown * 2.5f);              // deep moulded beam
+			else Tube(B[EMRVisMat::Paint], DownA, DownB, RDown, RDown * 0.95f, 14, false);
+			// Bands and a head badge in this model's own trim.
+			const EMRVisMat Trim = TrimKind == 0 ? EMRVisMat::Black : TrimKind == 1 ? EMRVisMat::Alloy : TrimKind == 2 ? EMRVisMat::Gold : EMRVisMat::Chrome;
+			const float Band = Style.Vary(1, 0.3f, 0.5f);
+			if (FrameKind != 4)
+				for (int32 k = 0; k < 1 + TrimKind; ++k)
+				{
+					const FVector Q = FMath::Lerp(DownA, DownB, Band + 0.045f * k) + (FrameKind == 1 ? Over * 1.25f : FVector::ZeroVector);
+					Tube(B[Trim], Q, Q + (DownB - DownA).GetSafeNormal() * 1.1f, RDown * 1.09f, RDown * 1.09f, 16, true);
+				}
+			Disc(B[Trim], (HeadLow + HeadTop) * 0.5f + FVector(2.4f, 0, 0), FVector(1, 0, 0), 0.f, Style.Vary(2, 1.1f, 1.7f), 0.4f, 16);
+			for (int32 k = 0; k < 2; ++k) // bottle bosses
+				Tube(B[EMRVisMat::Chrome], FMath::Lerp(DownA, DownB, 0.55f + 0.12f * k), FMath::Lerp(DownA, DownB, 0.55f + 0.12f * k) + Over * (RDown + 0.35f), 0.35f, 0.35f, 6, true);
+		}
 		Tube(B[EMRVisMat::Paint], BB - SDir * 1.f, SeatCluster + SDir * 1.f, RTube, RTube, 14, true);             // seat tube
 		if (bStepThrough)
 		{
@@ -451,7 +504,23 @@ namespace
 		}
 		else
 		{
-			Tube(B[EMRVisMat::Paint], HeadTop - D * 1.5f, SeatCluster - SDir * 1.5f, RTube, RTube * 0.92f, 14, false); // top tube
+			const FVector TopA = HeadTop - D * 1.5f, TopB = SeatCluster - SDir * 1.5f, Lower = SeatCluster - SDir * (ST * 0.3f);
+			switch (FrameKind)
+			{
+			case 1: PathTube(B[EMRVisMat::Paint], { TopA, FMath::Lerp(TopA, TopB, 0.45f) + FVector(0, 0, 2.2f), TopB }, RTube, 14, false); break; // gentle arch
+			case 2: // dropped top tube with a brace up to the seat clamp
+				Tube(B[EMRVisMat::Paint], TopA, Lower, RTube, RTube * 0.92f, 14, false);
+				Tube(B[EMRVisMat::Paint], FMath::Lerp(TopA, Lower, 0.68f), TopB, RTube * 0.6f, RTube * 0.6f, 10, false);
+				break;
+			case 3: // twin slim tubes
+				for (const float Side : { -1.f, 1.f }) Tube(B[EMRVisMat::Paint], TopA + AxisY * (Side * RTube * 0.75f), TopB + AxisY * (Side * RTube * 0.75f), RTube * 0.62f, RTube * 0.62f, 10, false);
+				break;
+			case 4: Bar(B[EMRVisMat::Paint], TopA, TopB, RTube * 2.f, RTube * 1.6f); break;
+			case 5: PathTube(B[EMRVisMat::Paint], { TopA, FMath::Lerp(TopA, TopB, 0.5f) - FVector(0, 0, 3.4f), TopB - SDir * 2.f }, RTube * 0.95f, 14, false); break; // swept line
+			default: Tube(B[EMRVisMat::Paint], TopA, TopB, RTube, RTube * 0.92f, 14, false); break;
+			}
+			if (FrameKind == 1 || FrameKind == 4) // gusset plate behind the head tube
+				Bar(B[EMRVisMat::Paint], HeadTop - D * (HT * 0.4f), FMath::Lerp(HeadLow, BB, 0.24f) + FVector(0, 0, RDown), 2.2f, 3.f);
 		}
 		Tube(B[EMRVisMat::Paint], BB - AxisY * 3.5f, BB + AxisY * 3.5f, 2.2f, 2.2f, 16, true);                   // BB shell
 		if (bBmx) Bar(B[EMRVisMat::Paint], HeadLow + D * 3.f - FVector(0, 0, 0), BB + (HeadLow - BB) * 0.35f, 1.f, 1.2f); // gusset
@@ -498,7 +567,12 @@ namespace
 		{
 			const FVector Sc = SaddleP + FVector(-1.5f, 0, 2.f);
 			const FQuat Q = FQuat(FVector::RightVector, Rad(bBmx ? -12.f : 0.f));
-			const float Wd = bCommuter ? 1.3f : 1.f;
+			const float Wd = (bCommuter ? 1.3f : 1.f) * (SaddleKind == 1 ? 0.86f : SaddleKind == 2 ? 1.18f : 1.f) * Style.Vary(3, 0.95f, 1.05f);
+			if (SaddleKind == 1) Bar(B[EMRVisMat::Black], Sc + Q.RotateVector(FVector(-9.f, 0, 2.5f)), Sc + Q.RotateVector(FVector(6.f, 0, 1.8f)), 1.8f, 0.5f); // centre channel
+			if (SaddleKind == 2)
+				for (const float Side : { -1.f, 1.f }) Helix(B[EMRVisMat::Chrome], Sc + Q.RotateVector(FVector(-8.f, Side * 4.f, -6.f)), Sc + Q.RotateVector(FVector(-8.f, Side * 4.f, -1.5f)), 1.3f, 0.28f, 4.f); // sprung
+			if (SaddleKind == 3)
+				for (const float Side : { -1.f, 1.f }) Tube(B[EMRVisMat::Paint], Sc + Q.RotateVector(FVector(-9.f, Side * 4.2f * Wd, 1.9f)), Sc + Q.RotateVector(FVector(9.f, Side * 1.5f, 1.3f)), 0.3f, 0.3f, 6, true); // piping
 			Ellipsoid(B[EMRVisMat::Seat], Sc + Q.RotateVector(FVector(-5.f, 0, 0)), FVector(8.f, 7.f * Wd, 2.6f), Q, 18, 8);
 			Ellipsoid(B[EMRVisMat::Seat], Sc + Q.RotateVector(FVector(7.f, 0, -0.3f)), FVector(9.f, 3.2f * Wd, 2.f), Q, 16, 8);
 			for (const float Side : { -1.f, 1.f })
@@ -563,6 +637,26 @@ namespace
 		}
 
 		// E-bike motor and battery
+		if (Kit > 0)
+		{
+			// A conversion kit looks added on: strapped battery, controller box, cable and bar display. Bigger kit, bigger parts.
+			const FVector DtA = HeadLow + D * 1.5f, DtB = BB + FVector(1.f, 0, 1.f), Dt = (DtB - DtA).GetSafeNormal();
+			FVector Over = FVector::CrossProduct(Dt, AxisY).GetSafeNormal();
+			if (Over.Z < 0.f) Over *= -1.f;
+			const float Tall = 5.f + Kit * 1.1f, Broad = 6.4f + Kit * 0.8f, From = 0.34f - Kit * 0.03f, To = 0.68f + Kit * 0.03f;
+			const FVector Lift = Over * (RDown + Tall * 0.5f + 0.4f);
+			Bar(B[EMRVisMat::Black], FMath::Lerp(DtA, DtB, From) + Lift, FMath::Lerp(DtA, DtB, To) + Lift, Broad, Tall, Over);
+			for (const float At : { From + 0.07f, To - 0.07f }) // straps
+				Bar(B[EMRVisMat::Alloy], FMath::Lerp(DtA, DtB, At) + Lift - Dt * 0.9f, FMath::Lerp(DtA, DtB, At) + Lift + Dt * 0.9f, Broad + 0.5f, Tall + 0.5f, Over);
+			for (int32 k = 0; k < 4; ++k) // charge lights
+				Box(B[k < 3 ? EMRVisMat::Lens : EMRVisMat::RedLens], FMath::Lerp(DtA, DtB, From + 0.13f) + Lift + Dt * (k * 1.3f) + AxisY * (Broad * 0.5f + 0.1f), FRotationMatrix::MakeFromXZ(Dt, Over).ToQuat(), FVector(0.4f, 0.12f, 0.25f));
+			const FVector Box0 = BB + SDir * 12.f + FVector(-4.5f, 0, 0);
+			Box(B[EMRVisMat::Alloy], Box0, FRotationMatrix::MakeFromXZ(FVector(SDir.Z, 0, -SDir.X), SDir).ToQuat(), FVector(1.8f + Kit * 0.2f, 3.4f, 5.f + Kit)); // controller
+			PathTube(B[EMRVisMat::Black], { FMath::Lerp(DtA, DtB, To) + Lift, Box0 + FVector(1.f, 2.f, 3.f), BB + FVector(-7.f, -5.f, 1.f), RearAxle + FVector(8.f, -(HubHalf + 1.8f), 1.f), RearAxle - AxisY * (HubHalf + 1.5f) }, 0.45f, 6, true); // phase wires
+			if (Kit >= 3) Bar(B[EMRVisMat::Alloy], RearAxle - AxisY * (HubHalf + 1.8f), RearAxle + (BB - RearAxle).GetSafeNormal() * 11.f - AxisY * (HubHalf + 1.8f), 0.8f, 2.4f); // torque arm
+			Box(V.Steer[EMRVisMat::Black], HeadTop + D * 7.f + FVector(5.f - L, 0, 3.f), FQuat(FVector::RightVector, Rad(-25.f)), FVector(3.f, 4.2f, 0.8f)); // display
+			Box(V.Steer[EMRVisMat::Lens], HeadTop + D * 7.f + FVector(4.7f - L, 0, 3.8f), FQuat(FVector::RightVector, Rad(-25.f)), FVector(2.2f, 3.3f, 0.12f));
+		}
 		if (bEbike)
 		{
 			const FVector DtDir = (BB - HeadLow).GetSafeNormal();
@@ -644,7 +738,7 @@ namespace
 		const FVector StemEnd = StemBase + StemDir * StemL;
 		Bar(St[EMRVisMat::Black], Sv(StemBase - StemDir * 2.f), Sv(StemEnd + StemDir * 1.f), 3.8f, 3.6f);
 		const FVector BarC = StemEnd + FVector(0, 0, bMtbLike ? 1.f : 0.f);
-		float BarW = (bBmx ? 72.f : bDrop ? 42.f : bCommuter ? 62.f : bDh ? 80.f : 78.f) * FMath::Max(K, 0.82f);
+		float BarW = (bBmx ? 72.f : bDrop ? 42.f : bCommuter ? 62.f : bDh ? 80.f : 78.f) * FMath::Max(K, 0.82f) * Style.Vary(4, 0.96f, 1.04f);
 		if (bBmx)
 		{
 			for (const float Side : { -1.f, 1.f })
@@ -708,7 +802,7 @@ namespace
 			// Red rear reflector under the saddle (fitted to every new bike sold in the UK).
 			Box(B[EMRVisMat::RedLens], SaddleP - SDir * 9.f + FVector(-2.5f, 0, 0), FQuat(FVector::RightVector, Rad(-15.f)), FVector(0.6f, 2.5f, 1.6f));
 			// Bottle and cage on the down tube (road, gravel, XC and trail bikes).
-			if (!bBmx && !bCommuter && !bEbike && !bDh && !bCargo)
+			if (!bBmx && !bCommuter && !bEbike && !bDh && !bCargo && !Kit)
 			{
 				const FVector Over = DtUnder.GetSafeNormal() * (RDown + 3.8f); // DtUnder points to the top side of the down tube
 				const FVector C0 = FMath::Lerp(DtB, DtA, 0.3f) + Over, C1 = FMath::Lerp(DtB, DtA, 0.58f) + Over;
@@ -736,10 +830,10 @@ namespace
 			: bBmx ? 5.6f : bDh ? 6.4f : 6.1f;
 		W.TyreH = W.TyreW * (bFat ? 0.9f : 0.92f);
 		W.Knobs = bKnobbly ? 1 : 0;
-		W.Spokes = bBmx ? 36 : bDrop ? 24 : 32;
+		W.Spokes = (bBmx ? 36 : bDrop ? 24 : 32) - (RimKind == 2 ? 8 : 0);
 		W.SpokeR = 0.11f;
-		W.RimDepth = Has(Id, TEXT("aero")) ? 5.5f : bFat ? 3.f : 2.2f;
-		W.bRimBlack = !bBmx;
+		W.RimDepth = (Has(Id, TEXT("aero")) ? 5.5f : bFat ? 3.f : 2.2f) * (RimKind == 0 ? 1.f : RimKind == 1 ? 1.35f : bDrop ? 2.1f : 1.7f);
+		W.bRimBlack = bBmx ? RimKind == 2 : RimKind != 1;
 		W.HubHalf = HubHalf;
 		W.RotorR = RotorR;
 		FWheelSpec Wf = W, Wr = W;
@@ -748,6 +842,7 @@ namespace
 		Wr.CogMin = bSingleSpeed ? CogR : 2.1f;
 		Wr.CogMax = bSingleSpeed ? CogR : (bDrop ? 6.2f : 10.2f);
 		if (bHubMotor) { Wr.HubMotorR = 7.5f; Wr.Spokes = 32; }
+		if (Kit > 0) { Wr.HubMotorR = FMath::Min(5.6f + Kit * 1.9f, RR * 0.45f); Wr.Spokes = 36; }
 		BuildWheel(V.FrontWheel, Wf);
 		BuildWheel(V.RearWheel, Wr);
 
@@ -805,6 +900,8 @@ namespace
 			Cyl = bCruiser ? 2 : Has(Id, TEXT("single")) || Has(Id, TEXT("supermoto")) || Tq < 20.f ? 1 : Has(Id, TEXT("triple")) ? 3 : (Has(Id, TEXT("superbike")) || Has(Id, TEXT("1300")) || Has(Id, TEXT("900"))) ? 4 : 2;
 		}
 
+		FStyle Style(Id);
+		const int32 FaceKind = Style.Pick(5), TankKind = Style.Pick(4), TailKind = Style.Pick(4), WheelKind = Style.Pick(3);
 		const float Rake = bCruiser ? 32.f : bDirt || bAdventure || bSupermoto ? 27.f : bTrials ? 23.f : 24.5f;
 		const FVector D(-FMath::Sin(Rad(Rake)), 0.f, FMath::Cos(Rad(Rake)));
 		const FVector FrontAxle(L, 0.f, RF), RearAxle(0.f, 0.f, RR);
@@ -1040,6 +1137,40 @@ namespace
 				Box(B[EMRVisMat::Black], FVector(L * 0.1f, Side * 24.f, RR + 22.f), FQuat::Identity, FVector(20.f, 7.f, 16.f)); // panniers
 		}
 
+		// This model's own bodywork
+		{
+			const float Tw = (bDirt ? 12.f : 16.f) * Ks;
+			for (const float Side : { -1.f, 1.f })
+			{
+				const FQuat Lean(FVector::RightVector, Rad(bDirt ? -24.f : -8.f));
+				if (TankKind == 1) // scooped shroud with a dark vent
+				{
+					Box(B[EMRVisMat::Paint], TankC + FVector(8.f * Ks, Side * (Tw + 1.f), -5.f * Ks), Lean, FVector(11.f, 1.1f, 6.f) * Ks);
+					Box(B[EMRVisMat::Black], TankC + FVector(12.f * Ks, Side * (Tw + 2.2f * Ks), -5.f * Ks), Lean, FVector(5.f, 0.5f, 2.6f) * Ks);
+				}
+				else if (TankKind == 2) // two stacked blades
+					for (int32 k = 0; k < 2; ++k)
+						Box(B[k ? EMRVisMat::Black : EMRVisMat::Paint], TankC + FVector((9.f - k * 5.f) * Ks, Side * (Tw + (1.f + k) * Ks), (-3.f - k * 6.f) * Ks), Lean, FVector(12.f - k * 3.f, 0.7f, 2.2f) * Ks);
+				else if (TankKind == 3) // knee pads and piping
+				{
+					Ellipsoid(B[EMRVisMat::Rubber], TankC + FVector(-9.f * Ks, Side * (Tw - 2.f * Ks), -2.f * Ks), FVector(7.f, 1.6f, 4.5f) * Ks, Lean, 14, 6);
+					Tube(B[EMRVisMat::Alloy], TankC + FVector(-14.f * Ks, Side * (Tw - 3.f * Ks), 4.f * Ks), TankC + FVector(14.f * Ks, Side * (Tw - 4.f * Ks), 4.5f * Ks), 0.45f * Ks, 0.45f * Ks, 6, true);
+				}
+				if (!bElectric) // cover bolts
+					for (int32 k = 0; k < 5; ++k)
+						Tube(B[EMRVisMat::Chrome], EC + (Circ(2.f * PI * k / 5.f) * 7.5f + AxisY * (Side * (bCruiser ? 13.f : 12.f))) * Ks, EC + (Circ(2.f * PI * k / 5.f) * 7.5f + AxisY * (Side * (bCruiser ? 14.f : 13.f))) * Ks, 0.7f * Ks, 0.7f * Ks, 6, true);
+			}
+			if (!bLightE && !bTrials) Disc(B[EMRVisMat::Chrome], TankC + FVector(-2.f, 0, bDirt ? 9.f : 12.f) * Ks, FVector::UpVector, 0.f, Style.Vary(1, 2.4f, 3.4f) * Ks, 1.4f * Ks, 20); // filler cap
+
+			const FVector TailP(-L * (bDirt ? 0.02f : 0.f), 0, SeatZ + (bDirt ? 1.f : -3.f) * Ks);
+			if (TailKind == 1) Box(B[EMRVisMat::RedLens], TailP + FVector(-3.f, 0, -2.f) * Ks, FQuat::Identity, FVector(1.2f, 7.f, 0.9f) * Ks);          // slim light bar
+			else if (TailKind == 2)
+				for (const float Side : { -1.f, 1.f }) Disc(B[EMRVisMat::RedLens], TailP + FVector(-3.f, Side * 4.5f, -2.f) * Ks, FVector(1, 0, 0), 0.f, 2.1f * Ks, 1.2f * Ks, 16); // twin round lights
+			else if (TailKind == 3)
+				for (const float Side : { -1.f, 1.f }) // grab rails
+					PathTube(B[EMRVisMat::Alloy], { FVector(L * 0.16f, Side * 10.f * Ks, SeatZ - 5.f * Ks), FVector(L * 0.05f, Side * 11.f * Ks, SeatZ + 1.f * Ks), TailP + FVector(-2.f, Side * 4.f, 2.f) * Ks }, 0.9f * Ks, 8, true);
+		}
+
 		// Swingarm + chain (rotates about SP)
 		V.bHasSwingarm = true;
 		V.SwingPivot = SP;
@@ -1159,6 +1290,28 @@ namespace
 			V.Bars = Cb + FVector(-5.f, 0, 1.f);
 			V.BarHalfWidth = H - 7.f;
 		}
+		{
+			// The face of each model: lamps, screens and plates differ.
+			const FVector Face = (bDirt || bTrials || bSupermoto ? UpperClamp + FVector(9.f, 0, -5.f) * Ks : LowerClamp + FVector(20.f, 0, 4.f) * Ks);
+			if (!bFaired)
+			{
+				if (FaceKind == 1) for (const float Side : { -1.f, 1.f }) { Tube(St[EMRVisMat::Black], Sv(Face + FVector(-4.f, Side * 5.f, 0) * Ks), Sv(Face + FVector(1.f, Side * 5.f, 0) * Ks), 3.4f * Ks, 3.8f * Ks, 16, true); Disc(St[EMRVisMat::Lens], Sv(Face + FVector(1.3f, Side * 5.f, 0) * Ks), FVector(1, 0, 0), 0.f, 3.1f * Ks, 0.4f, 16); }
+				if (FaceKind == 2) { Box(St[EMRVisMat::Black], Sv(Face), FQuat::Identity, FVector(2.f, 9.f, 2.2f) * Ks); Box(St[EMRVisMat::Lens], Sv(Face + FVector(2.f, 0, 0) * Ks), FQuat::Identity, FVector(0.3f, 8.2f, 1.2f) * Ks); }
+				if (FaceKind == 3) for (const float Side : { -1.f, 1.f }) Bar(St[EMRVisMat::Paint], Sv(Face + FVector(1.f, 0, -6.f) * Ks), Sv(Face + FVector(-2.f, Side * 9.f, 7.f) * Ks), 1.6f * Ks, 4.f * Ks, FVector(1, 0, 0));
+				if (FaceKind == 4) Ellipsoid(St[EMRVisMat::Black], Sv(Face + FVector(-3.f, 0, 12.f) * Ks), FVector(1.2f, 10.f, 8.f) * Ks, FQuat(FVector::RightVector, Rad(-32.f)), 18, 8); // fly screen
+			}
+			else if (FaceKind)
+				for (const float Side : { -1.f, 1.f }) // winglets and lamp brows on faired bikes
+				{
+					const FVector Root = UpperClamp + FVector(20.f, Side * 17.f, -12.f - 3.f * FaceKind) * Ks;
+					Box(B[FaceKind % 2 ? EMRVisMat::Black : EMRVisMat::Paint], Root, FQuat(FVector::ForwardVector, Rad(Side * (10.f * FaceKind - 20.f))), FVector(4.f + FaceKind, 5.f + FaceKind, 0.6f) * Ks);
+				}
+			for (const float Side : { -1.f, 1.f }) // brake line and fork clamp bolts
+			{
+				Tube(St[EMRVisMat::Chrome], Sv(UpperClamp + D * 3.4f + AxisY * (Side * ForkY)), Sv(UpperClamp + D * 4.4f + AxisY * (Side * ForkY)), 1.5f * Ks, 1.5f * Ks, 8, true);
+				if (Side < 0.f || !bDirt) PathTube(Lw[EMRVisMat::Black], { Lv(FrontAxle + D * (Split + 2.f) + FVector(3.2f * Ks, Side * ForkY, 0)), Lv(FrontAxle + D * (Split * 0.5f) + FVector(4.2f * Ks, Side * (ForkY - 1.f), 0)), Lv(FrontAxle + FVector(4.f * Ks, Side * (ForkY - 3.f), 9.f * Ks)) }, 0.35f, 6, false);
+			}
+		}
 		if (!bDirt && !bTrials && !bFaired)
 		{
 			const FVector Lamp = LowerClamp + FVector(12.f, 0, 4.f) * Ks;
@@ -1195,9 +1348,9 @@ namespace
 		const bool bLaced = bDirt || bAdventure || bRetro || bCruiser || bTrials;
 		Wf.Spokes = Wr.Spokes = bLaced ? 36 : 0;
 		Wf.SpokeR = Wr.SpokeR = 0.22f * Ks;
-		Wf.CastArms = Wr.CastArms = bLaced ? 0 : 5;
-		Wf.RimDepth = Wr.RimDepth = bLaced ? 2.5f : 3.f;
-		Wf.bRimBlack = Wr.bRimBlack = !bRetro && !bCruiser;
+		Wf.CastArms = Wr.CastArms = bLaced ? 0 : 5 + WheelKind;
+		Wf.RimDepth = Wr.RimDepth = (bLaced ? 2.5f : 3.f) + 0.5f * WheelKind;
+		Wf.bRimBlack = Wr.bRimBlack = (!bRetro && !bCruiser) != (WheelKind == 1);
 		Wf.HubR = Wr.HubR = 5.f * Ks;
 		Wf.HubHalf = 6.f * Ks; Wr.HubHalf = 8.f * Ks;
 		Wf.RotorR = (bDirt ? 13.f : bFaired || bSupermoto ? 16.f : 14.5f) * Ks;
@@ -1235,10 +1388,21 @@ namespace
 		const float HA = bOff ? 72.f : 76.f;
 		const FVector D(-FMath::Cos(Rad(HA)), 0, FMath::Sin(Rad(HA)));
 		const float X0 = RR * 0.9f, X1 = L * 0.74f;
+		FStyle Style(Id);
+		const int32 DeckKind = Style.Pick(4), StemKind = Style.Pick(4), WheelKind = Style.Pick(3), TrimKind = Style.Pick(3);
 
 		FMRPartMesh& B = V.Body;
 		Box(B[EMRVisMat::Paint], FVector((X0 + X1) * 0.5f, 0, DeckZ - 2.5f), FQuat::Identity, FVector((X1 - X0) * 0.5f, DeckW * 0.5f, 2.5f)); // deck shell
 		Box(B[EMRVisMat::Rubber], FVector((X0 + X1) * 0.5f, 0, DeckZ + 0.15f), FQuat::Identity, FVector((X1 - X0) * 0.5f - 1.f, DeckW * 0.5f - 1.f, 0.2f)); // grip tape
+		for (const float Side : { -1.f, 1.f })
+		{
+			const FVector E0(X0 + 3.f, Side * (DeckW * 0.5f + 0.2f), DeckZ - 2.2f), E1(X1 - 3.f, Side * (DeckW * 0.5f + 0.2f), DeckZ - 2.2f);
+			if (DeckKind == 1) Bar(B[EMRVisMat::Lens], E0, E1, 0.5f, 0.7f);                                       // lit edge
+			if (DeckKind == 2) Tube(B[EMRVisMat::Alloy], E0, E1, 1.1f, 1.1f, 10, true);                           // tube rails
+			if (DeckKind == 3) for (int32 k = 0; k < 7; ++k) Box(B[EMRVisMat::Black], FMath::Lerp(E0, E1, (k + 0.5f) / 7.f), FQuat::Identity, FVector(1.4f, 0.4f, 1.7f)); // cooling slots
+			for (int32 k = 0; k < 4; ++k) Tube(B[EMRVisMat::Chrome], FMath::Lerp(E0, E1, k / 3.f) + FVector(0, -Side * 2.f, 2.2f), FMath::Lerp(E0, E1, k / 3.f) + FVector(0, -Side * 2.f, 2.7f), 0.45f, 0.45f, 6, true);
+			if (TrimKind) Box(B[EMRVisMat::Amber], RearAxle + FVector(-RR * 0.7f, Side * DeckW * (TrimKind == 1 ? 0.28f : 0.36f), RR * 0.9f), FQuat::Identity, FVector(0.8f, 1.2f, 0.8f)); // indicators
+		}
 		for (const float Side : { -1.f, 1.f })
 			Bar(B[EMRVisMat::Black], FVector(X0, Side * (DeckW * 0.5f - 1.f), DeckZ - 2.f), RearAxle + AxisY * (Side * 5.f), 2.f, 3.f); // rear fork
 		ArcStrip(B[EMRVisMat::Black], RearAxle, RR + 2.4f, DeckW * 0.6f, Rad(35.f), Rad(175.f), 18, 0.6f);
@@ -1261,7 +1425,11 @@ namespace
 		const float StemTopZ = 108.f;
 		const float StemLen = (StemTopZ - Neck.Z) / D.Z;
 		const FVector StemTop = Neck + D * StemLen;
-		Tube(St[EMRVisMat::Paint], Sv(Crown), Sv(StemTop), 2.f, 1.8f, 14, true);                                      // stem
+		if (StemKind == 1) for (const float Side : { -1.f, 1.f }) Tube(St[EMRVisMat::Paint], Sv(Crown + AxisY * (Side * 2.2f)), Sv(StemTop + AxisY * (Side * 2.2f)), 1.3f, 1.2f, 12, true); // twin stem
+		else if (StemKind == 2) Bar(St[EMRVisMat::Paint], Sv(Crown), Sv(StemTop), 3.4f, 4.6f, FVector(1, 0, 0));       // square section
+		else Tube(St[EMRVisMat::Paint], Sv(Crown), Sv(StemTop), 2.f, 1.8f, 14, true);                                      // stem
+		if (StemKind == 3) { Tube(St[EMRVisMat::Black], Sv(FMath::Lerp(Neck, StemTop, 0.3f)), Sv(FMath::Lerp(Neck, StemTop, 0.72f)), 3.6f, 3.6f, 16, true); Tube(St[EMRVisMat::Alloy], Sv(FMath::Lerp(Neck, StemTop, 0.5f)), Sv(FMath::Lerp(Neck, StemTop, 0.52f)), 3.75f, 3.75f, 16, true); } // battery stem
+		PathTube(St[EMRVisMat::Black], { Sv(StemTop + FVector(1.f, 5.f, -1.f)), Sv(FMath::Lerp(StemTop, Neck, 0.3f) + FVector(4.f, 2.5f, 0)), Sv(Neck + D * 5.f + FVector(3.f, 1.f, 0)) }, 0.35f, 6, false); // cable
 		Box(St[EMRVisMat::Black], Sv(Neck + D * 6.f + FVector(2.f, 0, 0)), FQuat::Identity, FVector(3.f, 3.f, 4.f)); // fold latch
 		Bar(St[EMRVisMat::Black], Sv(Crown - AxisY * 6.f), Sv(Crown + AxisY * 6.f), 3.f, 3.f, D);
 		for (const float Side : { -1.f, 1.f })
@@ -1290,8 +1458,9 @@ namespace
 		W.TyreH = W.TyreW * 0.95f;
 		W.Knobs = bOff ? 1 : 0;
 		W.Spokes = 0;
-		W.CastArms = 5;
-		W.RimDepth = 1.5f;
+		W.CastArms = 5 + WheelKind * 2;
+		W.RimDepth = 1.5f + 0.4f * WheelKind;
+		W.bRimBlack = WheelKind != 1;
 		W.HubR = 2.5f;
 		W.HubHalf = 3.5f;
 		W.RotorR = bDual || bOff ? 6.5f : 0.f;

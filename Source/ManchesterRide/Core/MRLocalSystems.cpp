@@ -118,9 +118,9 @@ void AMRPlayerController::TickLocalSystems(float Dt)
 		if (V->IsOnFoot())
 		{
 			const bool Moving=FMath::Abs(In.Throttle-In.FrontBrake)+FMath::Abs(In.Steer)>.1f;
-			const bool Sprint=Moving && In.bStand && Stamina.CanSprint();
+			T.Winded=!Stamina.CanSprint();
+			const bool Sprint=Moving && (In.bStand || In.bWheelie) && !T.Winded;
 			Effort=Sprint?1.3f:Moving?.35f:0.f;
-			if (Sprint) T.Walk*=1.9f;
 		}
 		else if (Drive==EPowertrain::Pedal || Drive==EPowertrain::PedalAssist)
 			Effort=In.Throttle*(Drive==EPowertrain::PedalAssist?.7f:1.f)*(In.bStand?1.15f:1.f);
@@ -197,7 +197,7 @@ FString AMRPlayerController::RadioBulletin() const
 		if (P->TramFrequency>0) return Name+TEXT("trams are running through Piccadilly Gardens");
 		return Name+TEXT("no trams in the centre at the moment");
 	case 2:
-		if (P->TrafficPercent>=70) return Name+TEXT("traffic is heavy, leave yourself some room");
+		if (P->bTraffic && P->TrafficPercent>=70) return Name+TEXT("traffic is heavy, leave yourself some room");
 		return Name+TEXT("traffic is moving well around the centre");
 	default:
 		return Name+FString::Printf(TEXT("it's %02d:%02d, this is %s"),int32(Hour)%24,int32(Hour*60)%60,UTF8_TO_TCHAR(MRRadio::Station(Station).Genre));
@@ -370,6 +370,25 @@ bool AMRPlayerController::LocalKey(const FKey& Key)
 	return false;
 }
 
+void AMRPlayerController::OpenWebPage()
+{
+	if (PhoneHome()) LastApp=Selected;
+	PhonePage=MRHandset::EPage::Web;
+	Selected=0;
+	// Automated checks look at the page itself, never at the internet.
+	if (FApp::IsUnattended() || !MRPhone::BrowserAvailable()) return;
+	bWebShown=MRPhone::OpenBrowser(GetWorld());
+	if (!bWebShown) LocalNotice(TEXT("The phone browser could not open"));
+}
+
+void AMRPlayerController::TickPhone()
+{
+	// The browser sits on the phone's screen. When the rider leaves it, the phone goes back to its apps.
+	if (!bWebShown || MRPhone::BrowserShown()) return;
+	bWebShown=false;
+	if (Screen==EMRMenuScreen::Phone && PhonePage==MRHandset::EPage::Web) ShowPhoneHome();
+}
+
 void AMRPlayerController::BuildLocalMenu()
 {
 	auto* P=GetProfile();
@@ -406,13 +425,22 @@ void AMRPlayerController::BuildLocalMenu()
 		Footer=FText::FromString(TEXT("Home"));
 		if (PhonePage==EPage::Home)
 		{
-			Row(TEXT("Map"),TEXT("Navigation"),[this](){CloseMenu();OnOpenMap(FInputActionValue());});
-			Row(TEXT("Apple Music"),TEXT("External player"),[this](){
+			// The order is MRHandset::EApp.
+			Row(TEXT("My ride"),TEXT("Ride details"),Page(EPage::Vehicle));
+			Row(TEXT("Music"),TEXT("Opens in Windows"),[this](){
 				Station=0; FPlatformProcess::LaunchURL(TEXT("https://music.apple.com/"),nullptr,nullptr);
 			});
-			Row(TEXT("Web"),TEXT("Browser"),Page(EPage::Web));
+			Row(TEXT("Camera"),TEXT("Photo mode"),[this](){
+				if (GetRules().FreeCamera) StartFreeCamera(true); else LocalNotice(TEXT("The camera works in solo free roam"));
+			});
+			Row(TEXT("Friends"),TEXT("Riders you know"),[this](){
+				if (const auto* Relay=GetServer(); Relay && Relay->IsOnline()) OpenMenu(EMRMenuScreen::Friends);
+				else LocalNotice(TEXT("Join a server to see your friends"));
+			});
+			Row(TEXT("Map"),TEXT("Navigation"),[this](){CloseMenu();OnOpenMap(FInputActionValue());});
+			Row(TEXT("Web"),TEXT("Browser"),[this](){OpenWebPage();});
 			Row(TEXT("Radio"),bRadioPause && Station?TEXT("Paused"):Channel,Page(EPage::Radio));
-			Row(TEXT("Vehicle"),TEXT("Ride details"),Page(EPage::Vehicle));
+			if (Station && !bRadioPause) Items.Last().Extra=TEXT("on air");
 			Row(TEXT("Settings"),P->bPhoneLight?TEXT("Day theme"):TEXT("Night theme"),Page(EPage::Settings));
 			Footer=FText::FromString(TEXT("Close phone"));
 		}
@@ -445,11 +473,8 @@ void AMRPlayerController::BuildLocalMenu()
 		else if (PhonePage==EPage::Web)
 		{
 			Title=FText::FromString(TEXT("Web"));
-			if (MRPhone::BrowserAvailable()) Row(TEXT("Phone browser"),TEXT("WebView2"),[this](){
-				if (GetVehicle() && FMath::Abs(GetVehicle()->GetSpeedMps())<.5f && MRPhone::OpenBrowser(GetWorld())) return;
-				LocalNotice(TEXT("Park first and close any open phone browser"));
-			});
-			Row(TEXT("System browser"),TEXT("External"),[](){FPlatformProcess::LaunchURL(TEXT("https://www.google.co.uk/"),nullptr,nullptr);});
+			if (MRPhone::BrowserAvailable()) Row(TEXT("Open browser"),TEXT("On this phone"),[this](){OpenWebPage();});
+			Row(TEXT("Windows browser"),TEXT("Outside the game"),[](){FPlatformProcess::LaunchURL(TEXT("https://www.google.co.uk/"),nullptr,nullptr);});
 		}
 		else
 		{
@@ -540,6 +565,7 @@ void AMRPlayerController::BuildLocalMenu()
 		Switch(TEXT("Mechanical wear"),P->bWearEnabled);
 		Slider(TEXT("Visible bike damage"),P->DamageEffects,0,1,.1f);
 		Slider(TEXT("Recovery speed"),P->RecoveryRate,.25f,4.f,.25f);
+		Switch(TEXT("Traffic"),P->bTraffic);
 		Row(TEXT("Traffic density"),FString::Printf(TEXT("%d%%"),P->TrafficPercent),{},[P](int D){P->TrafficPercent=FMath::Clamp(P->TrafficPercent+5*D,0,100);});
 		const TCHAR* Intervals[]={TEXT("Off"),TEXT("Every 180 s"),TEXT("Every 120 s"),TEXT("Every 75 s")};
 		Row(TEXT("City tram service"),Intervals[FMath::Clamp(P->TramFrequency,0,3)],{},[P](int D){P->TramFrequency=(FMath::Clamp(P->TramFrequency,0,3)+4+D)%4;});
@@ -800,6 +826,9 @@ void AMRPlayerController::CheckCityTraffic()
 		}
 		return;
 	}
+#if WITH_EDITOR
+	if (TickShotTour()) return;
+#endif
 	if (FParse::Param(FCommandLine::Get(),TEXT("MRCityShot")))
 	{
 		// Pictures only, for checking by eye. Combine with -ViewCam and -ShotWeather=0..6.
@@ -820,6 +849,40 @@ void AMRPlayerController::CheckCityTraffic()
 			if (FParse::Param(FCommandLine::Get(),TEXT("MRShotFoot")) && !Ride->IsOnFoot() && GetWorld()->GetTimeSeconds()>6) Ride->ToggleOnFoot();
 		}
 		const int32 Shot=int32(GetWorld()->GetTimeSeconds())/12;
+		// Optional short editor-only recovery capture. The marker restricts output to a disposable profile.
+		if (FParse::Param(FCommandLine::Get(),TEXT("MRRecoveryCapture")) && CanPlaySolo() &&
+			FPaths::FileExists(FPaths::Combine(FPaths::ProjectSavedDir(),TEXT("recovery-test.marker"))))
+		{
+			const float Time = GetWorld()->GetTimeSeconds();
+			if (FParse::Param(FCommandLine::Get(),TEXT("MRRecoveryStatic")))
+			{
+				P->bMenuMotion = false;
+				P->MenuTextSize = 140;
+				bMenuPad = true;
+			}
+			const bool bSoloTest = FParse::Param(FCommandLine::Get(),TEXT("MRRecoverySolo"));
+			if (bSoloTest)
+			{
+				if (!bSoloDrive) SetSoloDrive(true);
+				if (Time > 6.1f && Time < 7.f && Arena && !Arena->Sim.Over) Arena->Sim.Hurt(100.f);
+			}
+			if (FParse::Param(FCommandLine::Get(),TEXT("MRRecoveryPress")) && CheckPhase >= 0)
+			{
+				if (CheckPhase == 60 || CheckPhase == 62)
+				{
+					const FName Action = bSoloTest ? TEXT("DriveFire") : TEXT("Respawn");
+					const auto* Keys = UMRInputConfig::Get();
+					const FKey Key = bMenuPad ? Keys->GetGamepadKey(Action) : Keys->GetKeyboardKey(Action);
+					InputKey(FInputKeyParams(Key, CheckPhase == 60 ? IE_Pressed : IE_Released, CheckPhase == 60 ? 1.0 : 0.0, Key.IsGamepadKey()));
+				}
+			}
+			if (Time >= 5 && Time < 12 && CheckPhase < 240)
+			{
+				const FString File = FString::Printf(TEXT("Recovery%03d.png"),CheckPhase++);
+				FScreenshotRequest::RequestScreenshot(FPaths::Combine(FPaths::ProjectSavedDir(),File),false,false);
+			}
+			return;
+		}
 		if (FParse::Param(FCommandLine::Get(),TEXT("MRDriveShot"))) { if (!bSoloDrive) SetSoloDrive(true); bDriveDemo=true; }
 		if (Shot>CheckPhase)
 		{
@@ -916,7 +979,7 @@ void AMRPlayerController::CheckOfflineSystems()
 			const auto Confirm=Row_?Row_->OnConfirm:TFunction<void()>();
 			if(Confirm) Confirm();
 			Check(Screen==EMRMenuScreen::Phone,TEXT("phone opens from the menu"));
-			Check(PhoneHome() && Items.Num()==6,TEXT("phone home grid"));
+			Check(PhoneHome() && Items.Num()==MRHandset::AppCount && Items[4].Label.ToString()==TEXT("Map") && Items[7].Label.ToString()==TEXT("Settings"),TEXT("phone home grid"));
 		}
 			break;
 		case 615:
@@ -925,24 +988,25 @@ void AMRPlayerController::CheckOfflineSystems()
 				FScreenshotRequest::RequestScreenshot(FPaths::Combine(FPaths::ProjectSavedDir(),TEXT("PhoneQA.png")),false,false);
 			break;
 		case 620:
-			Check(Hit(52,272,true,6)==0 && Hit(302,623,true,6)==5 && Hit(236,273,true,6)==INDEX_NONE,TEXT("phone hit targets"));
-			OnMenuRight(FInputActionValue()); OnMenuDown(FInputActionValue()); OnMenuConfirm(FInputActionValue());
+			Check(Hit(80,540,true,8)==0 && Hit(400,750,true,8)==7 && Hit(80,300,true,8)==0 && Hit(300,300,true,8)==6 && Hit(239,300,true,8)==INDEX_NONE &&
+				Hit(132,540,true,8)==INDEX_NONE && Hit(400,750,true,7)==INDEX_NONE && Hit(80,180,false,3)==0 && Hit(80,241,false,3)==INDEX_NONE && Hit(80,250,false,3)==1,TEXT("phone hit targets"));
+			OnMenuRight(FInputActionValue()); OnMenuRight(FInputActionValue()); OnMenuDown(FInputActionValue()); OnMenuConfirm(FInputActionValue());
 			Check(PhonePage==EPage::Radio && Selected==0,TEXT("controller radio navigation"));
 			OnMenuConfirm(FInputActionValue());
 			Check(Station==1,TEXT("radio selected"));
 			break;
 		case 626:
 			OnMenuBack(FInputActionValue());
-			Check(PhoneHome() && Selected==3,TEXT("phone returns to selected app"));
+			Check(PhoneHome() && Selected==6,TEXT("phone returns to selected app"));
 			OnMenuLeft(FInputActionValue()); OnMenuConfirm(FInputActionValue());
 			Check(PhonePage==EPage::Web && Items.Num()>=2,TEXT("web menu and external fallback"));
 			break;
 		case 632:
-			OnMenuBack(FInputActionValue()); OnMenuDown(FInputActionValue()); OnMenuConfirm(FInputActionValue());
+			OnMenuBack(FInputActionValue()); OnMenuUp(FInputActionValue()); OnMenuLeft(FInputActionValue()); OnMenuConfirm(FInputActionValue());
 			Check(PhonePage==EPage::Vehicle && Items.Num()>=4,TEXT("phone shows current vehicle"));
 			break;
 		case 644:
-			OnMenuBack(FInputActionValue()); OnMenuRight(FInputActionValue()); OnMenuConfirm(FInputActionValue());
+			OnMenuBack(FInputActionValue()); OnMenuLeft(FInputActionValue()); OnMenuDown(FInputActionValue()); OnMenuConfirm(FInputActionValue());
 			OnMenuConfirm(FInputActionValue());
 			Check(PhonePage==EPage::Settings && P->bPhoneLight,TEXT("phone light theme"));
 			break;
@@ -968,6 +1032,9 @@ void AMRPlayerController::CheckOfflineSystems()
 		Check(TrafficHidden() && P->TrafficPercent==Original && ShortcutDue==0,TEXT("traffic override preserves settings"));
 		ResetTrainer();
 		Check(!TrafficHidden(),TEXT("traffic override reset"));
+		P->bTraffic=false;
+		Check(TrafficHidden() && P->TrafficPercent==Original,TEXT("traffic switch hides cars and keeps the amount"));
+		P->bTraffic=true;
 		{
 			const float WasStamina=Stamina.Level;
 			Stamina.Level=.1f; bInfiniteStamina=true; bTrainerDirty=true;

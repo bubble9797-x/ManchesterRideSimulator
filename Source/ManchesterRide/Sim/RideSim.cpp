@@ -479,7 +479,7 @@ namespace MRSim
 			R.LandingImpactSpeed = std::max(0.f, Impact);
 
 			const float YawErr = WrapPi(S.AirYaw);
-			const bool bBad = R.LandingImpactSpeed > LandingImpactTolerance(P.Category) * T.LandingImpactMul
+			const bool bBad = R.LandingImpactSpeed > LandingImpactTolerance(P.Category) * P.LandingStrength * T.LandingImpactMul
 				|| (Rel > T.LandingPitchLimit * 1.3f &&
 					!(P.bRearFender && bGR && S.AirTime < 0.2f && Impact < 3.5f && Rel < 1.56f))
 				|| Rel < -T.LandingPitchLimit
@@ -514,7 +514,9 @@ namespace MRSim
 		float NF, NR;
 		if (bGF && bGR)
 		{
-			NF = NTotal * (P.ComFromRear / P.Wheelbase) - M * S.LongAccel * P.ComHeight / P.Wheelbase;
+			// Drive that only holds speed against the wind still loads the back tyre, so drag counts as well.
+			const float Wind = 0.5f * AirDensity * P.CdA * S.Speed * std::fabs(S.Speed);
+			NF = NTotal * (P.ComFromRear / P.Wheelbase) - (M * S.LongAccel + Wind) * P.ComHeight / P.Wheelbase;
 			NF = Clamp(NF, 0.f, NTotal);
 			NR = NTotal - NF;
 		}

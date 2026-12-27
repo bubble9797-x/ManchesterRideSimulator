@@ -22,6 +22,8 @@ namespace MRMenuArt
 	UTexture2D* MakeIcon(const FString& Name, int32 Pixels, float Stroke);
 	UTexture2D* MakeLogo(int32 Width, int32 Height, bool bStripes);
 	UTexture2D* MakeDisc(int32 Radius, float Outline);
+	/** A soft round light, brightest in the middle. */
+	UTexture2D* MakeGlow(int32 Radius);
 	UTexture2D* MakeCorner(int32 Radius); // the part outside a rounded corner, to mask a square picture
 
 	/** sRGB hex colour with opacity. */

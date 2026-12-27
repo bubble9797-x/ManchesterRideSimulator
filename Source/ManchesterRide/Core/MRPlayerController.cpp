@@ -208,7 +208,7 @@ void AMRPlayerController::BindAllActions()
 	EIC->BindAction(C->CameraToggle, ETriggerEvent::Started, this, &AMRPlayerController::OnCamera);
 	EIC->BindAction(C->Respawn, ETriggerEvent::Started, this, &AMRPlayerController::OnRespawn);
 	EIC->BindAction(C->OpenMenu, ETriggerEvent::Started, this, &AMRPlayerController::OnOpenMenu);
-	EIC->BindAction(C->Dismount, ETriggerEvent::Started, this, &AMRPlayerController::OnDismount);
+	EIC->BindAction(C->Dismount, ETriggerEvent::Triggered, this, &AMRPlayerController::OnDismount);
 	EIC->BindAction(C->OpenMap, ETriggerEvent::Started, this, &AMRPlayerController::OnOpenMap);
 	EIC->BindAction(C->Replay, ETriggerEvent::Started, this, &AMRPlayerController::OnReplay);
 	EIC->BindAction(C->MenuUp, ETriggerEvent::Started, this, &AMRPlayerController::OnMenuUp);
@@ -491,6 +491,7 @@ void AMRPlayerController::PlayerTick(float DeltaTime)
 		}
 		ClientMessage(FString::Printf(TEXT("Activity complete in %.2f seconds. Best %.2f"), Time, GetProfile() ? GetProfile()->BestActivitySeconds : Time));
 	}
+	TickPhone();
 	TickLocalSystems(DeltaTime);
 	TickFreeCamera(DeltaTime);
 	UpdateRidingInput(DeltaTime);
@@ -590,6 +591,7 @@ void AMRPlayerController::ApplyProfileToVehicle()
 	A.bABS = P->bABS;
 	A.SteerSensitivity = P->SteerSensitivity;
 	V->SetAssistSettings(A);
+	V->SetTune(P->VehicleTune.FindRef(V->GetVehicleId()));
 	V->PreviewBikeColours(P->FrameColor, P->RimColor, P->PlasticColor);
 	V->SetCameraSensitivity(P->CameraSensitivity);
 	V->SetCameraMode((IsMenuOpen() && Screen != EMRMenuScreen::Phone) ? EMRCameraMode::GaragePreview : (P->bFirstPerson ? EMRCameraMode::FirstPerson : EMRCameraMode::ThirdPerson));
@@ -743,7 +745,16 @@ void AMRPlayerController::OnAssistDown(const FInputActionValue&) { if (UMRSaveGa
 void AMRPlayerController::OnRespawn(const FInputActionValue&) { if (AMRRideVehicle* V = GetVehicle()) V->RequestRespawn(); }
 void AMRPlayerController::OnReplay(const FInputActionValue&) { if (!IsMenuOpen() && !bMapOpen && !IsSoloDrive()) if (AMRRideVehicle* V = GetVehicle()) V->ToggleReplay(); }
 void AMRPlayerController::OnOpenMenu(const FInputActionValue&) { if (!IsMenuOpen()) OpenMenu(EMRMenuScreen::Main); }
-void AMRPlayerController::OnDismount(const FInputActionValue&) { if (GetRules().Dismount) if (AMRRideVehicle* V = GetVehicle()) V->ToggleOnFoot(); }
+void AMRPlayerController::OnDismount(const FInputActionValue&)
+{
+	AMRRideVehicle* V = GetVehicle();
+	if (!V) return;
+	const FString Problem = GetRules().Dismount ? V->FootProblem() : FString(TEXT("You stay on the bike in this mode"));
+	if (!Problem.IsEmpty()) { LocalNotice(Problem); return; }
+	V->ToggleOnFoot();
+	const FKey Key = UMRInputConfig::Get()->GetKeyboardKey("Dismount");
+	if (V->IsOnFoot()) LocalNotice(FString::Printf(TEXT("Shift to sprint, Space to jump, %s by your bike to ride"), *Key.GetDisplayName().ToString()));
+}
 
 void AMRPlayerController::MRMap(const FString& MapName)
 {
@@ -903,7 +914,7 @@ bool AMRPlayerController::InputKey(const FInputKeyParams& Params)
 					Selected=App;
 					OnMenuConfirm(FInputActionValue());
 				}
-				else if (X>100 && X<378 && Y>765 && Y<850) OnMenuBack(FInputActionValue());
+				else if (X>120 && X<358 && Y>815 && Y<=MRHandset::Height+10) OnMenuBack(FInputActionValue());
 			}
 			return true;
 		}
@@ -982,7 +993,7 @@ void AMRPlayerController::OpenMenu(EMRMenuScreen NewScreen)
 		{
 			// Where the camera stands: the home view, garage side view, rider close-up, from behind, or the other side.
 			int32 Style = 0;
-			if (Screen == EMRMenuScreen::Garage || Screen == EMRMenuScreen::Customise || Screen == EMRMenuScreen::Designs || Screen == EMRMenuScreen::Settings) Style = 1;
+			if (Screen == EMRMenuScreen::Garage || Screen == EMRMenuScreen::Customise || Screen == EMRMenuScreen::Workshop || Screen == EMRMenuScreen::Designs || Screen == EMRMenuScreen::Settings) Style = 1;
 			else if (Screen == EMRMenuScreen::Rider) Style = 2;
 			else if (IsNetworkScreen(Screen)) Style = 3;
 			else if (Screen != EMRMenuScreen::Main) Style = 4;
@@ -999,7 +1010,7 @@ void AMRPlayerController::CloseMenu()
 	LeaveRider(false);
 	if (auto* Relay=GetServer(); Relay && Relay->GetState()==EMRServerState::Failed) Relay->Disconnect();
 	const bool LeavingPhone=Screen==EMRMenuScreen::Phone;
-	if (LeavingPhone) PhoneClosed=FPlatformTime::Seconds();
+	if (LeavingPhone) { PhoneClosed=FPlatformTime::Seconds(); MRPhone::HideBrowser(); }
 	CodeDraft.Reset();
 	Screen = EMRMenuScreen::None;
 	ScreenStack.Reset();
@@ -1015,6 +1026,7 @@ void AMRPlayerController::CloseMenu()
 
 void AMRPlayerController::ShowPhoneHome()
 {
+	if (PhonePage==MRHandset::EPage::Web) MRPhone::HideBrowser();
 	PhonePage=MRHandset::EPage::Home;
 	Selected=LastApp;
 	RebuildMenu();
@@ -1050,7 +1062,7 @@ void AMRPlayerController::OnMenuBack(const FInputActionValue&)
 void AMRPlayerController::MoveSelection(int32 Dir)
 {
 	if (Items.Num() == 0) return;
-	if (PhoneHome()) Dir*=2;
+	if (PhoneHome()) Dir*=MRHandset::Columns;
 	for (int32 Tries = 0; Tries < Items.Num(); ++Tries)
 	{
 		Selected = (Selected + Dir + Items.Num()) % Items.Num();
@@ -1065,14 +1077,14 @@ void AMRPlayerController::OnMenuDown(const FInputActionValue&) { if (IsMenuOpen(
 void AMRPlayerController::OnMenuLeft(const FInputActionValue&)
 {
 	if (!IsMenuOpen() || bAwaitingKey || !Items.IsValidIndex(Selected)) return;
-	if (PhoneHome()) { Selected^=1; return; }
+	if (PhoneHome()) { Selected=(Selected&~3)|((Selected+3)&3); return; }
 	if (Items[Selected].OnAdjust) { Items[Selected].OnAdjust(-1); RebuildMenu(); }
 }
 
 void AMRPlayerController::OnMenuRight(const FInputActionValue&)
 {
 	if (!IsMenuOpen() || bAwaitingKey || !Items.IsValidIndex(Selected)) return;
-	if (PhoneHome()) { Selected^=1; return; }
+	if (PhoneHome()) { Selected=(Selected&~3)|((Selected+1)&3); return; }
 	if (Items[Selected].OnAdjust) { Items[Selected].OnAdjust(+1); RebuildMenu(); }
 }
 

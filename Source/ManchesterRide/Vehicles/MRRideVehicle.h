@@ -74,6 +74,10 @@ public:
 	// ---- Configuration (server sets before FinishSpawning; replicated) ----
 	UFUNCTION(BlueprintCallable, Category = "Vehicle")
 	void InitVehicle(FName InVehicleId, FLinearColor InPaint, FLinearColor InJacket, FLinearColor InHelmet);
+	/** Workshop parts, as MRSim::FTune::Code(). The rider sets it; the host copies it to everyone. */
+	void SetTune(int32 Code);
+	int32 GetTune() const { return TuneCode; }
+	UFUNCTION(Server, Reliable) void ServerSetTune(int32 Code);
 	/** Character editor look; rebuilds the rider (server sets it, replicates to all). */
 	void SetRiderLook(const FMRRiderLook& InLook);
 	const FMRRiderLook& GetRiderLook() const { return RiderLook; }
@@ -134,6 +138,11 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Vehicle") void RequestRespawn();
 	/** Toggles low-speed on-foot mode; G by default. */
 	void ToggleOnFoot();
+	/** Why the rider cannot get on or off now. Empty: they can. */
+	FString FootProblem() const;
+	/** The bike left standing while the rider walks. */
+	bool HasParkedBike() const { return ParkedParts.Num() > 0; }
+	FVector GetParkedLocation() const { return ParkedAt.GetLocation(); }
 #if WITH_DEV_AUTOMATION_TESTS
 	bool CheckWalking();
 #endif
@@ -151,6 +160,9 @@ public:
 	uint8 DisplayStunt = 0;
 	float StuntBlend = 0, StuntClock = 0;
 	const MRSim::FRideState& GetSimState() const { return Sim; }
+	// The HUD follows the simulation clock, including slow motion and instant recovery.
+	static constexpr float CrashRespawnDelay = 4.5f;
+	float GetCrashElapsed() const { return CrashRespawnTimer; }
 	const MRSim::FVehicleParams& GetParams() const { return Params; }
 	const MRSim::FTrickTracker& GetTricks() const { return Tricks; }
 	const TArray<FMRTrickPopup>& GetTrickPopups() const { return TrickPopups; }
@@ -196,7 +208,15 @@ protected:
 	FVector RigBarPivot=FVector::ZeroVector;
 	float WalkPace=0, WalkPhase=0; // on foot: m/s and step angle
 	FVector RideBox=FVector(80,25,45); // collision to put back when remounting
-	void WalkMove(float Dt, float Forward, float Turn);
+	void WalkMove(float Dt, float Forward, float Turn, bool bSprint = false, bool bJump = false);
+	MRSim::FFootJump FootJump;
+	float FootFloor=0;      // ground height at take-off, cm
+	bool bJumpHeld=false;
+	FTransform ParkedAt;
+	UPROPERTY(Transient) TArray<TObjectPtr<USceneComponent>> ParkedParts;
+	void ParkBike();
+	void ClearParkedBike();
+	void ShowBike(bool bShow);
 	UPROPERTY(Transient) TObjectPtr<UProceduralMeshComponent> DamageMist;
 	float MistDelay=0;
 	void UpdateDamageEffects(float Dt);
@@ -256,6 +276,7 @@ protected:
 
 	// ---- Replicated configuration ----
 	UPROPERTY(ReplicatedUsing = OnRep_VehicleConfig) FName VehicleId;
+	UPROPERTY(ReplicatedUsing = OnRep_VehicleConfig) int32 TuneCode = 0;
 	UPROPERTY(ReplicatedUsing = OnRep_VehicleConfig) FLinearColor PaintColor = FLinearColor(0.8f, 0.1f, 0.1f);
 	FLinearColor BikeFrameColor = FLinearColor(0.8f, 0.1f, 0.1f);
 	FLinearColor BikeRimColor = FLinearColor(0.72f, 0.72f, 0.76f);
@@ -315,6 +336,7 @@ private:
 	MRSim::FAssistSettings Assist;
 	bool bConfigApplied = false;
 	FName AppliedVehicleId;
+	int32 AppliedTune = 0;
 	FString AppliedLookCode; // rider look the visuals were last built with
 	float SimAccumulator = 0.f;
 	int32 PendingGear = 0;

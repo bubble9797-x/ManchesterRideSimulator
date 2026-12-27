@@ -216,6 +216,10 @@ namespace
 			{ TEXT("block"), TEXT("M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0 M5 5l14 14") },
 			{ TEXT("dice"), TEXT("M3 3h18v18H3z M8 8v.1M16 16v.1M12 12v.1") },
 			{ TEXT("save"), TEXT("M4 3h13l4 4v14H4z M8 3v6h8V3 M8 21v-7h9v7") },
+			{ TEXT("bike"), TEXT("M10 16a4 4 0 1 1-8 0 4 4 0 1 1 8 0 M22 16a4 4 0 1 1-8 0 4 4 0 1 1 8 0 M6 16l3-7h6l3 7 M9 9l3.5 7L15 9 M8 6h3 M15 9l-1-4h3") },
+			{ TEXT("music"), TEXT("M9 18V5l11-2v13 M9 18a3 3 0 1 1-6 0 3 3 0 1 1 6 0 M20 16a3 3 0 1 1-6 0 3 3 0 1 1 6 0") },
+			{ TEXT("camera"), TEXT("M3 7h4l2-3h6l2 3h4v13H3z M16 13a4 4 0 1 1-8 0 4 4 0 1 1 8 0") },
+			{ TEXT("radio"), TEXT("M3 9h18v12H3z M6 9 17 3 M11 15a3 3 0 1 1-6 0 3 3 0 1 1 6 0 M14 13h4M14 17h4") },
 			{ TEXT("chat"), TEXT("M3 4h18v13H11l-5 4v-4H3z M8 9h8M8 12h5") },
 		};
 		return Map;
@@ -280,11 +284,13 @@ UTexture2D* MakeIcon(const FString& Name, int32 Pixels, float Stroke)
 
 UTexture2D* MakeLogo(int32 Width, int32 Height, bool bStripes)
 {
-	const TCHAR* Path = bStripes ? TEXT("M96 2h9v29h-9zM111 2h9v29h-9z")
-		: TEXT("M0 31V2h10l10 13L30 2h10v29h-9V15L20 28 9 15v16zM44 2h29q12 0 12 10 0 8-10 10l12 9H73L59 19v-3h13q5 0 5-3t-5-3H54v21H44Z");
+	// On the 1024 px grid of Tools/installer/art/logo-source.png. The lane dashes run the other way round, which cuts them out.
+	const TCHAR* Path = bStripes ? TEXT("M842 346H885L774 677H730ZM905 346H948L837 677H793Z")
+		: TEXT("M188 346H275L301 507 435 346H522L410 677H327L384 507 247 664 217 507 160 677H76ZM208 387L191 436H203L219 387ZM178 477L158 534H170L189 477ZM144 576L122 642H133L155 576Z")
+		  TEXT("M507 460H584L511 677H433ZM545 346H740C776 346 796 365 796 397C796 445 757 535 685 557L721 677H611L574 527 586 491H665C690 491 701 460 701 446C701 437 696 431 685 431H516Z");
 	FOutline Shape = FPathReader(Path).Out;
-	const float Scale = FMath::Min(Width / 150.f, Height / 36.f);
-	for (auto& Part : Shape) for (FVector2f& P : Part) P = FVector2f(18.f + P.X - P.Y * .57735f, 2.f + P.Y) * Scale;
+	const float Scale = FMath::Min((Width - 2) / 872.f, (Height - 2) / 331.f);
+	for (auto& Part : Shape) for (FVector2f& P : Part) P = FVector2f(1.f, 1.f) + (P - FVector2f(76.f, 346.f)) * Scale;
 	return Bake(Width, Height, [&](float X, float Y) { return Cover(Shape, FVector2f(X, Y), 0.f); });
 }
 
@@ -296,6 +302,15 @@ UTexture2D* MakeDisc(int32 Radius, float Outline)
 		const float D = (FVector2f(X, Y) - C).Size();
 		const float Outer = Radius - D + .5f;
 		return Outline > 0 ? FMath::Min(Outer, D - (Radius - Outline) + .5f) : Outer;
+	});
+}
+
+UTexture2D* MakeGlow(int32 Radius)
+{
+	return Bake(Radius * 2, Radius * 2, [&](float X, float Y)
+	{
+		const float D = FMath::Clamp((FVector2f(X, Y) - FVector2f(Radius, Radius)).Size() / (Radius - 1.f), 0.f, 1.f);
+		return FMath::Square(1.f - D * D);
 	});
 }
 

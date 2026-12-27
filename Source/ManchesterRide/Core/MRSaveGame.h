@@ -78,6 +78,7 @@ public:
 	UPROPERTY() FLinearColor HelmetColor = FLinearColor(0.92f, 0.92f, 0.92f);
 	UPROPERTY() FMRRiderLook RiderLook; // character editor (Main menu > Rider)
 	UPROPERTY() TMap<FName, FLinearColor> PaintPerVehicle; // remembers your colour for each vehicle
+	UPROPERTY() TMap<FName, int32> VehicleTune;            // workshop parts on each vehicle (MRSim::FTune::Code)
 
 	// Riding assists & sensitivity
 	UPROPERTY() uint8 WheelieAssist = 0;   // MRSim::EWheelieAssist
@@ -194,6 +195,7 @@ public:
 	UPROPERTY() int32 LastRegion=0;
 	UPROPERTY() float DamageEffects=1;
 	UPROPERTY() bool bWearEnabled=true;
+	UPROPERTY() bool bTraffic=true;
 	UPROPERTY() int32 TrafficPercent=45;
 	UPROPERTY() int32 PedestrianPercent=40;
 	UPROPERTY() int32 TramFrequency=2;

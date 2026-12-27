@@ -117,6 +117,8 @@ namespace MRSim
 	struct FVehicleParams
 	{
 		bool bRearFender = false;
+		int ConversionKit = 0;         // EKit fitted to a pedal bicycle (see Tuning.h), for the model
+		float LandingStrength = 1.f;   // multiplier on the drop the rider and bike survive
 		EVehicleCategory Category = EVehicleCategory::EBike;
 		ETyre Tyre = ETyre::Hybrid;
 

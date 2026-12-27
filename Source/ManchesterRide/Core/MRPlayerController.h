@@ -39,6 +39,7 @@ enum class EMRMenuScreen : uint8
 	Trainer, Phone, Condition, Codes,
 	Map, More, Customise, Designs, Voice, RideOuts,
 	Friends, AddFriend, Riders, Person, // friends on the Manchester server
+	Workshop,       // performance parts and conversion kits
 };
 
 /** One row in the canvas menu (drawn by AMRHUD). Left/Right adjust, Confirm activates. */
@@ -105,7 +106,7 @@ public:
 	MRSim::EPlayMode GetPlayMode() const;
 	MRSim::FPlayRules GetRules() const { return MRSim::RulesFor(GetPlayMode()); }
 	bool CanPlaySolo() const;
-	bool TrafficHidden() const { return bHideTraffic && CanPlaySolo(); }
+	bool TrafficHidden() const;
 	bool IsSoloDrive() const;
 	bool IsMenuOpen() const { return Screen != EMRMenuScreen::None; }
 	const TArray<FMRMenuItem>& GetMenuItems() const { return Items; }
@@ -241,6 +242,12 @@ private:
 	double PhoneOpened=0, PhoneClosed=-1;
 	bool PhoneHome() const { return Screen==EMRMenuScreen::Phone && PhonePage==MRHandset::EPage::Home; }
 	void ShowPhoneHome();
+	void OpenWebPage();
+	void TickPhone();
+	bool bWebShown=false;
+#if WITH_EDITOR
+	bool TickShotTour();
+#endif
 	float PhoneSlide() const
 	{
 		const float T=FMath::Clamp(float(FPlatformTime::Seconds()-PhoneOpened)*3.5f,0.f,1.f);

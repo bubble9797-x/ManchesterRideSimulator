@@ -10,6 +10,7 @@
 #include "Core/MRSaveGame.h"
 #include "Input/MRInputConfig.h"
 #include "Net/MRNetworkSettings.h"
+#include "Sim/Tuning.h"
 #include "Net/MRServerClient.h"
 #include "Vehicles/MRRideVehicle.h"
 #include "Vehicles/MRStunts.h"
@@ -81,7 +82,7 @@ bool AMRPlayerController::IsPreviewScreen(EMRMenuScreen S)
 	switch (S)
 	{
 	case EMRMenuScreen::Main: case EMRMenuScreen::Garage: case EMRMenuScreen::Rider: case EMRMenuScreen::Customise:
-	case EMRMenuScreen::Designs: case EMRMenuScreen::Multiplayer: case EMRMenuScreen::Server: case EMRMenuScreen::ServerLogin:
+	case EMRMenuScreen::Designs: case EMRMenuScreen::Workshop: case EMRMenuScreen::Multiplayer: case EMRMenuScreen::Server: case EMRMenuScreen::ServerLogin:
 	case EMRMenuScreen::ServerRegister: case EMRMenuScreen::Voice: case EMRMenuScreen::More: case EMRMenuScreen::Condition:
 	case EMRMenuScreen::Host: case EMRMenuScreen::Join: case EMRMenuScreen::Browser: case EMRMenuScreen::Mods:
 	case EMRMenuScreen::Friends: case EMRMenuScreen::AddFriend: case EMRMenuScreen::Riders: case EMRMenuScreen::Person: case EMRMenuScreen::RideOuts:
@@ -233,6 +234,23 @@ void AMRPlayerController::RebuildMenu()
 			StatusIcon = TEXT("cloud");
 		}
 		Add(TEXT("play"), TEXT("Free roam"), FString(), [this]() { SetSoloDrive(false); CloseMenu(); });
+		{
+			FMRMenuItem& D = Add(TEXT("road"), bSoloDrive ? TEXT("Leave Drive By") : TEXT("Drive By"), FString(), [this]()
+			{
+				AMRRideVehicle* Ride = GetVehicle();
+				if (!Ride || !IsOfflineSession()) { LocalNotice(TEXT("Leave the server first. Drive By is solo")); return; }
+				if (!bSoloDrive)
+				{
+					bActivityActive = false;
+					if (Ride->IsReplayPlaying()) Ride->ToggleReplay();
+					if (Ride->IsOnFoot()) Ride->RequestRespawn(); // back on the bike: the mode is ridden
+				}
+				SetSoloDrive(!bSoloDrive);
+				CloseMenu();
+			});
+			D.Extra = IsOfflineSession() ? FString(TEXT("Solo")) : FString(TEXT("Offline only"));
+			D.Help = TEXT("Clear waves of drones from your bike.");
+		}
 		FMRMenuItem& Net = Open(TEXT("users"), TEXT("Multiplayer"), EMRMenuScreen::Multiplayer);
 		const int32 Asks = bOnline ? SC->WaitingRequests() + SC->GetInvites().Num() : 0;
 		Net.Extra = Asks ? FString::Printf(TEXT("%d waiting"), Asks) : Presence;
@@ -319,12 +337,6 @@ void AMRPlayerController::RebuildMenu()
 				[this, GI]() { if ((WorldPick == 1) != GI->IsTestDistrictSelected()) GI->OpenWorld(WorldPick == 1); },
 				[this](int32) { WorldPick = 1 - WorldPick; });
 			W.Help = (WorldPick == 1) != GI->IsTestDistrictSelected() ? TEXT("Press Enter to load this world.") : TEXT("You are here.");
-		}
-		if (CanPlaySolo() && GetVehicle() && !GetVehicle()->IsOnFoot() && !GetVehicle()->IsReplayPlaying())
-		{
-			FMRMenuItem& D = Add(TEXT("road"), bSoloDrive ? TEXT("Leave Drive By") : TEXT("Drive By"), FString(), [this]() { SetSoloDrive(!bSoloDrive); CloseMenu(); });
-			D.Extra = DriveSave ? FString::Printf(TEXT("Best %d"), DriveSave->BestScore) : FString(TEXT("Solo"));
-			D.Help = TEXT("Clear the drones from your bike. Never available online.");
 		}
 		if (GetRules().Phone) Add(TEXT("phone"), TEXT("Smartphone"), FString(), [this]() { CloseMenu(); OpenPhone(); });
 		if (CanPlaySolo())
@@ -663,6 +675,7 @@ void AMRPlayerController::RebuildMenu()
 			if (AMRRideVehicle* V = GetVehicle()) V->PreviewBikeColours(P->FrameColor, P->RimColor, P->PlasticColor);
 		};
 		Open(TEXT("tune"), TEXT("Customise bike"), EMRMenuScreen::Customise).bRule = true;
+		Open(TEXT("wrench"), TEXT("Workshop"), EMRMenuScreen::Workshop, TEXT("Speed, jumps, grip, brakes and electric conversion kits for the vehicle you are riding."));
 		Open(TEXT("layers"), TEXT("Saved designs"), EMRMenuScreen::Designs);
 		Open(TEXT("helmet"), TEXT("Edit rider"), EMRMenuScreen::Rider);
 		Info(FString::Printf(TEXT("%s  /  %.0f kg with rider  /  limited to %.0f mph"), *VI.Powertrain.ToString(), VI.MassKg, VI.GovernedTopSpeedMph)).bRule = true;
@@ -684,6 +697,67 @@ void AMRPlayerController::RebuildMenu()
 		Add(FString(), TEXT("Sticker style"), FString::Printf(TEXT("Style %d"), P->StickerStyle + 1), nullptr, [P](int32 D) { P->StickerStyle = static_cast<uint8>((P->StickerStyle + D + 4) % 4); });
 		Volume(TEXT("Sticker position"), P->StickerPosition);
 		Field(TEXT("Number plate"), P->NumberPlate, TEXT("Up to 8 characters"), 8);
+		Hint(EKeys::Invalid, EKeys::Gamepad_RightX, TEXT("Drag to rotate"), nullptr, TEXT("mouse"));
+		break;
+	}
+
+	case EMRMenuScreen::Workshop:
+	{
+		Title = FText::FromString(TEXT("Workshop"));
+		AMRRideVehicle* V = GetVehicle();
+		const FName Id = V ? V->GetVehicleId() : P->VehicleId;
+		const MRSim::FVehicleParams* Stock = UMRVehicleLibrary::FindParams(Id);
+		FMRVehicleInfo VI;
+		UMRVehicleLibrary::GetVehicleInfo(Id, VI);
+		StatusText = VI.DisplayName.ToString(); StatusIcon.Reset();
+		if (!Stock) { Info(TEXT("Choose a vehicle in the garage first.")); break; }
+		const MRSim::FTune Tune = MRSim::FTune::FromCode(uint32(P->VehicleTune.FindRef(Id)));
+		// A finished run belongs to the parts it was ridden with, so parts stay put while one is timed.
+		const bool bLocked = GetPlayMode() == MRSim::EPlayMode::TimedRoute;
+		auto Fit = [this, P, Id](MRSim::FTune T)
+		{
+			T.Clean();
+			if (T.Code()) P->VehicleTune.Add(Id, int32(T.Code())); else P->VehicleTune.Remove(Id);
+			if (AMRRideVehicle* Ride = GetVehicle(); Ride && Ride->GetVehicleId() == Id)
+			{
+				Ride->SetTune(int32(T.Code()));
+				Ride->PreviewBikeColours(P->FrameColor, P->RimColor, P->PlasticColor);
+			}
+			SaveProfile();
+		};
+		auto Part = [&](const FString& Label, int MRSim::FTune::* Slot, const TArray<FString>& Names, const FString& Help)
+		{
+			const int32 Count = Names.Num();
+			FMRMenuItem& I = Add(FString(), Label, Names[FMath::Clamp(Tune.*Slot, 0, Count - 1)], nullptr, [Tune, Slot, Count, Fit](int32 D)
+			{
+				MRSim::FTune T = Tune;
+				T.*Slot = (T.*Slot + D + Count) % Count;
+				Fit(T);
+			});
+			I.Help = Help;
+			if (bLocked) { I.bEnabled = false; I.Help = TEXT("Finish the timed run first."); }
+		};
+		using T = MRSim::FTune;
+		const bool bPedal = MRSim::CanFitKit(*Stock), bPetrol = Stock->Powertrain.Type == MRSim::EPowertrain::Combustion;
+		const TArray<FString> Stage = { TEXT("Standard"), TEXT("Stage 1"), TEXT("Stage 2"), TEXT("Stage 3") };
+		if (bPedal)
+			Part(TEXT("Conversion kit"), &T::Kit, { TEXT("None"), TEXT("250 W legal"), TEXT("750 W hub"), TEXT("1500 W throttle"), TEXT("5000 W extreme") },
+				TEXT("Turns a pedal bike electric. The first two help while you pedal, the last two have a throttle."));
+		Part(bPetrol ? TEXT("Engine") : bPedal && !Tune.Kit ? TEXT("Drivetrain") : TEXT("Motor"), &T::Power, Stage, TEXT("More power and a higher top speed."));
+		Part(TEXT("Suspension"), &T::Suspension, Stage, TEXT("Firmer and better damped. Lands bigger jumps and hops higher."));
+		Part(TEXT("Tyres"), &T::Tyres, Stage, TEXT("More grip in corners, under braking and off the line."));
+		Part(TEXT("Brakes"), &T::Brakes, Stage, TEXT("Stops in less distance."));
+		Part(TEXT("Lighter parts"), &T::Weight, Stage, TEXT("Takes weight off the vehicle."));
+		Part(TEXT("Gearing"), &T::Gearing, { TEXT("Standard"), TEXT("Quick start"), TEXT("Top speed") }, TEXT("Trade pulling power for speed, or the other way round."));
+		if (Tune.Code() && !bLocked) Add(TEXT("tune"), TEXT("Back to standard"), FString(), [Fit]() { Fit(MRSim::FTune()); });
+		const MRSim::FVehicleParams Now = MRSim::ApplyTune(*Stock, Tune);
+		auto Limit = [](const MRSim::FVehicleParams& Q)
+		{
+			const bool bMotor = Q.Powertrain.Type == MRSim::EPowertrain::ElectricThrottle;
+			return FMath::RoundToInt((bMotor ? FMath::Min(Q.TopSpeed, Q.Powertrain.MotorCutoffSpeed) : Q.TopSpeed) * 2.23694f);
+		};
+		Info(FString::Printf(TEXT("Limited to %d mph  /  standard %d mph"), Limit(Now), Limit(*Stock))).bRule = true;
+		Info(FString::Printf(TEXT("%.0f kg with rider  /  lands %.0f%% harder"), Now.Mass, (Now.LandingStrength - 1.f) * 100.f));
 		Hint(EKeys::Invalid, EKeys::Gamepad_RightX, TEXT("Drag to rotate"), nullptr, TEXT("mouse"));
 		break;
 	}
@@ -886,7 +960,8 @@ void AMRPlayerController::RebuildMenu()
 				Add(FString(), TEXT("Time of day"), FString::Printf(TEXT("%02d:00"), FMath::FloorToInt(H)), nullptr, [this, H](int32 D) { ServerSetEnvironment(-1, FMath::Fmod(FMath::FloorToFloat(H) + D + 24.f, 24.f)); });
 			}
 			else Info(TEXT("The host sets the weather and time."));
-			Percent(TEXT("Traffic"), P->TrafficPercent, TEXT("Solo riding only."));
+			Flag(TEXT("Traffic"), P->bTraffic, TEXT("Cars, vans and buses in solo riding."));
+			if (P->bTraffic) Percent(TEXT("Traffic amount"), P->TrafficPercent, TEXT("Solo riding only."));
 			Percent(TEXT("Pedestrians"), P->PedestrianPercent, TEXT("Solo riding only."));
 			Choice(TEXT("City trams"), P->TramFrequency, { TEXT("Off"), TEXT("Every 180 s"), TEXT("Every 120 s"), TEXT("Every 75 s") }, TEXT("Solo riding only."));
 			break;

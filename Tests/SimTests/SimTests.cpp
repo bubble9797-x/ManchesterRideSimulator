@@ -14,6 +14,7 @@
 #include "RadioSynth.h"
 #include "DriveBy.h"
 #include "PlayMode.h"
+#include "Tuning.h"
 
 #include <algorithm>
 #include <cmath>
@@ -592,6 +593,13 @@ static void TestLooseParts()
 	CHECK(WalkStep(1,0,0).Ahead==0 && WalkStep(1,0,0).Lift==0, "feet move while standing still");
 	CHECK(WalkStep(0,2,0).Ahead>.9f && WalkStep(0,2,1).Ahead<.6f && WalkStep(0,2,1).Ahead>.4f, "a sore leg takes shorter steps");
 	CHECK(WalkStep(4.71f,2,0).Lift>.9f && WalkStep(4.71f,2,1).Lift<.4f && WalkStep(1.57f,2,0).Lift==0, "feet lift only on the way forward");
+	CHECK(FootGait(1.4f).Run==0 && FootGait(5.6f).Run==1 && FootGait(5.6f).Stride>FootGait(1.4f).Stride*1.8f, "running needs longer strides");
+	CHECK(FootSpeed(true,false)>5 && FootSpeed(true,true)==FootSpeed(false,false), "a winded rider cannot sprint");
+	FFootJump Leap; Leap.Start(); float Peak=0, Aloft=0; bool Down=false;
+	while (!Down && Aloft<5) { Down=Leap.Tick(1/60.f,1,0); Peak=std::max(Peak,Leap.Height); Aloft+=1/60.f; }
+	CHECK(Down && Peak>.7f && Peak<1.f && Aloft>.7f && Aloft<1.f && Leap.Height==0 && Leap.Landed==0, "jump %.2f m for %.2f s", Peak, Aloft);
+	FFootJump Drop; Drop.Start(); Aloft=0; while (!Drop.Tick(1/60.f,1,-3) && Aloft<5) Aloft+=1/60.f;
+	CHECK(Drop.Height==-3 && Aloft>1.2f && Aloft<1.6f, "a jump off a ledge lands below it");
 	CHECK(LampOutput(0)==1 && LampOutput(.7f)>0 && LampOutput(.7f)<1 && LampOutput(1)==0, "headlight dims, then fails");
 	FPartWear Nose; Nose.Front=1;
 	CHECK(Nose.Panel(EPanel::Wheel,1)==1 && Nose.Panel(EPanel::Wheel,-1)==0, "a front impact buckles only the front wheel");
@@ -603,6 +611,99 @@ static void TestLooseParts()
 	CHECK(Bald.TyreGrip<Fresh.TyreGrip*.85f && Bald.TyreGrip>Fresh.TyreGrip*.75f, "worn tyre grip %.2f of %.2f", Bald.TyreGrip, Fresh.TyreGrip);
 	FPartWear Left; Left.Left=1; Left.Front=.6f;
 	CHECK(Left.Loose(EPanel::Mirror,-1) && !Left.Loose(EPanel::Mirror,1), "wrong mirror came off");
+}
+
+static void TestTuning()
+{
+	std::printf("[tuning] parts, conversion kits, and every combination stays rideable\n");
+	auto Top = [](const FVehicleParams& P, bool* Bad = nullptr, float* Early = nullptr)
+	{
+		FHarness H(P);
+		H.A.bAutoShift = true;
+		FRiderInput In; In.Throttle = 1.f; In.AssistLevel = 3;
+		H.Run(4.f, In);
+		if (Early) *Early = H.S.Speed;
+		H.Run(36.f, In);
+		if (Bad) *Bad = H.bEverCrashed || !Finite(H.S) || H.S.Speed > P.TopSpeed + 0.5f;
+		return H.S.Speed;
+	};
+	for (uint32_t C = 0; C < (1u << 15); C += 37) CHECK(FTune::FromCode(FTune::FromCode(C).Code()).Code() == FTune::FromCode(C).Code(), "code %u", C);
+	FTune Wild; Wild.Power = 99; Wild.Kit = -4; Wild.Gearing = 7;
+	CHECK(FTune::FromCode(Wild.Code()).Power == 3 && FTune::FromCode(Wild.Code()).Kit == 0 && FTune::FromCode(Wild.Code()).Gearing == 2, "out of range parts are clamped");
+
+	std::set<int> Seen;
+	int Kits = 0;
+	for (const FVehicleEntry& E : FVehicleCatalog::All())
+	{
+		const FVehicleParams Same = ApplyTune(E.Params, FTune());
+		CHECK(Same.Mass == E.Params.Mass && Same.TopSpeed == E.Params.TopSpeed && Same.Front.Stiffness == E.Params.Front.Stiffness && Same.LandingStrength == 1.f, "%s changed with no parts", E.Id.c_str());
+		if (E.Params.Powertrain.Type != EPowertrain::Pedal)
+		{
+			FTune K; K.Kit = 3;
+			CHECK(ApplyTune(E.Params, K).ConversionKit == 0 && ApplyTune(E.Params, K).Mass == E.Params.Mass, "%s took a bicycle kit", E.Id.c_str());
+		}
+		// The slow, full checks: the first four of each type cover every powertrain and frame.
+		const int Cat = int(E.Params.Category);
+		int Slot = 0;
+		while (Slot < 4 && Seen.count(Cat * 10 + Slot)) ++Slot;
+		if (Slot == 4) continue;
+		Seen.insert(Cat * 10 + Slot);
+		bool Bad = false;
+		float Quick0 = 0, Quick1 = 0;
+		const float Stock = Top(E.Params);
+		FTune Full; Full.Power = Full.Suspension = Full.Tyres = Full.Brakes = Full.Weight = 3; Full.Gearing = 2;
+		const float Fast = Top(ApplyTune(E.Params, Full), &Bad);
+		CHECK(!Bad, "%s unsafe with every part", E.Id.c_str());
+		CHECK(Fast > Stock * 1.04f, "%s no faster: %.1f to %.1f", E.Id.c_str(), Stock, Fast);
+		FTune Low; Low.Gearing = 1; Low.Power = 1;
+		Top(E.Params, nullptr, &Quick0); Top(ApplyTune(E.Params, Low), &Bad, &Quick1);
+		CHECK(!Bad && Quick1 > Quick0, "%s no quicker off the line: %.1f to %.1f", E.Id.c_str(), Quick0, Quick1);
+		if (!CanFitKit(E.Params)) continue;
+		float Last = 0;
+		for (int K = 1; K < int(EKit::Count); ++K)
+		{
+			FTune T; T.Kit = K;
+			const FVehicleParams P = ApplyTune(E.Params, T);
+			float Early = 0;
+			const float V = Top(P, &Bad, &Early);
+			CHECK(!Bad && P.ConversionKit == K, "%s kit %d unsafe", E.Id.c_str(), K);
+			CHECK(Early > Quick0 || K == 1, "%s kit %d is slower away: %.1f against %.1f", E.Id.c_str(), K, Early, Quick0);
+			CHECK(K < 3 || V > Last, "%s kit %d no faster than the one before", E.Id.c_str(), K);
+			CHECK(K < 4 || V * 2.237f > 45.f, "%s extreme kit only reaches %.0f mph", E.Id.c_str(), V * 2.237f);
+			Last = V;
+			// Full throttle with the balance held must not throw a casual rider off.
+			FHarness H(P);
+			H.Launch(5.f);
+			FRiderInput In; In.Throttle = 0.35f; In.bWheelie = true;
+			H.Run(6.f, In);
+			CHECK(!H.bEverCrashed && Finite(H.S), "%s kit %d loops out", E.Id.c_str(), K);
+			++Kits;
+		}
+	}
+	std::printf("    %d kit fittings ridden\n", Kits);
+
+	// Better suspension survives a drop that throws the standard bike.
+	const FVehicleEntry* Hard = FVehicleCatalog::Find("ebike_hardtail");
+	CHECK(Hard != nullptr, "default bike missing");
+	if (Hard)
+	{
+		auto Survives = [&](int Level, float Metres)
+		{
+			FTune T; T.Suspension = Level;
+			const FVehicleParams P = ApplyTune(Hard->Params, T);
+			FHarness H(P);
+			H.G.Height = [Metres](float X) { return X < 12.f ? Metres : 0.f; };
+			H.Z = Metres;
+			H.Launch(6.f);
+			FRiderInput In; In.Throttle = 0.3f;
+			H.Run(5.f, In);
+			return !H.bEverCrashed;
+		};
+		float Drop0 = 0, Drop3 = 0;
+		for (float M = 0.5f; M < 8.f; M += 0.25f) { if (Survives(0, M)) Drop0 = M; if (Survives(3, M)) Drop3 = M; }
+		std::printf("    biggest drop ridden out: standard %.2f m, best suspension %.2f m\n", Drop0, Drop3);
+		CHECK(Drop3 > Drop0 * 1.3f, "suspension %.2f m to %.2f m", Drop0, Drop3);
+	}
 }
 
 static void TestPlayModes()
@@ -1051,6 +1152,7 @@ int main(int Argc, char** Argv)
 	TestRadio();
 	TestLooseParts();
 	TestPlayModes();
+	TestTuning();
 	TestDriveBy();
 	std::printf("\n%d checks, %d failures\n", GChecks, GFailures);
 	return GFailures == 0 ? 0 : 1;

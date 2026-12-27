@@ -33,7 +33,7 @@ namespace
 		case EMRMenuScreen::Main: return { ELayout::Home, 610.f, 84.f, 92.f, 45.f, 0.f };
 		case EMRMenuScreen::Multiplayer: return { ELayout::Big, 660.f, 84.f, 92.f, 42.f, 0.f };
 		case EMRMenuScreen::Garage: return { ELayout::Column, 662.f, 70.f, 75.f, 36.f, 393.f, true };
-		case EMRMenuScreen::Customise: case EMRMenuScreen::Designs: return { ELayout::Column, 662.f, 70.f, 75.f, 36.f, 330.f, true };
+		case EMRMenuScreen::Customise: case EMRMenuScreen::Workshop: case EMRMenuScreen::Designs: return { ELayout::Column, 662.f, 70.f, 75.f, 36.f, 330.f, true };
 		case EMRMenuScreen::Rider: return { ELayout::Column, 638.f, 65.f, 70.f, 36.f, 296.f };
 		case EMRMenuScreen::More: return { ELayout::Column, 722.f, 69.f, 74.f, 37.f, 266.f };
 		case EMRMenuScreen::Map: return { ELayout::Map, 613.f, 70.f, 75.f, 36.f, 245.f };
@@ -269,11 +269,11 @@ void AMRHUD::DrawMenu(AMRPlayerController* PC)
 
 	// ---- Header ----
 	{
-		const int32 LogoW = FMath::RoundToInt(146.f * M), LogoH = FMath::RoundToInt(36.f * M);
+		const int32 LogoW = FMath::RoundToInt(134.f * M), LogoH = FMath::RoundToInt(52.f * M);
 		for (int32 i = 0; i < 2; ++i)
 			if (UTexture2D* Logo = Art(FString::Printf(TEXT("logo%d-%d"), i, LogoW), [&]() { return MRMenuArt::MakeLogo(LogoW, LogoH, i == 1); }); Logo && Logo->GetResource())
 			{
-				FCanvasTileItem T(FVector2D(FMath::RoundToFloat(Margin * M), FMath::RoundToFloat(43.f * M)), Logo->GetResource(), FVector2D(LogoW, LogoH), i ? Lime : FLinearColor::White);
+				FCanvasTileItem T(FVector2D(FMath::RoundToFloat(Margin * M), FMath::RoundToFloat(35.f * M)), Logo->GetResource(), FVector2D(LogoW, LogoH), i ? Lime : FLinearColor::White);
 				T.BlendMode = SE_BLEND_Translucent;
 				Canvas->DrawItem(T);
 			}

@@ -4,6 +4,7 @@
 #include "InputAction.h"
 #include "InputMappingContext.h"
 #include "InputModifiers.h"
+#include "InputTriggers.h"
 
 namespace
 {
@@ -98,7 +99,7 @@ void UMRInputConfig::CreateActions()
 		{ TEXT("RearBrake"),  NSLOCTEXT("MR", "BRear", "Rear brake"),               RearBrake,    EKeys::X,           EKeys::Gamepad_LeftShoulder },
 		{ TEXT("Wheelie"),    NSLOCTEXT("MR", "BWheelie", "Wheelie"),               Wheelie,      EKeys::LeftShift,   EKeys::Gamepad_RightShoulder },
 		{ TEXT("Stand"), NSLOCTEXT("MR", "BStand", "Stand on pegs / sprint on foot"), Stand, EKeys::F, EKeys::Gamepad_LeftThumbstick },
-		{ TEXT("Dismount"), NSLOCTEXT("MR", "BDismount", "Dismount / walk"), Dismount, EKeys::G, EKeys::Gamepad_Special_Right },
+		{ TEXT("Dismount"), NSLOCTEXT("MR", "BDismount", "Get off / on (hold on a pad)"), Dismount, EKeys::G, EKeys::Gamepad_DPad_Down },
 		{ TEXT("Hop"),        NSLOCTEXT("MR", "BHop", "Bunny hop / jump"),          Hop,          EKeys::SpaceBar,    EKeys::Gamepad_FaceButton_Bottom },
 		{ TEXT("Clutch"),     NSLOCTEXT("MR", "BClutch", "Clutch (hold)"),          Clutch,       EKeys::LeftControl, EKeys::Gamepad_FaceButton_Right },
 		{ TEXT("GearUp"),     NSLOCTEXT("MR", "BGearUp", "Gear up"),                GearUp,       EKeys::E,           EKeys::Gamepad_FaceButton_Top },
@@ -166,9 +167,18 @@ void UMRInputConfig::Rebuild(const TArray<FMRKeyBinding>& Overrides, bool bInver
 			if (Pad.IsValid()) CombatContext->MapKey(B.Action, Pad);
 			continue;
 		}
-		R->MapKey(B.Action, Kb);
+		FEnhancedActionKeyMapping& KeyMap = R->MapKey(B.Action, Kb);
+		const bool bFoot = B.Action == Dismount;
+		if (bFoot) KeyMap.Triggers.Add(NewObject<UInputTriggerPressed>(R));
 		if (!Pad.IsValid()) continue;
 		FEnhancedActionKeyMapping& PadMap = R->MapKey(B.Action, Pad);
+		if (bFoot) // a tap on the same button still does its riding job
+		{
+			UInputTriggerHold* Hold = NewObject<UInputTriggerHold>(R);
+			Hold->HoldTimeThreshold = 0.45f;
+			Hold->bIsOneShot = true;
+			PadMap.Triggers.Add(Hold);
+		}
 		if (Pad.IsAnalog()) AddDeadZone(R, PadMap, 0.05f);
 	}
 

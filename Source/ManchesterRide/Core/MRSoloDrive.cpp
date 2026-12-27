@@ -28,6 +28,12 @@ MRSim::EPlayMode AMRPlayerController::GetPlayMode() const
 bool AMRPlayerController::CanPlaySolo() const { return GetRules().Trainer; }
 bool AMRPlayerController::IsSoloDrive() const { return GetRules().Combat; }
 
+bool AMRPlayerController::TrafficHidden() const
+{
+	const UMRSaveGame* P=GetProfile();
+	return (bHideTraffic && CanPlaySolo()) || (P && !P->bTraffic);
+}
+
 void AMRPlayerController::SetSoloDrive(bool Enable)
 {
 	const bool Next=Enable && CanPlaySolo();
