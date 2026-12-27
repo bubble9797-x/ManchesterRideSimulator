@@ -589,6 +589,18 @@ static void TestLooseParts()
 	W=FPartWear::Legacy(1);
 	CHECK(W.Loose(EPanel::Mirror,1) && W.Loose(EPanel::Plate) && W.Loose(EPanel::Screen) && W.Loose(EPanel::Indicator,-1), "wrecked bike kept its small parts");
 	CHECK(!W.Loose(EPanel::Tank) && !W.Loose(EPanel::Exhaust) && !W.Loose(EPanel::Lever,1), "a structural part came off");
+	CHECK(WalkStep(1,0,0).Ahead==0 && WalkStep(1,0,0).Lift==0, "feet move while standing still");
+	CHECK(WalkStep(0,2,0).Ahead>.9f && WalkStep(0,2,1).Ahead<.6f && WalkStep(0,2,1).Ahead>.4f, "a sore leg takes shorter steps");
+	CHECK(WalkStep(4.71f,2,0).Lift>.9f && WalkStep(4.71f,2,1).Lift<.4f && WalkStep(1.57f,2,0).Lift==0, "feet lift only on the way forward");
+	CHECK(LampOutput(0)==1 && LampOutput(.7f)>0 && LampOutput(.7f)<1 && LampOutput(1)==0, "headlight dims, then fails");
+	FPartWear Nose; Nose.Front=1;
+	CHECK(Nose.Panel(EPanel::Wheel,1)==1 && Nose.Panel(EPanel::Wheel,-1)==0, "a front impact buckles only the front wheel");
+	CHECK(Nose.Panel(EPanel::Bars,1)>.5f && !Nose.Loose(EPanel::Bars,1) && !W.Loose(EPanel::Wheel,1), "bars bend but stay on");
+	CHECK(TyreUse(0,false,false,60)==0 && TyreUse(20,false,false,60)<.001f, "tyres wear while parked or too fast when riding");
+	CHECK(TyreUse(0,false,true,300)>.9f && TyreUse(10,true,false,1)>TyreUse(10,false,false,1)*50, "sliding must cost tread");
+	FVehicleParams Fresh, Bald; FRiderInput Hands; FLocalRide New, Worn; Worn.Parts.Tyre=1;
+	New.Apply(Fresh,Hands); Worn.Apply(Bald,Hands);
+	CHECK(Bald.TyreGrip<Fresh.TyreGrip*.85f && Bald.TyreGrip>Fresh.TyreGrip*.75f, "worn tyre grip %.2f of %.2f", Bald.TyreGrip, Fresh.TyreGrip);
 	FPartWear Left; Left.Left=1; Left.Front=.6f;
 	CHECK(Left.Loose(EPanel::Mirror,-1) && !Left.Loose(EPanel::Mirror,1), "wrong mirror came off");
 }
@@ -613,6 +625,8 @@ static void TestPlayModes()
 static void TestDriveBy()
 {
 	using namespace MRDrive;
+	CHECK(Brace(0).Reach==1 && Brace(0).Tuck==0 && Brace(30).Reach<.8f && Brace(30).Shake>Brace(10).Shake, "tool hold must change with speed");
+	CHECK(Brace(200).Reach==Brace(30).Reach && Brace(-30).Tuck==Brace(30).Tuck, "tool hold is limited");
 	const FVec Rider{0,0,1}, Still{0,0,0}, East{1,0,0};
 	auto Place=[&](FArena& A,EDrone Type,FVec At){ FDrone D; D.Type=Type; D.Health=DroneHealth(Type); D.Pos=At; A.Drones.push_back(D); };
 

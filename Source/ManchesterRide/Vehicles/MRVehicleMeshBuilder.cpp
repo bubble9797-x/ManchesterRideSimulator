@@ -763,8 +763,8 @@ namespace
 		FMRPartMesh& Mesh;
 		FMRPanelRange Range;
 		int32 Starts[int32(EMRVisMat::Count)];
-		FPanelScope(FMRPartMesh& Part,MRSim::EPanel Type,FVector Pivot,FRotator Bend,int Side=0)
-			: Mesh(Part),Range{Type,0,0,Pivot,Bend,Side}
+		FPanelScope(FMRPartMesh& Part,MRSim::EPanel Type,FVector Pivot,FRotator Bend,int Side=0,const FVector* Bar=nullptr)
+			: Mesh(Part),Range{Type,0,0,Pivot,Bend,Side,Bar?*Bar:FVector::ZeroVector,Bar!=nullptr}
 		{
 			for(int32 I=0;I<int32(EMRVisMat::Count);++I) Starts[I]=Mesh.S[I].V.Num();
 		}
@@ -1117,6 +1117,8 @@ namespace
 			{
 				const FVector A = UpperClamp - D * 3.f + AxisY * (Side * ForkY);
 				const FVector Bt = A + FVector(-12.f, Side * 14.f, -3.f) * Ks;
+				V.BarPivot = Sv(UpperClamp - D * 3.f);
+				FPanelScope Panel(St, MRSim::EPanel::Bars, V.BarPivot, MRBarBend(int(Side)), int(Side));
 				Tube(St[EMRVisMat::Black], Sv(A), Sv(Bt), 1.1f * Ks, 1.1f * Ks, 10, true);
 				Tube(St[EMRVisMat::Rubber], Sv(FMath::Lerp(A, Bt, 0.35f)), Sv(Bt), 1.7f * Ks, 1.7f * Ks, 10, true);
 			}
@@ -1130,22 +1132,25 @@ namespace
 			const FVector Cb = BarBase + Rise;
 			for (const float Side : { -1.f, 1.f }) // risers from the top clamp up to the bar
 				PathTube(St[bCruiser ? EMRVisMat::Chrome : EMRVisMat::Black], { Sv(UpperClamp + AxisY * (Side * 4.f)), Sv(Cb + FVector(0, Side * H * 0.15f, -2.f)) }, 1.6f * Ks, 10, true);
-			TArray<FVector> Pts = { Sv(Cb + FVector(-6.f, -H, 2.f)), Sv(Cb + FVector(-2.f, -H * 0.45f, 0)), Sv(Cb + FVector(0, -H * 0.15f, -2.f)),
-				Sv(Cb + FVector(0, H * 0.15f, -2.f)), Sv(Cb + FVector(-2.f, H * 0.45f, 0)), Sv(Cb + FVector(-6.f, H, 2.f)) };
-			PathTube(St[bCruiser ? EMRVisMat::Chrome : EMRVisMat::Black], Pts, 1.4f * Ks, 10, true);
-			if (bDirt || bTrials) Tube(St[EMRVisMat::Black], Sv(Cb + FVector(-1.f, -H * 0.4f, 4.f)), Sv(Cb + FVector(-1.f, H * 0.4f, 4.f)), 1.f * Ks, 1.f * Ks, 8, true); // crossbar pad
+			V.BarPivot = Sv(Cb + FVector(0, 0, -2.f));
 			for (const float Side : { -1.f, 1.f })
 			{
 				const FVector End = Cb + FVector(-6.f, Side * H, 2.f);
-				Tube(St[EMRVisMat::Rubber], Sv(End - FVector(-1.2f, Side * 13.f, 0.5f)), Sv(End), 1.8f * Ks, 1.8f * Ks, 12, true);
 				{
-					FPanelScope Panel(St,MRSim::EPanel::Lever,Sv(End-FVector(-1,Side*15,0)),FRotator(0,Side*19,Side*33),int(Side));
+					// Each half bends on its own.
+					FPanelScope Panel(St, MRSim::EPanel::Bars, V.BarPivot, MRBarBend(int(Side)), int(Side));
+					PathTube(St[bCruiser ? EMRVisMat::Chrome : EMRVisMat::Black], { V.BarPivot, Sv(Cb + FVector(0, Side * H * 0.15f, -2.f)), Sv(Cb + FVector(-2.f, Side * H * 0.45f, 0)), Sv(End) }, 1.4f * Ks, 10, true);
+					if (bDirt || bTrials) Tube(St[EMRVisMat::Black], Sv(Cb + FVector(-1.f, 0, 4.f)), Sv(Cb + FVector(-1.f, Side * H * 0.4f, 4.f)), 1.f * Ks, 1.f * Ks, 8, true); // crossbar pad
+					Tube(St[EMRVisMat::Rubber], Sv(End - FVector(-1.2f, Side * 13.f, 0.5f)), Sv(End), 1.8f * Ks, 1.8f * Ks, 12, true);
+				}
+				{
+					FPanelScope Panel(St,MRSim::EPanel::Lever,Sv(End-FVector(-1,Side*15,0)),FRotator(0,Side*19,Side*33),int(Side),&V.BarPivot);
 					Bar(St[EMRVisMat::Alloy], Sv(End - FVector(-1.f, Side * 15.f, 0)), Sv(End + FVector(5.f, Side * -2.f, -1.f)), 1.f, 1.4f); // levers
 				}
 				if (!bOffroadStyle && !bTrials)
 				{
 					{
-						FPanelScope Panel(St,MRSim::EPanel::Mirror,Sv(End-FVector(0,Side*8,-1)),FRotator(28,0,-Side*52),int(Side));
+						FPanelScope Panel(St,MRSim::EPanel::Mirror,Sv(End-FVector(0,Side*8,-1)),FRotator(28,0,-Side*52),int(Side),&V.BarPivot);
 						Tube(St[EMRVisMat::Black], Sv(End - FVector(0, Side * 8.f, -1.f)), Sv(End - FVector(-4.f, Side * 4.f, -16.f)), 0.5f, 0.5f, 6, false); // mirror stalk
 						Ellipsoid(St[EMRVisMat::Black], Sv(End - FVector(-4.f, Side * 4.f, -18.f)), FVector(2.f, 6.f, 3.5f), FQuat::Identity, 12, 6);
 					}
@@ -1199,8 +1204,14 @@ namespace
 		Wf.bRotorBothSides = !bDirt && !Has(Id, TEXT("125")) && !bTrials;
 		Wr.RotorR = (bDirt ? 11.f : 11.f) * Ks;
 		Wr.SprocketR = (bElectric && !bDirt) ? 0.f : (bDirt ? 11.f : 10.f) * Ks;
-		BuildWheel(V.FrontWheel, Wf);
-		BuildWheel(V.RearWheel, Wr);
+		{
+			FPanelScope Panel(V.FrontWheel, MRSim::EPanel::Wheel, FVector(RF, 0, 0), FRotator::ZeroRotator, 1);
+			BuildWheel(V.FrontWheel, Wf);
+		}
+		{
+			FPanelScope Panel(V.RearWheel, MRSim::EPanel::Wheel, FVector(RR, 0, 0), FRotator::ZeroRotator, -1);
+			BuildWheel(V.RearWheel, Wr);
+		}
 		Caliper(Lw[EMRVisMat::Black], FVector::ZeroVector, Wf.RotorR, -(Wf.HubHalf + 0.9f), 120.f, 2.f * Ks);
 		if (Wf.bRotorBothSides) Caliper(Lw[EMRVisMat::Black], FVector::ZeroVector, Wf.RotorR, Wf.HubHalf + 0.9f, 120.f, 2.f * Ks);
 

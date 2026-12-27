@@ -86,6 +86,7 @@ struct FMRVehicleVisual
 	// Rider contact points (body space) used to pose the rider.
 	FVector Seat, Bars, Foot, Head;
 	float BarHalfWidth = 36.f;
+	FVector BarPivot = FVector::ZeroVector; // where a damaged bar bends (SteerPivot space); zero: it does not
 	float FootHalfWidth = 14.f; // footpegs / deck stance either side of the centre line
 	bool bStanding = false;     // e-scooters: the rider stands on the deck
 	FVector FrontLight = FVector::ZeroVector;

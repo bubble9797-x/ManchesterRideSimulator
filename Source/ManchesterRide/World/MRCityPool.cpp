@@ -29,6 +29,7 @@ struct FMRCityPool
 		bool OnRoad=false;
 		float Along2=0;           // walkers: distance walked across the road
 		float Side=1, Lateral=0;  // walkers: pavement (1 = left of travel) and position across the road
+		float Gazing=0; // walkers: above 0 while looking at a crash
 		float Dodge=0, Startled=0; // walkers: step out of a rider's way (+ = away from the road), seconds left
 		MRCity::FApproach Junction;
 		FVector Pos=FVector::ZeroVector, Forward=FVector::ForwardVector;
@@ -615,6 +616,8 @@ struct FMRCityPool
 					A.Desired=0; A.Waiting=0; A.Think=.05f;
 					A.Forward=FMath::VInterpTo(A.Forward,FVector(-D.GetSafeNormal(),0),Elapsed,5.f).GetSafeNormal();
 					A.Speed=0;
+					if (A.Gazing<=0) ++Stats.Watching; // counted once each time
+					A.Gazing=1.f;
 					Draw(A,true);
 					continue;
 				}
@@ -625,6 +628,11 @@ struct FMRCityPool
 			A.Speed=Fresh?Speed:FMath::FInterpConstantTo(A.Speed,Speed,Elapsed,Speed==0?1500.f:Speed<A.Speed?900.f:265.f); // brake harder than ApproachSpeed plans for
 			if (!A.Turning) A.Along+=Elapsed*A.Speed;
 			A.Clock+=Elapsed*A.Speed;
+			if (Walk)
+			{
+				A.Gazing=FMath::Max(0.f,A.Gazing-Elapsed);
+				if (A.Speed>30) { Stats.WalkCm+=Elapsed*A.Speed; Stats.WalkSeconds+=Elapsed; }
+			}
 			bool Placed=false;
 			for (int Hop=0;Hop<10;++Hop)
 			{
@@ -752,6 +760,13 @@ void AMRGeoWorld::TickCity(float Dt)
 		const auto& W=City->Walkers[int32(City->Now/3)%City->Walkers.Num()];
 		if (W.Code>=0 && W.Cross<0) { City->Rider=W.Pos-W.Forward*500+FVector(W.Forward.Y,-W.Forward.X,0)*40; City->RiderVelocity=W.Forward*900; }
 	}
+	// Scripted check: for five seconds in every ten, that rider has crashed beside a walker.
+	static const bool bCrashProbe=FParse::Param(FCommandLine::Get(),TEXT("MRCrashProbe"));
+	if (bCrashProbe && City->Walkers.Num() && FMath::Fmod(City->Now,10.)<5)
+	{
+		const auto& W=City->Walkers[int32(City->Now/10)%City->Walkers.Num()];
+		if (W.Code>=0) { City->Rider=W.Pos+W.Forward*600; City->RiderVelocity=FVector::ZeroVector; City->RiderDown=true; }
+	}
 #endif
 	const auto* Env=AMRWorldEnvironment::Get(this);
 	City->Rain=Env?FMath::Clamp(Env->RainLevel(),0.f,1.f):0.f;
@@ -771,6 +786,7 @@ void AMRGeoWorld::TickCity(float Dt)
 		const auto& S=City->Stats;
 		UE_LOG(LogTemp,Display,TEXT("City signals: %d stops at red, %d run, %d passed on green, %d crossed, %d unsafe, most held at once %d, %d heads lit, %d waits for a clear exit, %d stepped aside, %d on platforms"),
 			S.StopsAtRed,S.RedLightsRun,S.PassedOnGreen,S.Crossed,S.UnsafeCrossings,S.MaxQueue,LitHeads,S.BoxWaits,S.SteppedAside,S.Waiting);
+		UE_LOG(LogTemp,Display,TEXT("City people: %d stopped to look, walking at %.2f m/s, rain %.2f"),S.Watching,S.WalkSeconds>0?S.WalkCm/S.WalkSeconds/100:0,City->Rain);
 		City->Report=0;
 	}
 	City->Elapsed=0;

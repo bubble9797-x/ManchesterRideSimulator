@@ -920,7 +920,7 @@ namespace GeoBuild
 	int32 StreetFront(FSec* Secs, const FMRTerrain* T, const TArray<FVector2D>& Ring, EFront Kind, float Top, const FSegGrid& Roads, int32 Budget, float Rich, double Storey)
 	{
 		struct FFace { FVector2D A, U, Out; double Len, Set; };
-		TArray<FFace> Faces;
+		TArray<FFace> Faces, Plaza;
 		const bool bCCW = SignedArea(Ring) > 0.0;
 		for (int32 i = 0; i < Ring.Num(); ++i)
 		{
@@ -933,6 +933,14 @@ namespace GeoBuild
 			for (double D = 0.0; D <= 1200.0; D += 60.0)
 				if (Roads.Clearance(Mid + Out * D) <= 40.0) { Set = D; break; }
 			if (Set > 60.0) Faces.Add({ A, U, Out, Len, Set });
+			else if (Kind == EFront::Tower && Set < 0.0 && Len >= 1000.0) Plaza.Add({ A, U, Out, Len, 1200.0 });
+		}
+		// Office towers often stand in a paved square with no road at all: use their two longest walls.
+		if (Faces.IsEmpty() && Plaza.Num())
+		{
+			Plaza.Sort([](const FFace& X, const FFace& Y) { return X.Len > Y.Len; });
+			Plaza.SetNum(FMath::Min(Plaza.Num(), 2));
+			Faces = Plaza;
 		}
 		if (Faces.IsEmpty()) return 0;
 		Faces.Sort([](const FFace& X, const FFace& Y) { return X.Set - X.Len * 0.1 < Y.Set - Y.Len * 0.1; });
@@ -1012,7 +1020,7 @@ namespace GeoBuild
 						}
 					}
 				}
-				else if (Kind == EFront::Shop)
+				else if (Kind == EFront::Shop && (bMain ? Report(TEXT("shop front"), F, F.Len * 0.5, 2.0) : void(), true))
 				{
 					const double Half = W * 0.5 - 14.0, Head = FMath::Min(Top - Z - 25.0, 335.0);
 					if (F.Len < 420.0 || Head < 240.0) break;
@@ -1071,6 +1079,7 @@ namespace GeoBuild
 					if (F.Len < 1000.0) break;
 					if (bMain && F.Set > 420.0)
 					{
+						Report(TEXT("tower"), F, C, 3.0);
 						Put(PropMetal, F, C, 95.0, Z + 372.0, FMath::Min(F.Len * 0.2, 420.0), 100.0, 11.0);
 						Put(LampHead, F, C, 95.0, Z + 359.0, FMath::Min(F.Len * 0.17, 360.0), 70.0, 2.0);
 					}
@@ -1365,6 +1374,109 @@ namespace GeoBuild
 		const FVector Flag = C - Y * 70.f + X * 190.f;
 		Tube(Secs[PropMetal], Flag - FVector(0, 0, 20.f), Flag + FVector(0, 0, 280.f), 4.f, 4.f, 6, true);
 		Disc(Secs[PropRed], Flag + FVector(0, 0, 270.f), FVector(Along, 0.f), 0.f, 22.f, 2.f, 16);
+	}
+
+	void Bench(FSec* Secs, const FMRTerrain* T, const FVector2D& P, const FVector2D& Along);
+
+	/** Interchange stand: long canopy, windbreaks, seats, a lit departures board and a marked bay in the road. */
+	void BusStand(FSec* Secs, const FMRTerrain* T, const FVector2D& P, const FVector2D& Along, const FVector2D& ToRoad, double Half, const FVector2D& Bay, double BayHalf, float BayZ, int32 Index)
+	{
+		using namespace MRMeshKit;
+		const FVector C = At3(T, P);
+		const FVector X(Along, 0.f), Y(-ToRoad, 0.f), Up(0, 0, 1);
+		const FQuat Q = FRotationMatrix::MakeFromXY(X, Y).ToQuat();
+		const int32 Bays = FMath::Max(1, FMath::RoundToInt32(Half * 2.0 / 400.0));
+		for (int32 i = 0; i <= Bays; ++i)
+		{
+			const FVector Post = C + X * (Half * (2.0 * i / Bays - 1.0) * 0.96) + Y * 62.0;
+			Tube(Secs[PropMetal], Post - Up * 20.0, Post + Up * 285.0, 6.f, 6.f, 8, true);
+			Bar(Secs[PropMetal], Post + Up * 278.0, Post - Y * 150.0 + Up * 296.0, 7.f, 10.f);
+			if (i < Bays)
+			{
+				const FVector Mid = Post + X * (Half * 0.96 / Bays);
+				Box(Secs[PropGlass], Mid + Up * 135.0, Q, FVector(Half * 0.96 / Bays - 12.0, 1.0, 100.0));
+				if (i % 2 == 0) Box(Secs[Bark], Mid - Y * 24.0 + Up * 48.0, Q, FVector(FMath::Min(120.0, Half / Bays - 30.0), 16.0, 3.0));
+			}
+		}
+		Box(Secs[PropWhite], C - Y * 14.0 + Up * 303.0, Q, FVector(Half, 92.0, 5.0));
+		Box(Secs[PropBlue], C - Y * 104.0 + Up * 300.0, Q, FVector(Half, 3.0, 13.0));
+		Box(Secs[LampHead], C - Y * 20.0 + Up * 296.0, Q, FVector(Half * 0.8, 6.0, 2.0));
+		// Departures board hung across the stand, and a post carrying the stand's position in the row as bars.
+		const FVector Board = C + X * (Half * 0.55) - Y * 10.0 + Up * 248.0;
+		Box(Secs[PropMetal], Board, Q, FVector(5.0, 58.0, 20.0));
+		for (int32 r = -1; r <= 1; ++r) for (const double S : { -1.0, 1.0 }) Box(Secs[LampHead], Board + X * (S * 5.4) + Up * (r * 11.0), Q, FVector(0.5, 48.0 - 9.0 * ((Index + r + 3) % 3), 2.2));
+		const FVector Flag = C - X * (Half - 25.0) - Y * 96.0;
+		Tube(Secs[PropMetal], Flag - Up * 20.0, Flag + Up * 265.0, 4.f, 4.f, 6, true);
+		Box(Secs[PropBlue], Flag + Up * 238.0, Q, FVector(24.0, 3.0, 27.0));
+		for (int32 b = 0; b <= Index % 4; ++b) Box(Secs[PropWhite], Flag + X * (b * 10.0 - 15.0) + Up * 238.0, Q, FVector(2.6, 3.6, 17.0));
+		// Yellow bus bay: a broken outline against the kerb.
+		const double Hl = FMath::Min(Half + 40.0, 650.0);
+		const FVector2D In = ToRoad * BayHalf, Al = Along * Hl;
+		const TArray<FVector2D> Corners = { Bay - Al - In, Bay - Al + In, Bay + Al + In, Bay + Al - In };
+		Dashes(Corners, {}, 90.0, 60.0, [&](const TArray<FVector2D>& Sub, const TArray<float>&) { Ribbon(Secs[MarkYellow], Sub, {}, 0.12f, BayZ, T); });
+	}
+
+	/**
+	 * Canal banks: a stone edge along both sides, then mooring bollards, lifebuoy posts, benches and
+	 * mileposts spaced along one bank. Invented placement, clear of streets, buildings and other water.
+	 */
+	void Canalside(FSec* Secs, const FMRTerrain* T, const TArray<TArray<FVector2D>>& Canals, const FIntPoint& Cell,
+		TFunctionRef<bool(const FVector2D&)> InWater, TFunctionRef<bool(const FVector2D&, double)> Free)
+	{
+		using namespace MRMeshKit;
+		int32 Items = 0;
+		for (const TArray<FVector2D>& Line : Canals)
+			for (const double Side : { -1.0, 1.0 })
+			{
+				TArray<FVector2D> Run;
+				double Along = 0.0, LastOff = 0.0;
+				auto Lay = [&]() { if (Run.Num() > 2) Ribbon(Secs[PropConcrete], Run, {}, 0.45f, 15.f, T); Run.Reset(); };
+				for (int32 i = 0; i + 1 < Line.Num(); ++i)
+				{
+					const FVector2D D = (Line[i + 1] - Line[i]).GetSafeNormal(), Out = FVector2D(-D.Y, D.X) * Side;
+					const int32 Steps = FMath::Max(1, FMath::CeilToInt32(FVector2D::Distance(Line[i], Line[i + 1]) / 200.0));
+					for (int32 s = 0; s < Steps; ++s, Along += 200.0)
+					{
+						const FVector2D W = FMath::Lerp(Line[i], Line[i + 1], double(s) / Steps);
+						// The mapped basin may be wider than the channel: step out to its real bank.
+						double Off = 500.0;
+						while (Off < 1700.0 && InWater(W + Out * Off)) Off += 40.0;
+						if (Off > 500.0 && Off < 1700.0)
+							for (double Step = 20.0; Step > 1.0; Step *= 0.5) Off += InWater(W + Out * Off) ? Step : -Step;
+						if (Run.Num() && FMath::Abs(Off - LastOff) > 70.0) Lay(); // the bank jumps: start a new stone run
+						LastOff = Off;
+						const FVector2D Edge = W + Out * (Off + 15.0);
+						if (Off >= 1700.0 || !Free(Edge, 60.0)) { Lay(); continue; }
+						if (Run.Num() && FVector2D::Distance(Run.Last(), Edge) > 420.0) Lay();
+						Run.Add(Edge);
+						const FVector2D Bank = Edge + Out * 55.0, Rear = Edge + Out * 330.0;
+						if (Side < 0.0 || Items >= 60 || FMath::Abs(GroundAt(T, Bank.X, Bank.Y) - GroundAt(T, W.X, W.Y)) > 120.f || !Free(Bank, 150.0)) continue;
+						const int32 Slot = FMath::RoundToInt32(Along / 200.0);
+						const FVector B = At3(T, Bank, 12.f), Up(0, 0, 1);
+						const FQuat Q = FRotationMatrix::MakeFromX(FVector(D, 0)).ToQuat();
+						if (Slot % 9 == 4)
+						{
+							Tube(Secs[PropMetal], B - Up * 15.0, B + Up * 42.0, 9.f, 7.f, 10, true);
+							Disc(Secs[PropWhite], B + Up * 43.0, Up, 0.f, 10.f, 5.f, 12);
+							++Items;
+						}
+						else if (Slot % 45 == 20)
+						{
+							Tube(Secs[PropMetal], B - Up * 15.0, B + Up * 150.0, 4.f, 4.f, 6, true);
+							Torus(Secs[PropRed], B + Up * 120.0 - FVector(Out, 0) * 8.0, FVector(Out, 0), 28.f, 6.f, 20, 8);
+							++Items;
+						}
+						else if (Slot % 60 == 33 && Free(Rear, 150.0) && !InWater(Rear)) { Bench(Secs, T, Rear, Side > 0.0 ? D : -D); ++Items; }
+						else if (Slot % 120 == 57)
+						{
+							Box(Secs[PropConcrete], B + Up * 28.0, Q, FVector(16.0, 9.0, 40.0));
+							Box(Secs[PropMetal], B + Up * 42.0 - FVector(Out, 0) * 9.5, Q, FVector(11.0, 1.0, 14.0));
+							++Items;
+						}
+					}
+				}
+				Lay();
+			}
 	}
 
 	void Bench(FSec* Secs, const FMRTerrain* T, const FVector2D& P, const FVector2D& Along)
@@ -1717,11 +1829,58 @@ namespace GeoBuild
 					const double X = X0 + i * L, Y = Y0 + j * L;
 					P[j * (N + 1) + i] = FVector(X, Y, T ? T->SampleRaw(X, Y) : 0.f);
 				}
-			auto GroupAt = [&](const FVector& A, const FVector& B, const FVector& C)
+			auto GroupAt = [&](const FVector& Q)
 			{
-				const FVector2D Mid((A.X + B.X + C.X) / 3.0, (A.Y + B.Y + C.Y) / 3.0);
-				for (const FArea& Ar : AreaList) if (InRing(Ar.Ring, Ar.Bounds, Mid)) return Ar.Group;
+				for (const FArea& Ar : AreaList) if (InRing(Ar.Ring, Ar.Bounds, FVector2D(Q))) return Ar.Group;
 				return static_cast<int32>(Ground);
+			};
+			// Squares an outline passes through are cut along it. New points stay on the original flat
+			// triangle, so the surface keeps its shape and still meets the next cell.
+			TArray<uint8> Cuts;
+			Cuts.SetNumZeroed(N * N);
+			for (const FArea& Ar : AreaList)
+				for (int32 k = 0; k < Ar.Ring.Num(); ++k)
+				{
+					const FVector2D E0 = Ar.Ring[k], E1 = Ar.Ring[(k + 1) % Ar.Ring.Num()];
+					const int32 Steps = FMath::Clamp(FMath::CeilToInt32(FVector2D::Distance(E0, E1) / (L * 0.2)), 1, 4000);
+					for (int32 s = 0; s <= Steps; ++s)
+					{
+						const FVector2D Q = FMath::Lerp(E0, E1, double(s) / Steps);
+						const int32 Ci = FMath::FloorToInt32((Q.X - X0) / L), Cj = FMath::FloorToInt32((Q.Y - Y0) / L);
+						if (Ci >= 0 && Cj >= 0 && Ci < N && Cj < N) Cuts[Cj * N + Ci] = FMath::Max<uint8>(Cuts[Cj * N + Ci], Ar.Group == Water ? 3 : 1);
+					}
+				}
+			auto Meet = [&](FVector A, FVector B, int32 GA) // where the paint changes between A and B
+			{
+				for (int32 k = 0; k < 9; ++k) { const FVector M = (A + B) * 0.5; if (GroupAt(M) == GA) A = M; else B = M; }
+				return (A + B) * 0.5;
+			};
+			TFunction<void(const FVector&, const FVector&, const FVector&, int32)> Paint = [&](const FVector& A, const FVector& B, const FVector& C, int32 Depth)
+			{
+				const FVector Mid = (A + B + C) / 3.0;
+				// Look slightly inside the corners: outlines are clipped exactly on the cell edge.
+				const int32 G[3] = { GroupAt(FMath::Lerp(A, Mid, 0.01)), GroupAt(FMath::Lerp(B, Mid, 0.01)), GroupAt(FMath::Lerp(C, Mid, 0.01)) };
+				const FVector AB = (A + B) * 0.5, BC = (B + C) * 0.5, CA = (C + A) * 0.5;
+				const bool bSame = G[0] == G[1] && G[1] == G[2];
+				if (Depth > 0)
+				{
+					if (bSame && Depth < 3 && GroupAt(Mid) == G[0] && GroupAt(AB) == G[0] && GroupAt(BC) == G[0] && GroupAt(CA) == G[0]) { Tri(Secs[G[0]], A, B, C, FVector::UpVector); return; }
+					Paint(A, AB, CA, Depth - 1); Paint(AB, B, BC, Depth - 1); Paint(CA, BC, C, Depth - 1); Paint(AB, BC, CA, Depth - 1);
+					return;
+				}
+				if (bSame) { Tri(Secs[G[0]], A, B, C, FVector::UpVector); return; }
+				const FVector* V[3] = { &A, &B, &C };
+				for (int32 k = 0; k < 3; ++k)
+				{
+					const int32 k1 = (k + 1) % 3, k2 = (k + 2) % 3;
+					if (G[k1] != G[k2]) continue;
+					const FVector P1 = Meet(*V[k], *V[k1], G[k]), P2 = Meet(*V[k], *V[k2], G[k]);
+					Tri(Secs[G[k]], *V[k], P1, P2, FVector::UpVector);
+					Tri(Secs[G[k1]], P1, *V[k1], *V[k2], FVector::UpVector);
+					Tri(Secs[G[k1]], P1, *V[k2], P2, FVector::UpVector);
+					return;
+				}
+				Tri(Secs[GroupAt(Mid)], A, B, C, FVector::UpVector);
 			};
 			for (int32 j = 0; j < N; ++j)
 				for (int32 i = 0; i < N; ++i)
@@ -1729,12 +1888,15 @@ namespace GeoBuild
 					// Same split as FMRTerrain::GroundZ: diagonal from (i+1, j) to (i, j+1).
 					const FVector& A = P[j * (N + 1) + i]; const FVector& B = P[j * (N + 1) + i + 1];
 					const FVector& C = P[(j + 1) * (N + 1) + i]; const FVector& D = P[(j + 1) * (N + 1) + i + 1];
-					Tri(Secs[GroupAt(A, B, C)], A, B, C, FVector::UpVector);
-					Tri(Secs[GroupAt(B, D, C)], B, D, C, FVector::UpVector);
+					const int32 Cut = Cuts[j * N + i];
+					Paint(A, B, C, Cut);
+					Paint(B, D, C, Cut);
 				}
 		}
 		TArray<FRoadSeg> RoadSegs;
 		TArray<FRoadSeg> StreetDecks;
+		TArray<TArray<FVector2D>> Canals;
+		TArray<TPair<FBox2D, TArray<FVector2D>>> Footprints;
 		TArray<TPair<FVector2D, FVector2D>> LampSpots; // position, direction towards the road
 		const TArray<TSharedPtr<FJsonValue>>* Roads;
 		// First pass: where every carriageway is, so kerbs can drop at junctions and nothing solid
@@ -1863,6 +2025,7 @@ namespace GeoBuild
 				}
 				if (Kind == TEXT("waterway:canal") && Deck.IsEmpty())
 				{
+					Canals.Add(Pts);
 					// Moored narrowboats, 16 m long, on straight stretches clear of bridges.
 					Dashes(Pts, Deck, 1700.0, 2600.0, [&](const TArray<FVector2D>& Sub, const TArray<float>&)
 					{
@@ -2009,7 +2172,7 @@ namespace GeoBuild
 			{
 				const TSharedPtr<FJsonObject>& B = V->AsObject();
 				TArray<FVector2D> Ring = ReadPts(B->GetArrayField(TEXT("ring")));
-				if (Ring.Num()>=3) Occupied.Add(FBox2D(Ring));
+				if (Ring.Num()>=3) { Occupied.Add(FBox2D(Ring)); Footprints.Emplace(FBox2D(Ring), Ring); }
 				if (Ring.Num() < 3) continue;
 				double H = 7.5, MinH = 0.0;
 				B->TryGetNumberField(TEXT("h"), H);
@@ -2144,6 +2307,11 @@ namespace GeoBuild
 					else if (Style == TEXT("apartments") && H > 8.0 && H < 60.0 && Hash01(Cen.X, Cen.Y, 45) < 0.6f) Front = EFront::Flats;
 					else if (BG == Glass && H > 18.0 && (bSpinningfields || TowerCluster)) Front = EFront::Tower;
 					else if (bCentre && BG == Stone && Style != TEXT("stadium")) Front = EFront::Civic;
+#if WITH_EDITOR
+					static const bool bLogKits = FParse::Param(FCommandLine::Get(), TEXT("MRLogKits"));
+					if (bLogKits && (bCornerShop || Front == EFront::Tower))
+						UE_LOG(LogTemp, Display, TEXT("Kit %s at %.6f,%.6f height %.0f"), bCornerShop ? TEXT("corner shop") : TEXT("tower"), 53.47936 - Cen.Y / 11125000.0, -2.24484 + Cen.X / 6625000.0, H);
+#endif
 					if (Front != EFront::None) FrontBoxes += StreetFront(Secs, T, Ring, Front, Top, Carriage, MaxFrontBoxes - FrontBoxes, Rich, FloorHeight(BG));
 				}
 				const FVector2D First = Ring[0];
@@ -2384,9 +2552,27 @@ namespace GeoBuild
 			}
 			return false;
 		};
+		auto InBuilding = [&](const FVector2D& P)
+		{
+			return Footprints.ContainsByPredicate([&](const TPair<FBox2D, TArray<FVector2D>>& F) { return InRing(F.Value, F.Key, P); });
+		};
+		Canalside(Secs, T, Canals, Cell, [&](const FVector2D& P)
+		{
+			for (const FArea& Ar : AreaList) if (Ar.Group == Water && InRing(Ar.Ring, Ar.Bounds, P)) return true;
+			return false;
+		}, [&](const FVector2D& P, double Min) { return Carriage.Clearance(P) >= Min && !InBuilding(P); });
 		const TArray<TSharedPtr<FJsonValue>>* PropsArr;
+		TArray<FVector2D> Stops;
+		int32 Stand = 0;
 		if (Root->TryGetArrayField(TEXT("props"), PropsArr))
 		{
+			for (const TSharedPtr<FJsonValue>& V : *PropsArr)
+			{
+				FString Type;
+				const TArray<TSharedPtr<FJsonValue>>* XY;
+				if (V->AsObject()->TryGetStringField(TEXT("type"), Type) && Type == TEXT("bus_stop") && V->AsObject()->TryGetArrayField(TEXT("p"), XY) && XY->Num() >= 2)
+					Stops.Emplace((*XY)[0]->AsNumber(), (*XY)[1]->AsNumber());
+			}
 			for (const TSharedPtr<FJsonValue>& V : *PropsArr)
 			{
 				const TSharedPtr<FJsonObject>& Pr = V->AsObject();
@@ -2412,7 +2598,41 @@ namespace GeoBuild
 						if (Clear(Q, 30.0)) TrafficSignal(Secs, T, Q, FVector2D(Along.Y, -Along.X) * S);
 					}
 				}
-				else if (Type == TEXT("bus_stop")) { const FVector2D Q = Closest - ToRoad * ((bNear ? Seg->HalfW : 0.f) + 170.f); if (Clear(Q, 90.0)) BusShelter(Secs, T, Q, Along, ToRoad); }
+				else if (Type == TEXT("bus_stop")) { const FVector2D Q = Closest - ToRoad * ((bNear ? Seg->HalfW : 0.f) + 170.f); if (Clear(Q, 90.0))
+				{
+					// Four or more stops close together make an interchange: long lettered stands with marked bays.
+					double Nearest = 6000.0; int32 Close = 0;
+					for (const FVector2D& S : Stops)
+						if (const double D = FVector2D::Distance(S, P); D > 1.0 && D < 6000.0) { ++Close; Nearest = FMath::Min(Nearest, D); }
+					double Half = FMath::Min(620.0, Nearest * 0.5 - 60.0);
+					bool bRoom = false;
+					// Buses need a carriageway: footways and cycle tracks do not count.
+					FVector2D BusAlong, BusClosest;
+					const FRoadSeg* Bus = nullptr;
+					if (Close >= 3 && NearestRoad(StreetDecks, P, 900.0, BusAlong, BusClosest, Bus) && (BusClosest - P).IsNearlyZero()) Bus = nullptr;
+					const FVector2D ToBus = Bus ? (BusClosest - P).GetSafeNormal() : ToRoad;
+					const FVector2D Stop = Bus ? BusClosest - ToBus * (Bus->HalfW + 170.f) : Q;
+					if (Bus && Close >= 3 && Bus->HalfW >= 140.f)
+						for (; !bRoom && Half >= 260.0; Half -= bRoom ? 0.0 : 60.0) // as long as fits between buildings and side roads
+						{
+							bRoom = true;
+							for (int32 S = -4; bRoom && S <= 4; ++S)
+							{
+								const FVector2D E = Stop + BusAlong * (Half * S / 4.0);
+								bRoom = Clear(E, 60.0) && !InBuilding(E) && !InBuilding(E - ToBus * 80.0);
+							}
+						}
+					if (bRoom)
+					{
+						BusStand(Secs, T, Stop, BusAlong, ToBus, Half, BusClosest - ToBus * (Bus->HalfW > 250.f ? Bus->HalfW * 0.5f : 0.f), FMath::Min(125.0, Bus->HalfW * (Bus->HalfW > 250.f ? 0.42 : 0.8)), Bus->Z + 4.f, Stand++);
+#if WITH_EDITOR
+						static const bool bLog = FParse::Param(FCommandLine::Get(), TEXT("MRLogKits"));
+						const FVector2D E = Stop + ToBus * 1300.0 - BusAlong * 900.0;
+						if (bLog) UE_LOG(LogTemp, Display, TEXT("Kit bus stand: -ViewCam=%.6f,%.6f,4,%.0f,-6"), 53.47936 - E.Y / 11125000.0, -2.24484 + E.X / 6625000.0, FMath::RadiansToDegrees(FMath::Atan2(Stop.Y - E.Y, Stop.X - E.X)) + 90.0);
+#endif
+					}
+					else BusShelter(Secs, T, Q, Along, ToRoad);
+				} }
 				else if (Type == TEXT("crossing")) 
 				{
 					if (!bNear || Seg->HalfW < 250.f || Seg->HalfW > 900.f) continue;

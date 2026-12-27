@@ -41,6 +41,20 @@ The first version cost too much memory. Hidden faces were removed, the limit per
 differences in fps mean nothing. The final version later gained front faces missing from some
 boxes in the measured build. That moves faces rather than adding any.
 
+## After the canal, bus stand and walking work
+
+Medium, later on 27 December 2026, one run per row.
+
+| Place | Average fps | 99th percentile frame | RAM (peak) |
+|---|---|---|---|
+| Piccadilly Gardens, run 1 | not recorded | 20.8 ms | 3.7 GB (4.4) |
+| Piccadilly Gardens, run 2 | 58.4 | 20.4 ms | 4.0 GB (4.8) |
+| Castlefield canals | 52.7 | 21.9 ms | 3.7 GB (4.5) |
+
+Speed at Piccadilly Gardens matches the earlier 58.4 fps. Memory reads 0.2 to 0.5 GB higher than the
+earlier 3.5 GB, but two identical runs differed by 0.3 GB, so the real cost is not known. Castlefield
+was not measured before the change.
+
 ## Not measured
 
 - Total video memory in use. Unreal reported 222 MB of streamed textures; meshes and render targets are extra.

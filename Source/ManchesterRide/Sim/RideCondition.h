@@ -36,12 +36,13 @@ struct FRideImpact
 	}
 };
 
-enum class EPanel { Tank, Fairing, Exhaust, Screen, RearGuard, FrontGuard, Plate, Mirror, Indicator, Lever, Count };
+enum class EPanel { Tank, Fairing, Exhaust, Screen, RearGuard, FrontGuard, Plate, Mirror, Indicator, Lever, Bars, Wheel, Count };
 
 struct FPartWear
 {
 	float Front=0, Rear=0, Body=0, Drive=0;
 	float Left=0, Right=0;
+	float Tyre=0; // tread used up by sliding, burnouts and distance
 	float Panel(EPanel part,int side=0) const
 	{
 		const float flank=side<0?Left:side>0?Right:std::max(Left,Right);
@@ -55,6 +56,8 @@ struct FPartWear
 		case EPanel::FrontGuard: return Front;
 		case EPanel::Indicator: return .4f*Rear+.6f*flank;
 		case EPanel::Mirror: case EPanel::Lever: return .3f*Front+.7f*flank;
+		case EPanel::Bars: return .6f*Front+.4f*flank;
+		case EPanel::Wheel: return side<0?Rear:Front; // side: 1 front, -1 rear
 		default: return 0;
 		}
 	}
@@ -67,7 +70,7 @@ struct FPartWear
 	static FPartWear Legacy(float wear)
 	{
 		const float d=std::clamp(wear,0.f,1.f);
-		return {d,d,d,d,d,d};
+		return {d,d,d,d,d,d,0};
 	}
 	float Average() const { return (Front+Rear+Body+Drive)*.25f; }
 	void Record(const FRideImpact& hit)
@@ -84,6 +87,24 @@ struct FPartWear
 		add(Drive,region==4?1.15f:side?.9f:region==3?.6f:.5f);
 	}
 };
+
+// One foot of a walking rider: how far ahead (-1..1) and how high (0..1). A sore leg steps shorter and drags.
+struct FWalkStep { float Ahead, Lift; };
+inline FWalkStep WalkStep(float phase,float pace,float sore)
+{
+	const float m=std::clamp(pace/1.2f,0.f,1.f), s=std::clamp(sore,0.f,1.f);
+	return {std::cos(phase)*m*(1-.45f*s),std::max(0.f,-std::sin(phase))*m*(1-.7f*s)};
+}
+
+// Headlight strength: a battered front end dims it, a wrecked one puts it out.
+inline float LampOutput(float front) { return front>.9f?0.f:front>.55f?.35f:1.f; }
+
+// Tread used in dt seconds. A tyre lasts about 1,500 km of riding, or a few minutes of burnouts.
+inline float TyreUse(float speed,bool sliding,bool burnout,float dt)
+{
+	const float slip=burnout?14.f:sliding?std::min(std::abs(speed),14.f):0.f;
+	return std::max(0.f,dt)*(slip/3500.f+std::abs(speed)/1500000.f);
+}
 
 struct FLocalRide
 {
@@ -110,7 +131,7 @@ struct FLocalRide
 	{
 		const float f=Parts.Front, r=Parts.Rear;
 		bike.Mass*=Mass;
-		bike.TyreGrip*=Grip*(1.f-.10f*f-.16f*r);
+		bike.TyreGrip*=Grip*(1.f-.10f*f-.16f*r)*(1.f-.18f*std::clamp(Parts.Tyre,0.f,1.f));
 		bike.MaxBrakeForceFront*=1.f-.35f*f;
 		bike.MaxBrakeForceRear*=1.f-.2f*r;
 		bike.Front.Stiffness*=Spring*(1.f-.28f*f);

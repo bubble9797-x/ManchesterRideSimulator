@@ -257,6 +257,7 @@ private:
 	void SetDriveSlow(bool Slow);
 	void RunPerfCapture();
 	void OpenPhone();
+	float TreadUsed=0;
 	UPROPERTY(Transient) TObjectPtr<ACameraActor> PerfCamera;
 	UPROPERTY(Transient) TObjectPtr<AMRDriveByArena> Arena;
 	UPROPERTY(Transient) TObjectPtr<UMRDriveBySave> DriveSave;

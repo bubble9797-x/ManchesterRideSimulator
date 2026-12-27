@@ -136,6 +136,12 @@ void AMRPlayerController::TickLocalSystems(float Dt)
 		SaveProfile();
 		LocalNotice(FString::Printf(TEXT("Recovery %.1fh   /   Wear %.0f%%"),P->RecoveryHours,100*P->ReadDamage(Id).Average()));
 	}
+	if (P->bWearEnabled && !bIndestructible && T.TrackImpacts && !V->IsOnFoot())
+	{
+		const auto& S=V->GetSimState();
+		TreadUsed+=MRSim::TyreUse(S.Speed,S.bRearSliding || S.bFrontLocked,S.bBurnout,Dt);
+		if (TreadUsed>=.002f) { P->UseTyres(Id,TreadUsed); TreadUsed=0; }
+	}
 	T.Parts=P->bWearEnabled?P->ReadDamage(Id):MRSim::FPartWear{};
 	T.Alignment=P->BikeAlignment.FindRef(Id);
 	T.Fx=FMath::Clamp(P->DamageEffects,0.f,1.f);
@@ -487,6 +493,7 @@ void AMRPlayerController::BuildLocalMenu()
 		};
 		Condition(TEXT("Front wheel / fork"),Damage.Front);
 		Condition(TEXT("Rear wheel / suspension"),Damage.Rear);
+		Condition(TEXT("Tyres"),Damage.Tyre);
 		Condition(TEXT("Bodywork"),Damage.Body);
 		if(Damage.Left>0 || Damage.Right>0)
 		{
@@ -798,6 +805,18 @@ void AMRPlayerController::CheckCityTraffic()
 		if (FParse::Value(FCommandLine::Get(),TEXT("ShotWeather="),ShotWeather))
 			if (auto* Env=AMRWorldEnvironment::Get(this); Env && int32(Env->GetWeather())!=ShotWeather) Env->SetWeather(EMRWeather(ShotWeather),true);
 		if (FParse::Param(FCommandLine::Get(),TEXT("MRShotHurt"))) if (auto* Rider=GetProfile()) Rider->RegionHours={48,48,0,48,0};
+		if (FParse::Param(FCommandLine::Get(),TEXT("MRShotWear"))) if (auto* Owner_=GetProfile(); Owner_ && GetVehicle())
+		{
+			auto& D=Owner_->BikeDamage.FindOrAdd(GetVehicle()->GetVehicleId());
+			D.Front=1; D.Rear=.79f; D.Left=.5f; D.Right=1;
+		}
+		float ShotHour=0;
+		if (FParse::Value(FCommandLine::Get(),TEXT("ShotHour="),ShotHour)) if (auto* Env=AMRWorldEnvironment::Get(this)) Env->SetTimeOfDay(ShotHour);
+		if (auto* Ride=GetVehicle())
+		{
+			if (FParse::Param(FCommandLine::Get(),TEXT("MRShotFirst")) && Ride->GetCameraMode()!=EMRCameraMode::FirstPerson) Ride->SetCameraMode(EMRCameraMode::FirstPerson);
+			if (FParse::Param(FCommandLine::Get(),TEXT("MRShotFoot")) && !Ride->IsOnFoot() && GetWorld()->GetTimeSeconds()>6) Ride->ToggleOnFoot();
+		}
 		const int32 Shot=int32(GetWorld()->GetTimeSeconds())/12;
 		if (FParse::Param(FCommandLine::Get(),TEXT("MRDriveShot"))) { if (!bSoloDrive) SetSoloDrive(true); bDriveDemo=true; }
 		if (Shot>CheckPhase)
@@ -845,6 +864,7 @@ void AMRPlayerController::CheckOfflineSystems()
 		if (!Env) return;
 #if WITH_DEV_AUTOMATION_TESTS
 		if(Phase==815) Check(V->CheckPanelRepair(),TEXT("motorcycle deformation, mist and complete repair"));
+		if(Phase==818) Check(V->CheckWalking(),TEXT("get off, walk, turn and remount"));
 #endif
 		if (Phase==687) Env->SetWeather(EMRWeather::Storm,true);
 		if (Phase==796)
@@ -1110,6 +1130,7 @@ void AMRPlayerController::CheckOfflineSystems()
 		P->RecordCondition({6,0,-.4f,false,true});
 		const float Before=P->RegionHours[1];
 		P->AdvanceRecovery(15);
+		P->UseTyres(BikeId,.25f);
 		Check(P->RegionHours[0]>P->RegionHours[1] && P->RegionHours[1]<Before && P->RegionHours[2]==0,TEXT("independent region recovery"));
 		SaveProfile();
 		Loaded=Cast<UMRSaveGame>(UGameplayStatics::LoadGameFromSlot(UMRSaveGame::SlotName,0));
@@ -1117,9 +1138,10 @@ void AMRPlayerController::CheckOfflineSystems()
 			Loaded->BikeAlignment.FindRef(BikeId)>.3f,TEXT("component damage persistence"));
 		Check(Loaded && Loaded->RegionHours==P->RegionHours && Loaded->ClothingDirt>0,TEXT("condition and dirt persistence"));
 		Check(Loaded && Loaded->ReadDamage(BikeId).Right>Loaded->ReadDamage(BikeId).Left,TEXT("sided panel wear persistence"));
+		Check(Loaded && FMath::IsNearlyEqual(Loaded->ReadDamage(BikeId).Tyre,.25f,.02f) && Loaded->ReadDamage(BikeId).Front>0,TEXT("tyre wear persistence"));
 		for(auto K:{EKeys::F,EKeys::I,EKeys::X,EKeys::B,EKeys::I,EKeys::K,EKeys::E}) LocalKey(K);
 		Check(!P->BikeWear.Contains(BikeId) && !P->BikeDamage.Contains(BikeId) &&
-			!P->BikeAlignment.Contains(BikeId) && P->ReadDamage(BikeId).Average()==0,TEXT("repair code"));break;
+			!P->BikeAlignment.Contains(BikeId) && P->ReadDamage(BikeId).Average()==0 && P->ReadDamage(BikeId).Tyre==0,TEXT("repair code"));break;
 	}
 	case 6:
 		for(auto K:{EKeys::H,EKeys::E,EKeys::A,EKeys::L,EKeys::M,EKeys::E})

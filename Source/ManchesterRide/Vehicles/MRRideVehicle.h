@@ -131,6 +131,9 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Vehicle") void RequestRespawn();
 	/** Toggles low-speed on-foot mode; G by default. */
 	void ToggleOnFoot();
+#if WITH_DEV_AUTOMATION_TESTS
+	bool CheckWalking();
+#endif
 	bool IsOnFoot() const { return bOnFoot; }
 	/** Puts the rider on the ground at Where (Unreal cm), facing YawDeg, stopped. Used by the map's teleport-to-waypoint. */
 	void TeleportRider(const FVector2D& Where, float YawDeg);
@@ -187,6 +190,10 @@ protected:
 	void ThrowPart(const FTransform& Frame,const FBox& Bounds);
 	int32 LooseParts() const;
 	float ArmNurse[2]={};
+	FVector RigBarPivot=FVector::ZeroVector;
+	float WalkPace=0, WalkPhase=0; // on foot: m/s and step angle
+	FVector RideBox=FVector(80,25,45); // collision to put back when remounting
+	void WalkMove(float Dt, float Forward, float Turn);
 	UPROPERTY(Transient) TObjectPtr<UProceduralMeshComponent> DamageMist;
 	float MistDelay=0;
 	void UpdateDamageEffects(float Dt);
@@ -234,6 +241,7 @@ protected:
 	UPROPERTY(Transient) TArray<TObjectPtr<UMaterialInstanceDynamic>> FrameMaterials;
 	UPROPERTY(Transient) TArray<TObjectPtr<UMaterialInstanceDynamic>> RimMaterials;
 	UPROPERTY(Transient) TArray<TObjectPtr<UMaterialInstanceDynamic>> PlasticMaterials;
+	UPROPERTY(Transient) TArray<TObjectPtr<UMaterialInstanceDynamic>> LensMaterials;
 	UPROPERTY(Transient) TArray<TObjectPtr<UMaterialInstanceDynamic>> JacketMaterials;
 	int32 LastDirt=-1;
 	UPROPERTY(Transient) TArray<TObjectPtr<UMaterialInstanceDynamic>> HelmetMaterials;

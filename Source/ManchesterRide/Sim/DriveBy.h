@@ -56,7 +56,15 @@ namespace MRDrive
 	inline float DroneHealth(EDrone T) { return T==EDrone::Guard?4.f:T==EDrone::Hunter?2.f:1.f; }
 	inline int DronePoints(EDrone T) { return T==EDrone::Guard?60:T==EDrone::Hunter?45:20; }
 
-	struct FDrone
+	// How the rider holds a tool at speed (m/s): arm drawn in against the wind, body lower, hand less steady.
+struct FBrace { float Reach, Tuck, Shake; };
+inline FBrace Brace(float Speed)
+{
+	const float W=std::clamp((std::abs(Speed)-3.f)/27.f,0.f,1.f);
+	return {1.f-.22f*W,.16f*W,.8f+1.4f*W};
+}
+
+struct FDrone
 	{
 		EDrone Type=EDrone::Scout;
 		FVec Pos, Vel;

@@ -16,7 +16,7 @@ bool FMRPanelTest::RunTest(const FString&)
 		if(E.Params.Category!=EVehicleCategory::DirtBike && E.Params.Category!=EVehicleCategory::Motorcycle) continue;
 		const auto Vis=MRBuildVehicleVisual(E.Params,UTF8_TO_TCHAR(E.Id.c_str()));
 		const int32 Before=Ranges;
-		for(const auto* Part:{&Vis.Body,&Vis.Steer,&Vis.FrontLowers})
+		for(const auto* Part:{&Vis.Body,&Vis.Steer,&Vis.FrontLowers,&Vis.FrontWheel,&Vis.RearWheel})
 		for(const auto& Section:Part->S)
 		{
 			if(Section.Panels.IsEmpty()) continue;

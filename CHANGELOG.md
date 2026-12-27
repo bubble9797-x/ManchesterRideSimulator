@@ -10,6 +10,11 @@
 - Added yellow box junctions, clean UK asphalt, and edge lines that stop at side roads. Mapped footways no longer cover the road.
 - Cars wait for a clear exit before entering a junction. Pedestrians step aside from a fast rider, stop to look at a crash, use umbrellas in rain and wait on tram platforms.
 - Mirrors, plate, indicators and screen now come off a badly damaged motorcycle, and the headlight dims and fails. Repair restores them. An injured rider hunches, nurses a hurt arm when stopped and limps on foot.
+- Fixed getting off the bike: walking was blocked by the ground, S did nothing and there was no way to turn. The rider now walks with moving arms and legs, climbs kerbs, follows slopes and limps when hurt.
+- Smoothed the edges of canals, ponds and grass. Canals have stone banks, bollards, lifebuoys, benches and mileposts.
+- Groups of bus stops now have long stands with marked bays.
+- Motorcycle handlebars and wheels bend when damaged, tyres wear separately and lose grip, and a failed headlight no longer glows.
+- Office towers standing in squares now have their entrance canopies. In first person, the Drive By tool no longer covers the view.
 - Added Tools/Measure-Performance.ps1 for repeatable frame-time measurements.
 - Added directional motorcycle wear, deforming body panels and fittings, and a repair path that restores original geometry. Heavy damage can show mist and fluid drops. Effect intensity also controls these visuals.
 - Added offline drift under power and stunt balance and landing assistance to the trainer. Overrides clear on multiplayer entry.

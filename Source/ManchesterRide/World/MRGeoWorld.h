@@ -62,7 +62,7 @@ public:
 	FIntPoint ActiveCityCounts() const;
 	int32 VisibleTramSections() const;
 	/** Running totals since the city pool started (see FMRCityPool::FStats). */
-	struct FCityStats { int32 StopsAtRed = 0, RedLightsRun = 0, PassedOnGreen = 0, Crossed = 0, UnsafeCrossings = 0, MaxQueue = 0, BoxWaits = 0, SteppedAside = 0, Waiting = 0; };
+	struct FCityStats { int32 StopsAtRed = 0, RedLightsRun = 0, PassedOnGreen = 0, Crossed = 0, UnsafeCrossings = 0, MaxQueue = 0, BoxWaits = 0, SteppedAside = 0, Waiting = 0, Watching = 0; double WalkCm = 0, WalkSeconds = 0; };
 	FCityStats GetCityStats() const;
 	int32 LitSignals() const { return LitHeads; }
 	/** Steaming covers in the loaded cells. */

@@ -45,30 +45,30 @@ feature looks good on every machine. "Verified" never means tested by a second p
 
 ### Deansgate, Spinningfields and Castlefield
 - [V] Glass towers: picture
-- [I] Commercial and luxury retail: canopies and fins on Spinningfields towers
+- [V] Commercial and luxury retail: canopies and fins on Spinningfields towers, including those in squares away from a road (picture)
 - [V] Railway viaducts: brick piers from the bridge data; picture
 - [V] Canals and narrowboats: picture. Water edges are jagged where the ground grid is coarse
-- [~] Bridges and towpaths: mapped paths and decks only, no towpath furniture
+- [V] Bridges and towpaths: mapped paths and decks; stone canal edges, mooring bollards, lifebuoys, benches and mileposts at invented positions (picture)
 
 ### Piccadilly and civic core
 - [V] Shopping streets: shopfront kit; picture
 - [V] Pedestrianised areas and squares: mapped paving; picture
 - [V] Stone civic buildings: cornices and string courses; picture
-- [~] Bus interchanges: shelters and buses exist; no interchange building or layout
+- [V] Bus interchanges: where four or more stops lie together, long lettered stands with marked bays, as at Shudehill and Piccadilly Gardens (picture). The layout is invented, and buses do not pull in to the bays
 
 ### Suburbs and inner ring
 - [V] Terraced houses, bay windows, garden walls, wheelie bins: picture (Moss Side)
-- [I] Corner shops: about one in twenty end terraces
+- [I] Corner shops: about one in twenty terraced houses. The shopfront itself has been viewed, but not on a terrace corner
 - [V] Tree-lined streets: mapped trees; picture
 
 ### Landmarks
 - [V] Beetham Tower, Town Hall, Manchester Central: recognisable silhouettes; picture
-- [I] Albert Square, Piccadilly Gardens, Piccadilly Station, Deansgate Square, Bridgewater Hall, Castlefield canals: built from footprints and roof kits; not compared with reference photographs
+- [V] Albert Square, Piccadilly Gardens, Piccadilly Station, Deansgate Square, Bridgewater Hall, Castlefield canals: built from footprints and roof kits (picture). Not compared with reference photographs
 - [V] Every landmark has a road to arrive on: phone
 
 ### Atmosphere
 - [V] Wet-road reflections, puddles and drying: phone, picture
-- [I] Rain-slicked cobbles: shared wetness and lower grip; not viewed on cobbles
+- [V] Rain-slicked cobbles: shared wetness and lower grip (sim, picture on Castle Street at 20% wet)
 - [V] Fog and storms with lightning: phone, picture
 - [V] Steam from vents: phone, picture
 - [V] Bus shelters, postboxes, bollards, telephone kiosks: picture
@@ -81,7 +81,7 @@ feature looks good on every machine. "Verified" never means tested by a second p
 - [V] Traffic light compliance: city, zero red lights run
 - [V] Roundabout right of way: sim
 - [V] Crossing awareness: city, zero unsafe crossings
-- [I] Waiting for a clear exit before a junction: sim rule passes; the situation did not arise in the run
+- [V] Waiting for a clear exit before a junction: sim; 177 waits counted in a 70 s city run
 - [V] Traffic density 0–100%: phone
 - [V] Collision avoidance and distance-based spawning: city
 - [V] No constant gridlock: city ("traffic flows on green")
@@ -91,7 +91,7 @@ feature looks good on every machine. "Verified" never means tested by a second p
 - [V] At tram stops: waiting passengers on platforms; picture
 - [V] Wait at crossings: city
 - [V] React to nearby vehicles: probe run, 29 people stepped aside
-- [~] Respond to events: umbrellas in rain (picture). Stopping to look at a crash and walking faster in rain are built but not viewed
+- [V] Respond to events: umbrellas in rain (picture); 16 people stopped to look at a scripted crash, and walking rose from 1.28 to 1.56 m/s in heavy rain (counted in a 70 s city run)
 - [V] Pooling, distant level of detail, distance-based updates: phone (pool limits)
 
 ## 2. Drive By
@@ -105,7 +105,7 @@ The mode is fictional: energy tools against drones. No people are targets and no
 - [V] Switching and radial menu: sim (cycling), picture (wheel)
 - [V] Optional slow motion: sim, picture (focus drains)
 - [V] Upper-body blend, IK and head tracking: picture
-- [I] Speed-dependent adjustments, first-person view of the tools
+- [~] Speed-dependent adjustments: the arm draws in, the body tucks and the hand shakes more with speed (sim; not viewed while moving). First-person view of the tools: held low on the right (picture)
 - [V] Central mode manager: `Sim/PlayMode.h`, sim, phone
 - [V] Separate input, HUD, tools, trainer rows, progress and save: phone
 - [V] Everything disabled at once on leaving: phone
@@ -117,7 +117,7 @@ The mode is fictional: energy tools against drones. No people are targets and no
 ### Rider
 - [V] Impact strength, direction, relative velocity, region, recovery progress: sim, phone
 - [V] Dirt and scuffs on clothing: phone. A tint, not torn cloth
-- [~] Injury animation: hunched torso and nursed arm (sim, picture). The limp on foot is built but not viewed
+- [V] Injury animation: hunched torso, nursed arm, and a limp on foot (sim, phone, picture). Walking itself was blocked by the ground until this pass
 - [V] Visual-effect intensity and accessibility settings: phone
 - [V] Recovery over in-game hours, longer for worse injuries, saved between sessions: phone
 - [V] Clinics: phone. Map pins without buildings
@@ -127,12 +127,12 @@ The mode is fictional: energy tools against drones. No people are targets and no
 - [V] Deforming fairings, tank, guards, exhaust, screen, levers: automation across the catalogue, phone
 - [V] Mirrors, plate, indicators and screen come off: sim, phone (loose parts appear and are restored)
 - [V] The loose part thrown clear: picture and log, two scripted 25 m/s wall impacts through the normal crash code. It is a plain block, not the real part shape
-- [~] Handlebars and wheels: steering and wheel wear affect handling; their meshes do not bend
+- [V] Handlebars and wheels: wear affects handling; motorcycle bars bend on each side with the hands, levers and mirrors, and rims dent and buckle (sim, panel test, picture). Bicycle and scooter meshes do not bend
 - [V] Suspension, steering, alignment, grip, brakes, engine wear: sim
-- [~] Tyre condition: part of front and rear wear, not a separate value
+- [V] Tyre condition: a separate value worn by distance, slides and burnouts, costing up to 18% of grip, saved and cleared by repair (sim, phone). The menu row has not been viewed
 - [V] Smoke and fluid leaks: phone
 - [V] Scraping sparks: earlier hardware run
-- [I] Headlight dims and fails
+- [V] Headlight dims and fails: beam and lens both go out (sim, picture)
 - [V] Repair garages and complete repair: phone (geometry matches the original exactly). Fictional map pins
 
 ## 4. Trainer and cheat codes
