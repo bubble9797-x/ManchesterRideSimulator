@@ -69,7 +69,35 @@ for(const {id,geometry:g,properties:p} of features) {
       lanes.set(key+'/'+way,side);
     }
 }
-const data=JSON.stringify({credit:'© OpenStreetMap contributors, ODbL 1.0',lanes:Object.fromEntries(lanes),platforms})+'\n';
+// Project the matched cell roads onto the exact directed geometry used by traffic.
+// Include the first segment as a guard against stale indices after graph rebuilds.
+const segments=new Map();
+for(const [key,roads] of cells) for(const road of roads) {
+  const side=lanes.get(key+'/'+road.id);
+  if(!side) continue;
+  for(let i=1;i<road.pts.length;i++) {
+    const k=[...road.pts[i-1],...road.pts[i]].map(Math.round).join(',');
+    segments.set(k,segments.has(k) && segments.get(k)!==side ? 0 : side);
+  }
+}
+const graph=readFileSync(file('routes.bin'));
+assert.equal(graph.toString('ascii',0,4),'MRRT');
+const points=16+8*graph.readUInt32LE(8);
+const start=points+8*graph.readUInt32LE(points-4)+4;
+const segment=i=>[0,4,8,12].map(d=>graph.readInt32LE(points+8*i+d));
+const reservations=[];
+for(let i=0;i<graph.readUInt32LE(start-4);i++) {
+  const at=start+28*i, first=graph.readUInt32LE(at+8), count=graph.readUInt32LE(at+12);
+  if(((graph.readUInt32LE(at+24)>>>8)&255)>1) continue;
+  const initial=segment(first), side=segments.get(initial.join(','));
+  if(!side) continue;
+  let match=true;
+  for(let j=1;j<count-1;j++) if(segments.get(segment(first+j).join(','))!==side) match=false;
+  if(match) reservations.push([i,side,...initial]);
+}
+assert(reservations.length>0);
+console.log(reservations.length,'reserved traffic edges');
+const data=JSON.stringify({credit:'© OpenStreetMap contributors, ODbL 1.0',lanes:Object.fromEntries(lanes),platforms,reservations})+'\n';
 console.log(lanes.size,'lane cell matches',platforms.length,'platforms');
 assert(lanes.size && platforms.length);
 if(process.argv.includes('--check')) assert.equal(readFileSync(file('transit.json'),'utf8').trim(),data.trim());

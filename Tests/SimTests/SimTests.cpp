@@ -642,6 +642,14 @@ int main(int Argc, char** Argv)
 		const FRoad Dual{1u|(2u<<3)|(70u<<16)|(10u<<24)};
 		CHECK(Street.Offset(false)==137.5f && Street.Offset(true)==365,"UK lane and pavement centres");
 		CHECK(Dual.Offset(false)==175 && Dual.Cruise(false)<448,"one way width and signed speed");
+		float lane=0;
+		const FRoad Wide{90u<<16}, Narrow{65u<<16};
+		CHECK(Wide.TrafficLane(-1,true,true,lane) && lane==300,"bus uses left strip");
+		CHECK(Wide.TrafficLane(-1,true,false,lane) && lane==0,"general traffic beside bus strip");
+		CHECK(Wide.TrafficLane(-1,false,false,lane) && lane==300,"opposite traffic keeps left");
+		CHECK(!Narrow.TrafficLane(1,false,false,lane) && Narrow.TrafficLane(1,true,false,lane),"reverse bus only restriction");
+		CHECK(Dual.TrafficLane(-1,true,false,lane) && lane==-150,"one way bypass");
+		CHECK(Street.TrafficLane(0,true,false,lane) && lane==Street.Offset(false),"unmarked street unchanged");
 		CHECK(FRoad{1}.Offset(false)==0 && FRoad{0}.Cruise(true)==720,"legacy road defaults");
 		const FApproach Enter{1,2,520,1}, Circle{1,0,850,2}, Equal{1,2,520,2}, Remote{3,0,50,3};
 		CHECK(Enter.YieldsTo(Circle) && !Circle.YieldsTo(Enter),"give way to circulating traffic");

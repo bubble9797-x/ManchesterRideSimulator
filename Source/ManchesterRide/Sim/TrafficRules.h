@@ -31,6 +31,29 @@ struct FRoad
 		const float desired=Roundabout()?510.f:Kind()==0?1110.f:Kind()==1?880.f:650.f;
 		return std::min({desired,limit,bus?720.f:1200.f});
 	}
+	// Positive offset is left of motion. OSM side is relative to way order.
+	bool TrafficLane(int side,bool forward,bool bus,float& offset) const
+	{
+		offset=Offset(false);
+		if (!side) return true;
+		const bool oneWay=(Flags&1)!=0;
+		const bool left=forward ? side<0 : side>0;
+		const float width=Width(), reserved=std::min(300.f,width*.5f-30.f);
+		if (bus && left) { offset=(width-reserved)*.5f; return true; }
+		if (oneWay)
+		{
+			offset=left ? -reserved*.5f : reserved*.5f;
+			return true;
+		}
+		// Leave enough room for both general directions outside the red strip.
+		if (width-reserved<520.f)
+		{
+			if (!left) offset=reserved*.5f;
+			return !left;
+		}
+		offset=(width-reserved)*.25f+(left?-.5f:.5f)*reserved;
+		return true;
+	}
 };
 
 // One winner for each merge. Vehicles on the circle keep priority, then road type,
