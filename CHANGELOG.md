@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.16.0, Build 16
+
+- Rider Down keeps the fall in view, shows how long until automatic recovery and displays the current manual respawn binding. Recovery timing is unchanged.
+- Run Over shows the wave, points, personal best and retry prompt at the end of a solo Drive By run.
+- Prompts respect the text size setting. Turn off menu movement or camera effects to skip the entrance animation.
+- Uses the existing Windows relay 1.3.0. No new account data, map or vehicle assets.
+
 ## 0.15.0, Build 15 (27 December 2026)
 
 - Redesigned every menu: new home, garage, rider, map, controls, multiplayer, more and settings pages with icons, live previews, sections, search and colour swatches. Mouse, keyboard and controller all work everywhere.

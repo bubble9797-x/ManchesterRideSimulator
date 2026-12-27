@@ -1,8 +1,10 @@
 # Manchester Riding Simulator
 
-## Build 15
+## Build 16
 
-Released 27 December 2026 (0.15.0, relay 1.3.0). Do not distribute QA packages as an update.
+Version 0.16.0 uses relay 1.3.0. Rider Down shows the live recovery timer and your respawn key. Run Over shows solo results and your retry control. Both use the existing menu motion settings.
+
+For updates, use only the installer matching the published checksum. See the [Windows update procedure](docs/DEDICATED_SERVER.md).
 See [the service guide](docs/SERVICE.md), [street data import](Tools/geo_pipeline/README.md)
 and [outstanding work](docs/OVERHAUL-NEXT.md).
 

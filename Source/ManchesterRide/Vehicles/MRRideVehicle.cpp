@@ -44,7 +44,6 @@ namespace
 	constexpr int32 MaxSubsteps = 10;
 	constexpr float TraceStartPadM = 0.5f;   // traces start this far above the mount to catch penetration
 	constexpr float BoxClearanceCm = 28.f;   // box bottom height above the contact line
-	constexpr float CrashRespawnDelay = 4.5f;
 
 	MRSim::ESurface SurfaceFromPhysical(EPhysicalSurface S)
 	{

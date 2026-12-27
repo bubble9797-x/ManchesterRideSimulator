@@ -820,6 +820,40 @@ void AMRPlayerController::CheckCityTraffic()
 			if (FParse::Param(FCommandLine::Get(),TEXT("MRShotFoot")) && !Ride->IsOnFoot() && GetWorld()->GetTimeSeconds()>6) Ride->ToggleOnFoot();
 		}
 		const int32 Shot=int32(GetWorld()->GetTimeSeconds())/12;
+		// Optional short editor-only recovery capture. The marker restricts output to a disposable profile.
+		if (FParse::Param(FCommandLine::Get(),TEXT("MRRecoveryCapture")) && CanPlaySolo() &&
+			FPaths::FileExists(FPaths::Combine(FPaths::ProjectSavedDir(),TEXT("recovery-test.marker"))))
+		{
+			const float Time = GetWorld()->GetTimeSeconds();
+			if (FParse::Param(FCommandLine::Get(),TEXT("MRRecoveryStatic")))
+			{
+				P->bMenuMotion = false;
+				P->MenuTextSize = 140;
+				bMenuPad = true;
+			}
+			const bool bSoloTest = FParse::Param(FCommandLine::Get(),TEXT("MRRecoverySolo"));
+			if (bSoloTest)
+			{
+				if (!bSoloDrive) SetSoloDrive(true);
+				if (Time > 6.1f && Time < 7.f && Arena && !Arena->Sim.Over) Arena->Sim.Hurt(100.f);
+			}
+			if (FParse::Param(FCommandLine::Get(),TEXT("MRRecoveryPress")) && CheckPhase >= 0)
+			{
+				if (CheckPhase == 60 || CheckPhase == 62)
+				{
+					const FName Action = bSoloTest ? TEXT("DriveFire") : TEXT("Respawn");
+					const auto* Keys = UMRInputConfig::Get();
+					const FKey Key = bMenuPad ? Keys->GetGamepadKey(Action) : Keys->GetKeyboardKey(Action);
+					InputKey(FInputKeyParams(Key, CheckPhase == 60 ? IE_Pressed : IE_Released, CheckPhase == 60 ? 1.0 : 0.0, Key.IsGamepadKey()));
+				}
+			}
+			if (Time >= 5 && Time < 12 && CheckPhase < 240)
+			{
+				const FString File = FString::Printf(TEXT("Recovery%03d.png"),CheckPhase++);
+				FScreenshotRequest::RequestScreenshot(FPaths::Combine(FPaths::ProjectSavedDir(),File),false,false);
+			}
+			return;
+		}
 		if (FParse::Param(FCommandLine::Get(),TEXT("MRDriveShot"))) { if (!bSoloDrive) SetSoloDrive(true); bDriveDemo=true; }
 		if (Shot>CheckPhase)
 		{

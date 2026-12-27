@@ -151,6 +151,9 @@ public:
 	uint8 DisplayStunt = 0;
 	float StuntBlend = 0, StuntClock = 0;
 	const MRSim::FRideState& GetSimState() const { return Sim; }
+	// The HUD follows the simulation clock, including slow motion and instant recovery.
+	static constexpr float CrashRespawnDelay = 4.5f;
+	float GetCrashElapsed() const { return CrashRespawnTimer; }
 	const MRSim::FVehicleParams& GetParams() const { return Params; }
 	const MRSim::FTrickTracker& GetTricks() const { return Tricks; }
 	const TArray<FMRTrickPopup>& GetTrickPopups() const { return TrickPopups; }

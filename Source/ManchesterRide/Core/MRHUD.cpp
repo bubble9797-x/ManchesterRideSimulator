@@ -89,6 +89,7 @@ void AMRHUD::DrawHUD()
 	}
 
 	AMRRideVehicle* V = PC->GetVehicle();
+	if (DrawRecovery(PC, V)) return;
 	if (V && (!PC->IsMenuOpen() || PC->GetMenuScreen() == EMRMenuScreen::Phone))
 	{
 		DrawNameTags(V);
@@ -508,10 +509,6 @@ void AMRHUD::DrawRidingHUD(AMRPlayerController* PC, AMRRideVehicle* V)
 		TY += 36.f * S;
 	}
 
-	if (Sim.bCrashed)
-	{
-		Text(TEXT("BAIL! Respawning..."), CX * 0.5f, CY * 0.42f, UI::Bad, 2.f, false, true, GEngine->GetLargeFont());
-	}
 }
 
 void AMRHUD::DrawNameTags(AMRRideVehicle* Self)
@@ -1050,18 +1047,11 @@ void AMRHUD::DrawDriveBy(AMRPlayerController* PC)
 	const auto* Save=PC->DriveSave.Get();
 	if(!Arena || !Save) return;
 	const auto& Run=Arena->Sim;
+	if (Run.Over) return; // recovery view owns the result, including while other UI has focus
 	const float X=Canvas->ClipX*.5f,Y=Canvas->ClipY*.5f;
 	const auto& Tool=MRDrive::Tool(PC->DriveTool);
 	Text(FString::Printf(TEXT("Wave %d   /   %d pts%s"),Run.Wave,Run.Score,Run.Combo>1?*FString::Printf(TEXT("   /   x%.1f"),1+.1*(Run.Combo-1)):TEXT("")),X,60*S,UI::White,1.1f,false,true);
 	if(PC->bDriveAssisted || PC->bTrainerDirty) Text(TEXT("Assisted run: score is not saved"),X,92*S,UI::White,.75f,false,true);
-	if(Run.Over)
-	{
-		Panel(X-260*S,Y-90*S,520*S,170*S,UI::PanelBg);
-		Text(TEXT("Shield down"),X,Y-70*S,UI::White,1.3f,false,true);
-		Text(FString::Printf(TEXT("Score %d   /   best %d   /   wave %d"),Run.Score,Save->BestScore,Run.Wave),X,Y-22*S,UI::White,.95f,false,true);
-		Text(TEXT("Use tool to ride again. Leave Drive By from the menu."),X,Y+24*S,UI::White,.8f,false,true);
-		return;
-	}
 	// Shield, charge and focus, bottom centre.
 	const float BX=X-170*S,BY=Canvas->ClipY-118*S;
 	Panel(BX-14*S,BY-12*S,368*S,100*S,UI::PanelBg);

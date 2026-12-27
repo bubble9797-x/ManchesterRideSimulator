@@ -40,6 +40,8 @@ private:
 	bool bCovered=false;
 	void DrawWeather(AMRPlayerController* PC);
 	void DrawRidingHUD(AMRPlayerController* PC, AMRRideVehicle* V);
+	bool DrawRecovery(AMRPlayerController* PC, AMRRideVehicle* V);
+	double RunEndedAt = -1.;
 	void DrawNameTags(AMRRideVehicle* Self);
 	void DrawMinimap(AMRRideVehicle* Self);
 	void DrawFullMap(AMRPlayerController* PC);
