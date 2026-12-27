@@ -299,6 +299,12 @@ void AMRRideVehicle::ClearVisuals()
 		if (C) C->DestroyComponent();
 	}
 	VehicleMeshes.Reset();
+	PanelSections.Reset();
+	if(DamageMist) DamageMist->DestroyComponent();
+	DamageMist=nullptr;
+	MistDelay=0;
+	DisplayedWear={};
+	DisplayedFx=0;
 	if (FrontWheel) FrontWheel->DestroyComponent();
 	if (RearWheel) RearWheel->DestroyComponent();
 	if (FrontLowers) FrontLowers->DestroyComponent();
@@ -329,6 +335,13 @@ void AMRRideVehicle::AddVehicleMesh(USceneComponent* Parent, const FMRPartMesh& 
 	{
 		const FMRMeshSection& S = Part.S[m];
 		if (S.T.Num() == 0) continue;
+		if(!S.Panels.IsEmpty())
+		{
+			FMRPanelSection& Panel=PanelSections.AddDefaulted_GetRef();
+			Panel.Mesh=VehicleMeshes.Num();
+			Panel.Section=Section;
+			Panel.Ranges=S.Panels;
+		}
 		PMC->CreateMeshSection_LinearColor(Section, S.V, S.T, S.N, TArray<FVector2D>(), TArray<FLinearColor>(), TArray<FProcMeshTangent>(), false);
 		UMaterialInstanceDynamic* MID = UMaterialInstanceDynamic::Create(SurfaceMaterial ? SurfaceMaterial.Get() : BaseMaterial.Get(), this);
 		// Kind: micro detail in M_MRSurface (1 paint, 2 brushed alloy, 3 rubber, 4 textured plastic, 5 seat cover).
@@ -363,6 +376,46 @@ void AMRRideVehicle::AddVehicleMesh(USceneComponent* Parent, const FMRPartMesh& 
 		++Section;
 	}
 	VehicleMeshes.Add(PMC);
+}
+
+void AMRRideVehicle::UpdatePanelDamage()
+{
+	if(PanelSections.IsEmpty()) return;
+	const auto& W=LocalRide.Parts;
+	const float Fx=LocalRide.Fx;
+	if(Fx==DisplayedFx && W.Front==DisplayedWear.Front && W.Rear==DisplayedWear.Rear &&
+		W.Body==DisplayedWear.Body && W.Drive==DisplayedWear.Drive &&
+		W.Left==DisplayedWear.Left && W.Right==DisplayedWear.Right) return;
+	for(auto& Panel:PanelSections)
+	{
+		const bool Changed=Panel.Ranges.ContainsByPredicate([&](const FMRPanelRange& Range){
+			return Fx*W.Panel(Range.Panel,Range.Side)!=DisplayedFx*DisplayedWear.Panel(Range.Panel,Range.Side);
+		});
+		if(!Changed) continue;
+		auto* Mesh=VehicleMeshes[Panel.Mesh].Get();
+		const FProcMeshSection* Source=Mesh->GetProcMeshSection(Panel.Section);
+		if(!Source) continue;
+		// Copy pristine data only on first damage. Never bend last frame's result.
+		if(Panel.Original.IsEmpty())
+		{
+			for(const auto& Vertex:Source->ProcVertexBuffer)
+			{
+				Panel.Original.Add(Vertex.Position);
+				Panel.Normals.Add(Vertex.Normal);
+			}
+		}
+		auto Positions=Panel.Original;
+		auto Normals=Panel.Normals;
+		for(const auto& Range:Panel.Ranges) Range.Apply(W,Fx,Positions,Normals);
+		Mesh->UpdateMeshSection_LinearColor(Panel.Section,Positions,Normals,TArray<FVector2D>(),TArray<FLinearColor>(),TArray<FProcMeshTangent>());
+		if(Fx==0 || (W.Average()==0 && W.Left==0 && W.Right==0))
+		{
+			Panel.Original.Empty();
+			Panel.Normals.Empty();
+		}
+	}
+	DisplayedWear=W;
+	DisplayedFx=Fx;
 }
 
 void AMRRideVehicle::BuildVisuals()
@@ -1478,7 +1531,11 @@ void AMRRideVehicle::SimStep(float Dt)
 	// --- Step the simulation ---
 	MRSim::FVehicleParams Effective = Params;
 	LocalRide.Apply(Effective,In);
-	const MRSim::FStepResult R = MRSim::FRideSimulator::Step(Effective, Assist, In, Front, Rear, Env, Sim, Dt);
+	auto StepAssist=Assist;
+#if SINGLE_PLAYER_OFFLINE
+	StepAssist=LocalRide.Assists(Assist);
+#endif
+	const MRSim::FStepResult R = MRSim::FRideSimulator::Step(Effective, StepAssist, In, Front, Rear, Env, Sim, Dt);
 	Tricks.Update(Params, Sim, In, R, Dt);
 	if (R.bLanded)
 	{
@@ -1865,9 +1922,8 @@ void AMRRideVehicle::UpdateVisualPose(float DeltaSeconds)
 	const float Turn = 360.f * FMath::SmoothStep(.16f, .91f, StuntClock);
 	const float Orbit = DisplayStunt==20 ? Turn : 0.f;
 	SpinPivot->SetRelativeRotation(FRotator(0.f, Orbit + FMath::RadiansToDegrees(DisplayAirYaw), 0.f));
-		const float Dent=LocalRide.Fx*LocalRide.Parts.Body;
-		BodyPivot->SetRelativeScale3D(bWallCrush && Sim.bCrashed && bRagdoll ? FVector(0.72,1.12,0.8) :
-			FVector(1.f-.035f*Dent,1.f+.015f*Dent,1.f-.02f*Dent));
+	UpdatePanelDamage();
+	BodyPivot->SetRelativeScale3D(bWallCrush && Sim.bCrashed && bRagdoll ? FVector(0.72,1.12,0.8) : FVector::OneVector);
 	const FQuat Whip=FRotator(0,DisplayStunt==18 ? Turn : 0.f,0).Quaternion();
 	BodyPivot->SetRelativeLocation(CR - FVector(ContactToCenterFwdCm, 0.f, 0.f) + RigBars-Whip.RotateVector(RigBars));
 	BodyPivot->SetRelativeRotation(FRotator(FMath::RadiansToDegrees(P), 0.f, FMath::RadiansToDegrees(DisplayLean + FootDownLean + (DisplayStunt==19 ? .88f*StuntBlend : 0.f))).Quaternion()*Whip); // + leaning onto a foot when stopped
@@ -1876,6 +1932,7 @@ void AMRRideVehicle::UpdateVisualPose(float DeltaSeconds)
 
 	const float Speed = GetSpeedMps();
 	const bool Burning = IsRemoteProxy() ? (LatestRemote.Flags & EMRNetFlags::Burnout) != 0 : Sim.bBurnout;
+	UpdateDamageEffects(DeltaSeconds);
 	if (Burning) BurnSpin = FMath::Fmod(BurnSpin - 1950.f * DeltaSeconds, 360.f);
 	MarkDelay -= DeltaSeconds;
 	if (Burning && MarkDelay <= 0 && CubeMesh && BaseMaterial)

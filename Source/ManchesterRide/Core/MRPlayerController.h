@@ -221,6 +221,9 @@ private:
 	float TuneGravity=1, TuneGrip=1, TuneMass=1, TuneSpring=1, TuneJump=1, TuneWalk=1, TuneFov=0, TuneTime=1;
 	bool bFreezeClock=false,bInvincible=false,bIndestructible=false,bInstant=false,bNoFall=false,bWideRing=false;
 	bool bTrainerDirty=false;
+#if SINGLE_PLAYER_OFFLINE
+	bool bDriftMode=false, bStuntHelp=false;
+#endif
 	int32 Station=0;
 	bool bRadioPause=false;
 	void TickSoloDrive(float Dt);

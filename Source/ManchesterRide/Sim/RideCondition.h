@@ -28,13 +28,32 @@ struct FRideImpact
 	}
 };
 
+enum class EPanel { Tank, Fairing, Exhaust, Screen, RearGuard, FrontGuard, Plate, Mirror, Indicator, Lever, Count };
+
 struct FPartWear
 {
 	float Front=0, Rear=0, Body=0, Drive=0;
+	float Left=0, Right=0;
+	float Panel(EPanel part,int side=0) const
+	{
+		const float flank=side<0?Left:side>0?Right:std::max(Left,Right);
+		switch(part)
+		{
+		case EPanel::Tank: return .7f*Body+.3f*Front;
+		case EPanel::Fairing: return .5f*Body+.3f*Front+.2f*flank;
+		case EPanel::Exhaust: return .3f*Drive+.25f*Rear+.45f*Right;
+		case EPanel::Screen: return .8f*Front+.2f*Body;
+		case EPanel::RearGuard: case EPanel::Plate: return Rear;
+		case EPanel::FrontGuard: return Front;
+		case EPanel::Indicator: return .4f*Rear+.6f*flank;
+		case EPanel::Mirror: case EPanel::Lever: return .3f*Front+.7f*flank;
+		default: return 0;
+		}
+	}
 	static FPartWear Legacy(float wear)
 	{
 		const float d=std::clamp(wear,0.f,1.f);
-		return {d,d,d,d};
+		return {d,d,d,d,d,d};
 	}
 	float Average() const { return (Front+Rear+Body+Drive)*.25f; }
 	void Record(const FRideImpact& hit)
@@ -43,6 +62,8 @@ struct FPartWear
 		auto add=[d](float& part,float scale){part=std::clamp(part+d*scale,0.f,1.f);};
 		const int region=hit.Region();
 		const bool side=region==1 || region==2;
+		add(Left,region==1?2.f:region==2?0.f:hit.Side<-.2f?1.2f:.25f);
+		add(Right,region==2?2.f:region==1?0.f:hit.Side>.2f?1.2f:.25f);
 		add(Front,region==0?1.55f:region==3?1.10f:side?.65f:.4f);
 		add(Rear,region==4?1.55f:region==3?1.25f:side?.65f:.4f);
 		add(Body,side?1.65f:region==3?.4f:1.1f);
@@ -56,6 +77,19 @@ struct FLocalRide
 	float Dirt=0;
 	float Fx=0, GravityScale=1, Alignment=0, Grip=1, Spring=1, Mass=1, Jump=1, Walk=1, FovOffset=0;
 	bool NoFall=false, Instant=false, SuppressRecords=false, TrackImpacts=false;
+#if SINGLE_PLAYER_OFFLINE
+	bool Drift=false, StuntHelp=false;
+	FAssistSettings Assists(FAssistSettings Base) const
+	{
+		Base.bPowerSlide=Drift;
+		if(StuntHelp)
+		{
+			Base.WheelieAssist=EWheelieAssist::Casual;
+			Base.bLandingAssist=true;
+		}
+		return Base;
+	}
+#endif
 	void Apply(FVehicleParams& bike, FRiderInput& input) const
 	{
 		const float f=Parts.Front, r=Parts.Rear;

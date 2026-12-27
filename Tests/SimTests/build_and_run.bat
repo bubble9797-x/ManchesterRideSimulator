@@ -15,7 +15,8 @@ if not exist "%VSDIR%\VC\Auxiliary\Build\vcvars64.bat" (
 call "%VSDIR%\VC\Auxiliary\Build\vcvars64.bat" >nul
 if not exist "%HERE%out" mkdir "%HERE%out"
 pushd "%HERE%out"
-cl /nologo /std:c++17 /O2 /EHsc /W4 /wd4100 /I "%SIM%" "%HERE%SimTests.cpp" "%SIM%\RideSim.cpp" "%SIM%\TrickTracker.cpp" "%SIM%\VehicleCatalog.cpp" "%SIM%\GeoProjection.cpp" /Fe:SimTests.exe
+if not defined MR_TEST_OFFLINE set "MR_TEST_OFFLINE=1"
+cl /nologo /std:c++17 /O2 /EHsc /W4 /wd4100 /DSINGLE_PLAYER_OFFLINE=%MR_TEST_OFFLINE% /I "%SIM%" "%HERE%SimTests.cpp" "%SIM%\RideSim.cpp" "%SIM%\TrickTracker.cpp" "%SIM%\VehicleCatalog.cpp" "%SIM%\GeoProjection.cpp" /Fe:SimTests.exe
 if errorlevel 1 ( popd & exit /b 1 )
 .\SimTests.exe
 set RC=%ERRORLEVEL%

@@ -16,4 +16,6 @@ if errorlevel 1 exit /b 1
 "%UE%\Engine\Binaries\Win64\UnrealEditor-Cmd.exe" M:\ManchesterRide.uproject -run=pythonscript -script="M:\Tools\road_weather.py" -unattended -nosplash -nullrhi -stdout
 if errorlevel 1 exit /b 1
 "%UE%\Engine\Binaries\Win64\UnrealEditor-Cmd.exe" M:\ManchesterRide.uproject -run=pythonscript -script="M:\Tools\city_material.py" -unattended -nosplash -nullrhi -stdout
+if errorlevel 1 exit /b 1
+"%UE%\Engine\Binaries\Win64\UnrealEditor-Cmd.exe" M:\ManchesterRide.uproject -run=pythonscript -script="M:\Tools\damage_material.py" -unattended -nosplash -nullrhi -stdout
 exit /b %ERRORLEVEL%

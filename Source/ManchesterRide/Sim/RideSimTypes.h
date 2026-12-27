@@ -189,6 +189,9 @@ namespace MRSim
 		bool  bLandingAssist = true;
 		bool  bABS = true;           // prevents front-wheel lock under hard braking
 		float SteerSensitivity = 1.f;
+#if SINGLE_PLAYER_OFFLINE
+		bool bPowerSlide = false;
+#endif
 	};
 
 	// Full simulation state. Only a compact subset is replicated (see MRNetTypes.h).

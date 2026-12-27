@@ -614,6 +614,27 @@ int main(int Argc, char** Argv)
 	{
 		auto Base=FVehicleCatalog::All().front().Params;
 		auto Bike=Base;
+#if SINGLE_PLAYER_OFFLINE
+		{
+			FAssistSettings Saved;
+			Saved.WheelieAssist=EWheelieAssist::Realistic;
+			Saved.bLandingAssist=false;
+			FLocalRide Trainer;
+			Trainer.StuntHelp=Trainer.Drift=true;
+			const auto Assisted=Trainer.Assists(Saved);
+			CHECK(Assisted.WheelieAssist==EWheelieAssist::Casual && Assisted.bLandingAssist,"stunt overrides");
+			CHECK(Saved.WheelieAssist==EWheelieAssist::Realistic && !Saved.bLandingAssist && !Saved.bPowerSlide,"no profile edits");
+			FHarness Drift(V("ebike_hardtail")), Normal(V("ebike_hardtail"));
+			Drift.A=Assisted;
+			Drift.Launch(6); Normal.Launch(6);
+			FRiderInput Corner; Corner.Steer=.35f; Corner.Throttle=.6f;
+			Drift.Run(.12f,Corner); Normal.Run(.12f,Corner);
+			CHECK(Drift.S.bRearSliding && !Normal.S.bRearSliding && Drift.S.LateralSpeed<0,"drift only on selected mode");
+			Drift.A=FLocalRide{}.Assists(Saved);
+			Drift.Run(.5f,{});
+			CHECK(!Drift.S.bRearSliding && std::abs(Drift.S.LateralSpeed)<.01f && !Drift.A.bLandingAssist,"reset restores normal riding");
+		}
+#endif
 		FRiderInput Input{}; Input.Throttle=1;
 		FLocalRide Local; Local.Parts=FPartWear::Legacy(.8f); Local.Alignment=-1; Local.Apply(Bike,Input);
 		CHECK(Input.Steer<0 && Input.Throttle<1 && Bike.TyreGrip<Base.TyreGrip,"wear handling");
@@ -626,6 +647,15 @@ int main(int Argc, char** Argv)
 		CHECK(Front.Front>Front.Rear && Rear.Rear>Rear.Front,"directional axle damage");
 		CHECK(Side.Body>Front.Body && Landing.Rear>Side.Rear,"side and landing damage");
 		CHECK(Rear.Drive>Front.Drive,"drivetrain location");
+		CHECK(Side.Left>Side.Right && Side.Panel(EPanel::Mirror,-1)>Side.Panel(EPanel::Mirror,1),"mirror damage follows impact side");
+		CHECK(Side.Panel(EPanel::Lever,-1)>Side.Panel(EPanel::Lever,1),"lever damage follows impact side");
+		CHECK(Front.Panel(EPanel::Screen)>Rear.Panel(EPanel::Screen),"screen front impact");
+		CHECK(Rear.Panel(EPanel::Plate)>Front.Panel(EPanel::Plate),"plate rear impact");
+		for(int index=0;index<int(EPanel::Count);++index)
+		{
+			CHECK(FPartWear{}.Panel(EPanel(index))==0,"clean panel");
+			CHECK(std::abs(FPartWear::Legacy(1).Panel(EPanel(index))-1)<.0001f,"full damage");
+		}
 		CHECK(FPartWear::Legacy(1.4f).Average()==1 && FPartWear::Legacy(-1).Average()==0,"legacy clamping");
 		for(int n=0;n<30;++n) Front.Record({30,0,0,true});
 		CHECK(Front.Average()==1.f,"wear saturation");

@@ -15,6 +15,8 @@ struct FMRBikeDamage
 	UPROPERTY() float Rear=0;
 	UPROPERTY() float Body=0;
 	UPROPERTY() float Drive=0;
+	UPROPERTY() float Left=-1;
+	UPROPERTY() float Right=-1;
 };
 
 UENUM(BlueprintType)
@@ -134,7 +136,8 @@ public:
 		const auto* D=BikeDamage.Find(Id);
 		if (!D) return MRSim::FPartWear::Legacy(BikeWear.FindRef(Id));
 		return {FMath::Clamp(D->Front,0.f,1.f),FMath::Clamp(D->Rear,0.f,1.f),
-			FMath::Clamp(D->Body,0.f,1.f),FMath::Clamp(D->Drive,0.f,1.f)};
+			FMath::Clamp(D->Body,0.f,1.f),FMath::Clamp(D->Drive,0.f,1.f),
+			FMath::Clamp(D->Left<0?D->Body:D->Left,0.f,1.f),FMath::Clamp(D->Right<0?D->Body:D->Right,0.f,1.f)};
 	}
 	void RecordDamage(FName Id,const MRSim::FRideImpact& Hit)
 	{
@@ -142,6 +145,7 @@ public:
 		Parts.Record(Hit);
 		auto& D=BikeDamage.FindOrAdd(Id);
 		D.Front=Parts.Front; D.Rear=Parts.Rear; D.Body=Parts.Body; D.Drive=Parts.Drive;
+		D.Left=Parts.Left; D.Right=Parts.Right;
 		BikeWear.Add(Id,Parts.Average());
 		BikeAlignment.Add(Id,FMath::Clamp(BikeAlignment.FindRef(Id)*.65f+Hit.Side,-1.f,1.f));
 	}

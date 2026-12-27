@@ -9,6 +9,7 @@
 
 #include "CoreMinimal.h"
 #include "RideSimTypes.h"
+#include "Vehicles/MRPanelDamage.h"
 
 enum class EMRVisMat : uint8
 {
@@ -28,6 +29,7 @@ enum class EMRVisMat : uint8
 
 struct FMRMeshSection
 {
+	TArray<FMRPanelRange> Panels;
 	TArray<FVector> V;
 	TArray<FVector> N;
 	TArray<int32> T;

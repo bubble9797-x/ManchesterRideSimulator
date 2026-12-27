@@ -52,6 +52,7 @@ void AMRPlayerController::ResetTrainer()
 	TuneGravity=TuneGrip=TuneSpring=TuneMass=TuneTime=TuneJump=TuneWalk=1;
 	TuneFov=0;
 	bFreezeClock=bInvincible=bIndestructible=bInstant=bNoFall=bWideRing=bHideTraffic=bTrainerDirty=false;
+	bDriftMode=bStuntHelp=false;
 	ShortcutDue=0; PendingShortcut=NAME_None;
 	if (auto* V=GetVehicle()) V->LocalRide={};
 	Typed.Reset();
@@ -88,6 +89,7 @@ void AMRPlayerController::TickLocalSystems(float Dt)
 #if SINGLE_PLAYER_OFFLINE
 	T.GravityScale=TuneGravity; T.Grip=TuneGrip; T.Mass=TuneMass; T.Spring=TuneSpring; T.Jump=TuneJump; T.Walk=TuneWalk;
 	T.FovOffset=TuneFov; T.NoFall=bNoFall; T.Instant=bInstant;
+	T.Drift=bDriftMode; T.StuntHelp=bStuntHelp;
 #endif
 	const auto Hit=V->TakeImpact();
 	if (Hit.Pending && T.TrackImpacts)
@@ -359,6 +361,11 @@ void AMRPlayerController::BuildLocalMenu()
 		Condition(TEXT("Front wheel / fork"),Damage.Front);
 		Condition(TEXT("Rear wheel / suspension"),Damage.Rear);
 		Condition(TEXT("Bodywork"),Damage.Body);
+		if(Damage.Left>0 || Damage.Right>0)
+		{
+			Condition(TEXT("Left side"),Damage.Left);
+			Condition(TEXT("Right side"),Damage.Right);
+		}
 		Condition(TEXT("Drivetrain"),Damage.Drive);
 		const FVector2D Here(V->GetActorLocation());
 		const auto& Stop=MRService::Nearest(Here);
@@ -424,6 +431,8 @@ void AMRPlayerController::BuildLocalMenu()
 	Row(TEXT("Vehicle"),TEXT("Open garage"),[this](){OpenMenu(EMRMenuScreen::Garage);});
 	Row(TEXT("Repair vehicle"),Id.ToString(),Repair);
 	Switch(TEXT("Prevent new wear"),bIndestructible);
+	Switch(TEXT("Drift under power"),bDriftMode);
+	Switch(TEXT("Stunt balance and landing assist"),bStuntHelp);
 	Slider(TEXT("Tyre grip"),TuneGrip,.4f,1.6f,.1f);
 	Slider(TEXT("Spring stiffness"),TuneSpring,.65f,1.5f,.05f);
 	Slider(TEXT("Vehicle mass"),TuneMass,.75f,1.5f,.05f);
@@ -495,6 +504,7 @@ void AMRPlayerController::CheckLocalRelay()
 		}
 		SetSoloDrive(true);
 		ChangeClock(.5f); TuneGrip=1.45f; bNoFall=true;
+		bDriftMode=bStuntHelp=true;
 		Relay->Connect(EMRLoginMode::Register,TEXT("LocalRider"),FGuid::NewGuid().ToString(EGuidFormats::Digits),false);
 		Check(Relay->IsBusy() && !CanPlaySolo() && !IsSoloDrive(),TEXT("entering relay blocks solo"));
 		CheckPhase=1;
@@ -503,7 +513,8 @@ void AMRPlayerController::CheckLocalRelay()
 	if (CheckPhase==1)
 	{
 		Check(!bTrainerDirty && TuneTime==1 && TuneGrip==1 && !bNoFall && !bSoloDrive &&
-			!Ride->LocalRide.TrackImpacts && !Ride->LocalRide.NoFall,TEXT("active overrides cleared"));
+			!Ride->LocalRide.TrackImpacts && !Ride->LocalRide.NoFall && !bDriftMode && !bStuntHelp &&
+			!Ride->LocalRide.Drift && !Ride->LocalRide.StuntHelp,TEXT("active overrides cleared"));
 		CheckPhase=2;
 	}
 	if (CheckPhase==2)
@@ -590,6 +601,9 @@ void AMRPlayerController::CheckOfflineSystems()
 		const int Phase=CheckPhase++;
 		auto* Env=AMRWorldEnvironment::Get(this);
 		if (!Env) return;
+#if WITH_DEV_AUTOMATION_TESTS
+		if(Phase==815) Check(V->CheckPanelRepair(),TEXT("motorcycle deformation, mist and complete repair"));
+#endif
 		if (Phase==687) Env->SetWeather(EMRWeather::Storm,true);
 		if (Phase==796)
 		{
@@ -799,6 +813,7 @@ void AMRPlayerController::CheckOfflineSystems()
 		Check(Loaded && Loaded->ReadDamage(BikeId).Front>Loaded->ReadDamage(BikeId).Rear &&
 			Loaded->BikeAlignment.FindRef(BikeId)>.3f,TEXT("component damage persistence"));
 		Check(Loaded && Loaded->RegionHours==P->RegionHours && Loaded->ClothingDirt>0,TEXT("condition and dirt persistence"));
+		Check(Loaded && Loaded->ReadDamage(BikeId).Right>Loaded->ReadDamage(BikeId).Left,TEXT("sided panel wear persistence"));
 		for(auto K:{EKeys::F,EKeys::I,EKeys::X,EKeys::B,EKeys::I,EKeys::K,EKeys::E}) LocalKey(K);
 		Check(!P->BikeWear.Contains(BikeId) && !P->BikeDamage.Contains(BikeId) &&
 			!P->BikeAlignment.Contains(BikeId) && P->ReadDamage(BikeId).Average()==0,TEXT("repair code"));break;

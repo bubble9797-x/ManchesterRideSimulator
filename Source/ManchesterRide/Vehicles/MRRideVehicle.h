@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "Sim/RideCondition.h"
+#include "Vehicles/MRPanelDamage.h"
 #include "GameFramework/Pawn.h"
 #include "Core/MRRiderLook.h"
 #include "Vehicles/MRRiderBuilder.h"
@@ -96,6 +97,9 @@ public:
 	void AddLookInput(FVector2D Delta);
 	void ToggleReplay();
 	MRSim::FLocalRide LocalRide;
+#if WITH_DEV_AUTOMATION_TESTS
+	bool CheckPanelRepair();
+#endif
 	MRSim::FRideImpact TakeImpact()
 	{
 		const auto Result=PendingImpact;
@@ -166,6 +170,13 @@ protected:
 	UPROPERTY(Transient) TObjectPtr<USceneComponent> FrontLowers;   // fork lowers / caliper / mudguard: follow the front axle
 	UPROPERTY(Transient) TObjectPtr<USceneComponent> SwingPivotComp; // swingarm: pitches so its end tracks the rear axle
 	UPROPERTY(Transient) TArray<TObjectPtr<UProceduralMeshComponent>> VehicleMeshes;
+	TArray<FMRPanelSection> PanelSections;
+	MRSim::FPartWear DisplayedWear;
+	float DisplayedFx=0;
+	void UpdatePanelDamage();
+	UPROPERTY(Transient) TObjectPtr<UProceduralMeshComponent> DamageMist;
+	float MistDelay=0;
+	void UpdateDamageEffects(float Dt);
 	UPROPERTY(Transient) TObjectPtr<class USpotLightComponent> Headlight; // on at night (vehicles that have a front light)
 	UPROPERTY() TObjectPtr<UMaterialInterface> SurfaceMaterial;      // /Game/MR/Materials/M_MRSurface (Color/Metallic/Roughness/Emissive)
 	UPROPERTY() TObjectPtr<UMaterialInterface> RiderMaterial;        // M_MRRider: fabric / leather / hair / helmet patterns (falls back to SurfaceMaterial)

@@ -641,6 +641,12 @@ namespace MRSim
 				}
 			}
 
+#if SINGLE_PLAYER_OFFLINE
+			// Use the normal rear skid response. Ease out earlier on throttle release.
+			if(A.bPowerSlide && bGF && bGR && V>4.f && !In.bWheelie && !In.bHop &&
+				In.Throttle>.45f && std::fabs(SteerIn)>.24f && In.FrontBrake<.1f)
+				S.bRearSliding=true;
+#endif
 			if (S.bRearSliding && VAbs > 2.f && bGF)
 			{
 				// Rear steps out: extra yaw and a sideways component (controlled slide).
