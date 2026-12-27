@@ -37,6 +37,10 @@ TArray<FMRTramRoute> FMRTramRoute::Load()
 		}
 		if (Line.Points.Num()!=Coords->Num() || !FMath::IsFinite(Stop) || Stop<10000 || Line.Chainage.Last()-Stop<10000) continue;
 		Line.Schedule={Line.Chainage.Last(),float(Stop)};
+		double Second=0;
+		if ((*Obj)->TryGetNumberField(TEXT("second"),Second) && FMath::IsFinite(Second) &&
+			Second-Stop>=10000 && Line.Schedule.Length-Second>=10000)
+			Line.Schedule.Second=float(Second);
 		Out.Add(MoveTemp(Line));
 	}
 	return Out;

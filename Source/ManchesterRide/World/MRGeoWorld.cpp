@@ -38,7 +38,7 @@ namespace GeoBuild
 	enum EGroup : int32
 	{
 		Ground, MajorRoad, MinorRoad, Paving, CycleLane, Cobbles, Gravel, DirtPath, Grass, Woodland, Water, Rail,
-		MarkWhite, MarkYellow,                                  // road markings (no collision, no shadow)
+		MarkWhite, MarkBus, MarkYellow,                         // road markings (no collision, no shadow)
 		Foliage, Bark, PropMetal, PropRed, PropGlass, LampHead, // trees and street furniture (cast shadows)
 		PropBrick, PropConcrete, PropBlue, PropWhite,            // viaduct piers, bridge piers, landmark/stadium parts
 		Brick, Stone, Glass, Industrial, Count
@@ -59,6 +59,7 @@ namespace GeoBuild
 		{ FLinearColor(0.02f, 0.06f, 0.09f), ESurface::Mud, true },        // Water (painted ground / river ribbons; solid + low grip, never a hole)
 		{ FLinearColor(0.12f, 0.10f, 0.09f), ESurface::Gravel, true },     // Rail / tram ballast
 		{ FLinearColor(0.75f, 0.75f, 0.72f), ESurface::Asphalt, false },   // MarkWhite (centre/edge lines, zebra)
+		{ FLinearColor(0.32f, 0.055f, 0.035f), ESurface::Asphalt, false }, // MarkBus
 		{ FLinearColor(0.75f, 0.55f, 0.05f), ESurface::Asphalt, false },   // MarkYellow (double yellows)
 		{ FLinearColor(0.04f, 0.075f, 0.022f), ESurface::Grass, false },   // Foliage (tree canopies: ride-through)
 		{ FLinearColor(0.09f, 0.07f, 0.05f), ESurface::Concrete, true },   // Bark (trunks, timber benches)
@@ -810,7 +811,7 @@ namespace GeoBuild
 		return OutSeg != nullptr;
 	}
 
-	/** Polyline offset sideways by D cm (+ = left of travel). */
+	/** Polyline offset sideways by D cm (+ = right in east/south coordinates). */
 	TArray<FVector2D> OffsetLine(const TArray<FVector2D>& P, double D)
 	{
 		TArray<FVector2D> O;
@@ -1196,6 +1197,41 @@ namespace GeoBuild
 		for (const FVector2D& P : Pts) { const FVector2f F(P); L.Pts.Add(F); L.Bounds += F; }
 	}
 
+	struct FTransitOverlay
+	{
+		TMap<FIntPoint,TMap<int64,int32>> Lanes;
+		TArray<TArray<FVector2D>> Platforms;
+		FTransitOverlay()
+		{
+			FString Text;
+			TSharedPtr<FJsonObject> Data;
+			if (!FFileHelper::LoadFileToString(Text,*FPaths::Combine(AMRGeoWorld::GeoDataDir(),TEXT("transit.json"))) ||
+				!FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Text),Data) || !Data) return;
+			const TSharedPtr<FJsonObject>* Entries=nullptr;
+			if (Data->TryGetObjectField(TEXT("lanes"),Entries))
+			for (const auto& Pair:(*Entries)->Values)
+			{
+				FString CellKey,Way,X,Y;
+				double Side=0;
+				if (Pair.Key.Split(TEXT("/"),&CellKey,&Way) && CellKey.Split(TEXT("_"),&X,&Y) &&
+					Pair.Value->TryGetNumber(Side) && FMath::Abs(Side)==1)
+					Lanes.FindOrAdd(FIntPoint(FCString::Atoi(*X),FCString::Atoi(*Y))).Add(FCString::Atoi64(*Way),int32(Side));
+			}
+			const TArray<TSharedPtr<FJsonValue>>* Stops=nullptr;
+			if (Data->TryGetArrayField(TEXT("platforms"),Stops))
+			for (const auto& Stop:*Stops)
+			{
+				const TSharedPtr<FJsonObject>* Obj=nullptr;
+				const TArray<TSharedPtr<FJsonValue>>* Ring=nullptr;
+				if (Stop->TryGetObject(Obj) && (*Obj)->TryGetArrayField(TEXT("ring"),Ring) && Ring->Num()<=128)
+				{
+					auto P=ReadPts(*Ring);
+					if (P.Num()>=3 && P.Num()==Ring->Num()) Platforms.Add(MoveTemp(P));
+				}
+			}
+		}
+	};
+
 	TSharedPtr<AMRGeoWorld::FCellBuild> BuildCell(const FString& Path, FIntPoint Cell, float CellSizeCm, TSharedPtr<const FMRTerrain> TerrainPtr)
 	{
 		const FMRTerrain* T = TerrainPtr.Get();
@@ -1209,6 +1245,34 @@ namespace GeoBuild
 		}
 
 		FSec Secs[Count];
+		static const FTransitOverlay Transit;
+		const auto* BusLanes=Transit.Lanes.Find(Cell);
+		int32 PlatformCount=0, LaneCount=0;
+		for (const auto& Ring:Transit.Platforms)
+		{
+			const FVector2D C=FBox2D(Ring).GetCenter();
+			if (Cell!=FIntPoint(FMath::FloorToInt(C.X/CellSizeCm),FMath::FloorToInt(C.Y/CellSizeCm))) continue;
+			auto& Slab=Secs[PropConcrete];
+			const int32 Base=Slab.V.Num();
+			Extrude(Slab,Ring,-20.f,55.f);
+			for (int32 I=Base;I<Slab.V.Num();++I)
+			{
+				auto& P=Slab.V[I];
+				P.Z+=GroundAt(T,P.X,P.Y);
+			}
+			for (int32 I=0;I<Ring.Num();++I)
+			{
+				const auto A=Ring[I],B=Ring[(I+1)%Ring.Num()];
+				if (FVector2D::Distance(A,B)<400) continue;
+				const FVector2D D=(B-A).GetSafeNormal();
+				const FVector2D In=FVector2D(-D.Y,D.X)*(SignedArea(Ring)>0?23.0:-23.0);
+				const FVector PA=At3(T,A,57.f)+FVector(In,0),PB=At3(T,B,57.f)+FVector(In,0);
+				const FVector W(In.GetSafeNormal()*6.,0);
+				Tri(Secs[MarkYellow],PA-W,PB-W,PB+W,FVector::UpVector);
+				Tri(Secs[MarkYellow],PA-W,PB+W,PA+W,FVector::UpVector);
+			}
+			++PlatformCount;
+		}
 
 		// Painted areas (clipped to this cell by the pipeline). Higher priority wins where they overlap.
 		struct FArea { TArray<FVector2D> Ring; FBox2D Bounds; int32 Group; int32 Priority; };
@@ -1390,6 +1454,18 @@ namespace GeoBuild
 					R->TryGetNumberField(TEXT("lanes"), Lanes);
 					R->TryGetBoolField(TEXT("oneway"), bOneway);
 					const float MZ = Z + 3.f;
+					double Way=0;
+					if (BusLanes && Pts.Num()>=2 && Width>=6 && R->TryGetNumberField(TEXT("id"),Way))
+					{
+						const int32 Side=BusLanes->FindRef(int64(Way));
+						if (Side)
+						{
+							const double W=FMath::Min(300.,HalfW-30.);
+							Ribbon(Secs[MarkBus],OffsetLine(Pts,Side*(HalfW-W*.5)),Deck,float(W*.01),Z+1.f,T);
+							Ribbon(Secs[MarkWhite],OffsetLine(Pts,Side*(HalfW-W)),Deck,.24f,MZ,T);
+							++LaneCount;
+						}
+					}
 					if (!bOneway && Lanes >= 2.0)
 						Dashes(Pts, Deck, G == MajorRoad ? 600.0 : 400.0, G == MajorRoad ? 900.0 : 500.0,
 							[&](const TArray<FVector2D>& Sub, const TArray<float>& SubZ) { Ribbon(Secs[MarkWhite], Sub, SubZ, 0.12f, MZ, T); });
@@ -1879,6 +1955,8 @@ namespace GeoBuild
 
 		TSharedPtr<AMRGeoWorld::FCellBuild> Out = MakeShared<AMRGeoWorld::FCellBuild>();
 		Out->Cell = Cell;
+		if (PlatformCount || LaneCount)
+			UE_LOG(LogManchesterRide,Log,TEXT("Transit cell %d,%d: %d platforms, %d bus lane pieces"),Cell.X,Cell.Y,PlatformCount,LaneCount);
 		Out->MapLines = MoveTemp(MapLines);
 		Out->LampLights = MoveTemp(LampLights);
 		Out->Signals = MoveTemp(SignalHeads);

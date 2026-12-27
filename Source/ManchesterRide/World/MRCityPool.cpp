@@ -148,7 +148,10 @@ struct FMRCityPool
 		{
 			const auto& Route=Services[Line];
 			const auto& Schedule=Route.Schedule;
-			const float Start=FMath::Fmod(ServiceSeconds+Schedule.Duration(Schedule.Stop)-14+Line*38, float(Period));
+			// Anchor the first service at Piccadilly even when an earlier stop is added.
+			const float Arrival=Schedule.Duration(Schedule.Stop)+
+				(Line==0 && Schedule.Second>Schedule.Stop ? Schedule.Dwell+Schedule.Duration(Schedule.Second-Schedule.Stop) : 0.f);
+			const float Start=FMath::Fmod(ServiceSeconds+Arrival-14+Line*38, float(Period));
 			for (float Clock=Start; Clock<Schedule.TripTime(); Clock+=Period)
 			{
 				const float Centre=Schedule.Position(Clock);

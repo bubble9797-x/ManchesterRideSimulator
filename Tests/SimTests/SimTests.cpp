@@ -711,6 +711,17 @@ int main(int Argc, char** Argv)
 			Valid=Valid && Step>=0 && Step<90.1f;
 		}
 		CHECK(Valid && Service.Interval(0)==0 && Service.Interval(1)>Service.Interval(3),"tram speed and frequency");
+		const FTramSchedule Two{109000,13000,71500};
+		const float First=Two.Duration(Two.Stop), Second=First+Two.Dwell+Two.Duration(Two.Second-Two.Stop);
+		CHECK(Two.Position(First+6)==Two.Stop && Two.Position(Second+6)==Two.Second,"both tram platforms served");
+		CHECK(Two.Position(Second-1)<Two.Second && Two.Position(Second+13)>Two.Second,"second tram arrival and departure");
+		bool Smooth=true;
+		for (int i=0;i<Two.TripTime()*10;++i)
+		{
+			const float Step=Two.Position((i+1)*.1f)-Two.Position(i*.1f);
+			Smooth=Smooth && Step>=0 && Step<90.1f;
+		}
+		CHECK(Smooth && Two.Position(Two.TripTime()+1)==Two.Length,"two-stop tram speed and terminus");
 	}
 	{
 		auto FreeFall=[](float Scale){

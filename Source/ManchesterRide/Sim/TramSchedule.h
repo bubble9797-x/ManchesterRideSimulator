@@ -8,6 +8,7 @@ namespace MRCity
 struct FTramSchedule
 {
 	float Length, Stop;
+	float Second=0; // legacy routes have a single intermediate stop
 	static constexpr float Ramp=6.f, MaxSpeed=900.f, Dwell=12.f;
 	static float Duration(float span) { return span/MaxSpeed+Ramp; }
 	static float Travel(float span,float time)
@@ -19,11 +20,14 @@ struct FTramSchedule
 		if (left<Ramp) return span-MaxSpeed*left*left/(2*Ramp);
 		return MaxSpeed*(time-.5f*Ramp);
 	}
-	float TripTime() const { return Duration(Stop)+Dwell+Duration(Length-Stop); }
+	float TripTime() const { return Duration(Stop)+Dwell+Duration(Length-Stop)+(Second>Stop?Ramp+Dwell:0.f); }
 	float Position(float time) const
 	{
 		if (time<Duration(Stop)) return Travel(Stop,time);
-		return Stop+Travel(Length-Stop,time-Duration(Stop)-Dwell);
+		time-=Duration(Stop)+Dwell;
+		if (Second<=Stop) return Stop+Travel(Length-Stop,time);
+		if (time<Duration(Second-Stop)) return Stop+Travel(Second-Stop,time);
+		return Second+Travel(Length-Second,time-Duration(Second-Stop)-Dwell);
 	}
 	static int Interval(int Frequency) { return Frequency<=0?0:Frequency==1?180:Frequency==2?120:75; }
 };

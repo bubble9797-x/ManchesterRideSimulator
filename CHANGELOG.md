@@ -2,6 +2,9 @@
 
 ## Unreleased — offline city branch
 
+- Added four raised platform footprints along the central tram shuttle and two scheduled stops per direction. Existing one-stop data remains readable.
+- Added red bus lane surfaces with white boundaries to matched roads. These are visual markings only.
+
 - Restored 674 closed road sections to the routing and traffic graph, including Bollin Square. All existing road edge IDs are preserved.
 
 ## 0.9.0 · Build 9

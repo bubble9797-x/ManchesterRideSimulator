@@ -75,5 +75,13 @@ Run `node pbf_to_tiles.mjs ../../Saved/greater-manchester-latest.osm.pbf --trans
 with a fresh output path. This mode leaves the raw tiles alone. It exports
 OSM nodes and ways in longitude/latitude order, excluding relations. Bus
 tags include negative and directional values, so filter them and match the
-source geometry to shipped roads before placing lanes. Platform polygons
-and lines still need projection and alignment to the playable tram route.
+source geometry to shipped roads before placing lanes.
+
+Run `node make_trams.mjs` then `node make_transit.mjs ../../Saved/transport.geojson`.
+Append `--check` to either command to compare against committed data without writing.
+The overlay selects explicit left/right lanes by OSM way and cell, checks direction
+and allows 75 cm positional drift. It skips bridge and tunnel roads. Platform rings
+near the pilot tracks are adjusted for the game tram width, sampled at most 25 cm
+apart, and rejected below 135 cm clearance. Inspect the resulting mesh and both
+stop positions visually when changing route geometry. Stops are measured along
+each directed track in cm and the service timings are fictional.
