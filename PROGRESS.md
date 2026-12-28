@@ -1,3 +1,18 @@
+# Build 17 candidate, 28 December 2026, not released
+
+Game source `fdb59c73`, which contains the released Build 16. Files and hashes are in `HANDOVER.md`.
+
+| Test | Observed result |
+|---|---|
+| `Tools/Test-OfflineOverhaul.ps1` | All pass: 26,787 and 26,791 simulation checks, Heroes 23, Garage 13, City 8, Phone 82 rendered |
+| Three game clients on a throwaway relay | Player servers 16, online fights 14, friends 19 |
+| Packaged game | Cell names and sizes matched, responsive for 30 samples, exit 0, real profile unchanged |
+| Upgrade | Installers 4, 5, 6 and 9 to 16 each become Build 17 with matching files and player files kept |
+| Relay 1.4.0 on a copy of the live data | Offers Build 17 to builds 1 to 16. Full download with the Build 3 protocol matched. Accounts, identity and existing settings kept. Relay 1.3.0 reads the data afterwards |
+| Phone browser | `-MRWebCheck` 5, and a picture of the real browser on the phone over the game. Run before the merge |
+
+Not tested: the live server, a physical controller, sound by ear, two PCs over the internet, installers 7 and 8 (not on this PC).
+
 # Build 16, released 27 December 2026
 
 Rider Down and solo Run Over shipped to the Windows updater. See [HANDOVER.md](HANDOVER.md) for the exact installer, source, backup and rollback. The next changed installer needs Build 17 or higher.
