@@ -554,7 +554,7 @@ void AMRRideVehicle::BuildVisuals()
 	{
 		const float Span = Params.Wheelbase * 100.f;
 		const FVector Tip(-0.38f * Span, 0, 0.82f * Span);
-		Beam(BodyPivot, FVector(0,0,Vis.Seat.Z), Tip, 4.f, PaintColor, 0);
+		if (!Vis.bGuard) Beam(BodyPivot, FVector(0,0,Vis.Seat.Z), Tip, 4.f, PaintColor, 0);
 		const auto* Game = GetGameInstance<UMRGameInstance>();
 		const int32 Pattern = Game && Game->GetProfile() && !IsRemoteProxy() ? Game->GetProfile()->GuardPattern : 0;
 		if (Pattern)
@@ -562,9 +562,9 @@ void AMRRideVehicle::BuildVisuals()
 			const FVector Start(0,0,Vis.Seat.Z);
 			for (int32 Band=1; Band<=4; ++Band)
 			{
-				const FVector Mid = Start + (Tip-Start)*(Band*0.2);
+				const FVector Mid = Vis.bGuard ? Vis.GuardAt(0.35f + 0.14f*Band) + FVector(0,0,0.5) : Start + (Tip-Start)*(Band*0.2);
 				const FVector Offset = FVector(0,4,0) + (Tip-Start)*(Pattern==2 ? 0.055 : 0.);
-				Beam(BodyPivot, Mid-Offset, Mid+Offset, 4.6f, HelmetColor, 2);
+				Beam(BodyPivot, Mid-Offset, Mid+Offset, Vis.bGuard ? 1.6f : 4.6f, HelmetColor, 2);
 			}
 		}
 		AddPart(BodyPivot, CubeMesh, Tip, FRotator::ZeroRotator, FVector(4,12,2), FLinearColor::Gray, -1);
@@ -1693,6 +1693,8 @@ void AMRRideVehicle::SimulateLocal(float DeltaSeconds)
 #if WITH_EDITOR
 		static const bool bWalkShot = FParse::Param(FCommandLine::Get(), TEXT("MRShotFoot")); // pictures: keep walking
 		if (bWalkShot) Forward = 0.6f;
+		if (WalkShow) { WalkMove(DeltaSeconds, 1.f, 0.f, WalkShow > 1, WalkShow == 3); Input = {}; }
+		else
 #endif
 		WalkMove(DeltaSeconds, Forward, Input.Steer, Input.bStand || Input.bWheelie, Input.bHop);
 		Sim.Speed = 0.f;

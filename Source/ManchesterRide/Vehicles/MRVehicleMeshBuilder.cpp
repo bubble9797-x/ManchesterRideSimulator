@@ -874,6 +874,8 @@ namespace
 		}
 	};
 
+#include "Vehicles/MRVehicleModels.inl"
+
 	void BuildMotorcycle(FMRVehicleVisual& V, const MRSim::FVehicleParams& P, const FString& Id)
 	{
 		const float L = P.Wheelbase * 100.f, RF = P.WheelRadiusFront * 100.f, RR = P.WheelRadiusRear * 100.f;
@@ -901,7 +903,8 @@ namespace
 		}
 
 		FStyle Style(Id);
-		const int32 FaceKind = Style.Pick(5), TankKind = Style.Pick(4), TailKind = Style.Pick(4), WheelKind = Style.Pick(3);
+		static const int32 LightFaces[6] = { 5, 1, 2, 6, 7, 4 };
+		const int32 PickedFace = Style.Pick(5), FaceKind = bLightE ? LightFaces[DirtModel(Id) % 6] : PickedFace, TankKind = Style.Pick(4), TailKind = Style.Pick(4), WheelKind = Style.Pick(3);
 		const float Rake = bCruiser ? 32.f : bDirt || bAdventure || bSupermoto ? 27.f : bTrials ? 23.f : 24.5f;
 		const FVector D(-FMath::Sin(Rad(Rake)), 0.f, FMath::Cos(Rad(Rake)));
 		const FVector FrontAxle(L, 0.f, RF), RearAxle(0.f, 0.f, RR);
@@ -920,21 +923,11 @@ namespace
 		// Frame
 		const FVector HeadMid = FMath::Lerp(LowerClamp, UpperClamp, 0.5f);
 		const FVector TankC = bDirt ? FVector(L * 0.63f, 0, SeatZ - 6.f * Ks) : FVector(HeadMid.X - 26.f * Ks, 0, UpperClamp.Z - 4.f * Ks);
+		const int32 Model = bDirt || bSupermoto ? DirtModel(Id) : 0;
+		const FDirtSpace Space{ L, Ks, SeatZ, SP, HeadMid, LowerClamp, D };
 		if (bLightE)
 		{
-			// Forged alloy beam frame: twin flat plates from the head to the swingarm pivot, a down beam to the motor.
-			for (const float Side : { -1.f, 1.f })
-			{
-				Bar(B[EMRVisMat::Alloy], HeadMid + FVector(0, Side * 3.5f, 0), SP + FVector(6.f, Side * 7.f, 16.f * Ks), 2.f, 9.f * Ks, FVector(0, 0, 1));
-				PathTube(B[EMRVisMat::Alloy], { SP + FVector(4.f, Side * 7.f, 14.f * Ks), FVector(L * 0.12f, Side * 6.f, SeatZ - 7.f * Ks) }, 1.4f * Ks, 8, true); // subframe
-			}
-			Bar(B[EMRVisMat::Alloy], LowerClamp - D * 2.f, SP + FVector(18.f, 0, -6.f * Ks), 6.f * Ks, 3.f * Ks, FVector(0, 1, 0));
-			// Battery pack in the frame triangle, with painted side covers
-			const FVector Bat(L * 0.5f, 0, SeatZ - 26.f * Ks);
-			Box(B[EMRVisMat::Black], Bat, FQuat(FVector::RightVector, Rad(-12.f)), FVector(15.f, 8.f, 17.f) * Ks);
-			for (const float Side : { -1.f, 1.f })
-				Box(B[EMRVisMat::Paint], Bat + FVector(0, Side * 8.6f * Ks, 1.f), FQuat(FVector::RightVector, Rad(-12.f)), FVector(16.f, 0.6f, 15.f) * Ks);
-			Ellipsoid(B[EMRVisMat::Paint], FVector(L * 0.66f, 0, SeatZ - 9.f * Ks), FVector(13.f, 9.f, 6.f) * Ks, FQuat(FVector::RightVector, Rad(14.f)), 16, 8); // front cover / tank shroud
+			LightFrame(B, Model, Space);
 		}
 		else if (bDirt || bSupermoto || bTrials)
 		{
@@ -970,21 +963,35 @@ namespace
 		}
 		else if (bElectric)
 		{
-			Box(B[EMRVisMat::Black], EC + FVector(2.f, 0, 4.f) * Ks, FQuat::Identity, FVector(22.f, 14.f, 17.f) * Ks);
+			// Battery case: rounded, cut away at the front wheel, with a bolted lid and cooling ribs down the sides.
+			const float Nose = Model == 6 ? 20.f : 24.f, Rise = Model == 6 ? 5.f : 1.f;
+			auto Case = [&](float X, float Mid, float W, float H) { return FSlice{ EC + FVector(X, 0, Mid) * Ks, W * Ks, H * Ks }; };
+			Loft(B[EMRVisMat::Black], { Case(-21.f, 3.f, 10.f, 10.f), Case(-17.f, 4.f, 13.f, 16.f), Case(6.f, 4.f, 14.f, 17.f), Case(17.f, 4.f + Rise, 13.f, 14.f), Case(Nose, 5.f + Rise, 9.f, 9.f) }, 0.75f, 28);
+			for (const float Side : { -1.f, 1.f })
+			{
+				const float Ox = EC.X, Oz = EC.Z;
+				auto Q = [&](float X, float Z) { return FVector2D(Ox + X * Ks, Oz + Z * Ks); };
+				if (Model == 6) SidePanel(B[EMRVisMat::Alloy], { Q(-13, 13), Q(10, 16), Q(15, 6), Q(7, -7), Q(-9, -5) }, Side * 13.2f * Ks, Side, 0.8f * Ks, 0.8f * Ks);
+				else for (int32 k = 0; k < 5; ++k) Bar(B[EMRVisMat::Alloy], EC + FVector(-14.f + k * 6.f, Side * 14.2f, 15.f) * Ks, EC + FVector(-10.f + k * 6.f, Side * 14.2f, -6.f) * Ks, 0.8f * Ks, 1.8f * Ks, FVector(1, 0, 0));
+			}
 			Disc(B[EMRVisMat::Alloy], SP + FVector(8.f, 0, 2.f) * Ks, AxisY, 0.f, 9.f * Ks, 18.f * Ks, 32);
 			for (int32 Fin = 0; Fin < 6; ++Fin)
 				Box(B[EMRVisMat::Alloy], EC + FVector(-16.f + Fin * 6.f, 0, -13.f) * Ks, FQuat::Identity, FVector(1.f, 14.5f, 3.f) * Ks); // cooling ribs
 			if (bVarg)
 				for (const float Side : { -1.f, 1.f })
 				{
-					Box(B[EMRVisMat::Black], FVector(EC.X + 17.f * Ks, Side * 12.f * Ks, EC.Z + 22.f * Ks), FQuat(FVector::RightVector, Rad(-20.f)), FVector(2.f, 6.5f, 11.f) * Ks); // radiators
-					Box(B[EMRVisMat::Paint], FVector(EC.X + 15.f * Ks, Side * 14.f * Ks, EC.Z + 26.f * Ks), FQuat(FVector::RightVector, Rad(-20.f)), FVector(8.f, 1.2f, 12.f) * Ks); // shrouds
+					Box(B[EMRVisMat::Black], FVector(EC.X + 17.f * Ks, Side * 10.f * Ks, EC.Z + 22.f * Ks), FQuat(FVector::RightVector, Rad(-20.f)), FVector(2.f, 5.f, 11.f) * Ks); // radiators
 				}
+			if (bVarg) DirtShrouds(B, Model, Space);
 		}
 		else
 		{
 			const float BlockW = (Cyl >= 3 ? 40.f : Cyl == 2 ? (bCruiser ? 24.f : 32.f) : 22.f) * Ks;
-			Box(B[EMRVisMat::Black], EC, FQuat::Identity, FVector(15.f, BlockW * 0.5f, 13.f) * Ks);                         // crankcase
+			{
+				auto Case = [&](float X, float Mid, float W, float H) { return FSlice{ EC + FVector(X, 0, Mid) * Ks, W * BlockW * 0.5f * Ks, H * Ks }; };
+				Loft(B[EMRVisMat::Black], { Case(-19.f, 3.f, 0.6f, 6.f), Case(-14.f, 2.f, 0.9f, 10.f), Case(-2.f, 0.f, 1.f, 13.f), Case(9.f, -1.f, 1.f, 12.f), Case(15.f, -2.f, 0.7f, 7.f) }, 0.6f, 24); // crankcase
+				Tube(B[EMRVisMat::Alloy], EC + FVector(-13.f, -BlockW * 0.42f, 11.f) * Ks, EC + FVector(-13.f, BlockW * 0.42f, 11.f) * Ks, 3.4f * Ks, 3.4f * Ks, 14, true); // starter
+			}
 			Disc(B[EMRVisMat::Alloy], EC + FVector(-2.f, BlockW * 0.5f + 1.f, -2.f) * Ks, AxisY, 0.f, 10.f * Ks, 2.f * Ks, 28); // clutch cover
 			Disc(B[EMRVisMat::Alloy], EC + FVector(2.f, -BlockW * 0.5f - 1.f, -1.f) * Ks, AxisY, 0.f, 8.5f * Ks, 2.f * Ks, 28); // stator cover
 			auto Cylinder = [&](const FVector& Base, const FVector& Dir, float Len, float R)
@@ -1015,8 +1022,7 @@ namespace
 				{
 					for (const float Side : { -1.f, 1.f })
 					{
-						Box(B[EMRVisMat::Black], FVector(EC.X + 17.f * Ks, Side * 12.f * Ks, EC.Z + 22.f * Ks), FQuat(FVector::RightVector, Rad(-20.f)), FVector(2.f, 6.5f, 11.f) * Ks); // radiators
-						Box(B[EMRVisMat::Paint], FVector(EC.X + 15.f * Ks, Side * 14.f * Ks, EC.Z + 26.f * Ks), FQuat(FVector::RightVector, Rad(-20.f)), FVector(8.f, 1.2f, 12.f) * Ks); // shrouds
+						Box(B[EMRVisMat::Black], FVector(EC.X + 17.f * Ks, Side * 10.f * Ks, EC.Z + 22.f * Ks), FQuat(FVector::RightVector, Rad(-20.f)), FVector(2.f, 5.f, 11.f) * Ks); // radiators
 					}
 				}
 				else
@@ -1024,6 +1030,7 @@ namespace
 					Box(B[EMRVisMat::Black], FVector(LowerClamp.X - 12.f * Ks, 0, EC.Z + 18.f * Ks), FQuat(FVector::RightVector, Rad(-15.f)), FVector(2.5f, 17.f, 14.f) * Ks);
 				}
 			}
+			if (bDirt) DirtShrouds(B, Model, Space);
 			// Exhaust (right side)
 			const FVector Port = EC + FVector(14.f, 0, 18.f) * Ks;
 			FPanelScope Pipe(B,MRSim::EPanel::Exhaust,Port,FRotator(4,-3,0),1);
@@ -1055,22 +1062,32 @@ namespace
 		}
 
 		// Tank, seat, tail, bodywork
+		const bool bRoad = !bDirt && !bSupermoto && !bTrials && !bCruiser && !bRetro;
+		const int32 Road = RoadModel(Id, bFaired, bAdventure);
+		const FRoadSpace Shape{ L, Ks, SeatZ, TankC, FVector(L * 0.36f, 0, SeatZ - 3.f * Ks), EC, UpperClamp, LowerClamp };
 		{
 			FPanelScope Panel(B,MRSim::EPanel::Tank,TankC,FRotator(-4,0,0));
-			if (!bTrials && !bLightE) Ellipsoid(B[EMRVisMat::Paint], TankC, (bDirt ? FVector(17.f, 13.f, 9.f) : bCruiser ? FVector(24.f, 15.f, 10.f) : FVector(24.f, 17.f, 12.f)) * Ks, FQuat(FVector::RightVector, Rad(bDirt ? 6.f : -4.f)), 22, 12);
+			if (bRoad) RoadTank(B, Road, Shape, Style);
+			else if (!bTrials && !bLightE) Ellipsoid(B[EMRVisMat::Paint], TankC, (bDirt ? FVector(17.f, 13.f, 9.f) : bCruiser ? FVector(24.f, 15.f, 10.f) : FVector(24.f, 17.f, 12.f)) * Ks, FQuat(FVector::RightVector, Rad(bDirt ? 6.f : -4.f)), 22, 12);
 		}
 		if (bDirt || bSupermoto)
 		{
-			Bar(B[EMRVisMat::Seat], FVector(L * 0.66f, 0, SeatZ - 4.f * Ks), FVector(L * 0.14f, 0, SeatZ - 1.f * Ks), 21.f * Ks, 7.f * Ks);
 			{
 				FPanelScope Panel(B,MRSim::EPanel::RearGuard,FVector(L*.16,0,SeatZ-7*Ks),FRotator(17,9,0));
-				Bar(B[EMRVisMat::Paint], FVector(L * 0.16f, 0, SeatZ - 7.f * Ks), FVector(-L * 0.06f, 0, SeatZ + 3.f * Ks), 18.f * Ks, 1.f, FVector(0, 0, 1)); // rear fender
-			}
-			for (const float Side : { -1.f, 1.f })
+				if (P.bRearFender)
 				{
-					FPanelScope Panel(B,MRSim::EPanel::Fairing,FVector(L*.3,Side*11*Ks,SeatZ-14*Ks),FRotator(-8,Side*12,Side*6),int(Side));
-					Box(B[EMRVisMat::Paint], FVector(L * 0.3f, Side * 11.f * Ks, SeatZ - 14.f * Ks), FQuat(FVector::RightVector, Rad(8.f)), FVector(12.f, 1.f, 9.f) * Ks); // side plates
+					// The scrape guard: its tip is where the simulation says it meets the road when the bike loops back.
+					V.bGuard = true;
+					V.Guard[0] = FVector(L * 0.22f, 0, SeatZ - 7.f * Ks);
+					V.Guard[1] = FVector(-L * 0.14f, 0, SeatZ - 1.f * Ks);
+					V.Guard[2] = FVector(-0.38f * L, 0, 0.82f * L);
+					CurvedGuard(B[EMRVisMat::Paint], V.Guard, 17.f * Ks, 11.f * Ks, 1.4f);
+					for (const float Side : { -1.f, 1.f }) // stays that carry it
+						PathTube(B[EMRVisMat::Black], { FVector(L * 0.14f, Side * 6.f * Ks, SeatZ - 9.f * Ks), GuardPoint(V.Guard, 0.55f) + FVector(0, Side * 5.f * Ks, -2.5f), GuardPoint(V.Guard, 0.8f) + FVector(0, Side * 4.f * Ks, -1.8f) }, 0.6f * Ks, 6, true);
 				}
+				else Bar(B[EMRVisMat::Paint], FVector(L * 0.16f, 0, SeatZ - 7.f * Ks), FVector(-L * 0.06f, 0, SeatZ + 3.f * Ks), 18.f * Ks, 1.f, FVector(0, 0, 1)); // rear fender
+			}
+			DirtTail(B, Model, Space);
 		}
 		else if (bTrials)
 		{
@@ -1081,11 +1098,12 @@ namespace
 		else
 		{
 			const FVector SeatC(L * (bCruiser ? 0.3f : 0.36f), 0, SeatZ - 3.f * Ks);
-			Ellipsoid(B[EMRVisMat::Seat], SeatC, FVector(bCruiser ? 20.f : 17.f, bCruiser ? 17.f : 13.f, 4.5f) * Ks, FQuat::Identity, 20, 8);
-			Ellipsoid(B[EMRVisMat::Seat], SeatC + FVector(-24.f, 0, 4.f) * Ks, FVector(13.f, 11.f, 4.f) * Ks, FQuat::Identity, 18, 8);   // pillion
+			if (bRoad) RoadSeat(B, Road, Shape);
+			else Ellipsoid(B[EMRVisMat::Seat], SeatC, FVector(bCruiser ? 20.f : 17.f, bCruiser ? 17.f : 13.f, 4.5f) * Ks, FQuat::Identity, 20, 8);
+			if (!bRoad) Ellipsoid(B[EMRVisMat::Seat], SeatC + FVector(-24.f, 0, 4.f) * Ks, FVector(13.f, 11.f, 4.f) * Ks, FQuat::Identity, 18, 8);   // pillion
 			if (!bCruiser)
 			{
-				Ellipsoid(B[EMRVisMat::Paint], SeatC + FVector(-30.f, 0, 1.f) * Ks, FVector(22.f, 11.f, 7.f) * Ks, FQuat(FVector::RightVector, Rad(-10.f)), 18, 8); // tail unit
+				if (!bRoad) Ellipsoid(B[EMRVisMat::Paint], SeatC + FVector(-30.f, 0, 1.f) * Ks, FVector(22.f, 11.f, 7.f) * Ks, FQuat(FVector::RightVector, Rad(-10.f)), 18, 8); // tail unit
 				Box(B[EMRVisMat::RedLens], SeatC + FVector(-52.f, 0, 2.f) * Ks, FQuat::Identity, FVector(1.f, 5.f, 1.5f) * Ks);
 				{
 					FPanelScope Panel(B,MRSim::EPanel::Plate,SeatC+FVector(-46,0,-2)*Ks,FRotator(-25,12,6));
@@ -1114,7 +1132,8 @@ namespace
 			const FVector Nose = FVector(UpperClamp.X + 10.f * Ks, 0, UpperClamp.Z - 8.f * Ks);
 			{
 				FPanelScope Panel(B,MRSim::EPanel::Fairing,Nose,FRotator(-5,0,0));
-				Ellipsoid(B[EMRVisMat::Paint], Nose, FVector(26.f, 20.f, 18.f) * Ks, FQuat(FVector::RightVector, Rad(-12.f)), 24, 12);
+				auto Row = [&](float X, float Z, float W, float H) { return FSlice{ Nose + FVector(X, 0, Z) * Ks, W * Ks, H * Ks }; };
+				Loft(B[EMRVisMat::Paint], { Row(-20.f, 3.f, 17.f, 8.f), Row(-8.f, 2.f, 18.5f, 11.f), Row(8.f, 0.f, 15.f, 10.f), Row(20.f, -3.f, 10.f, 6.5f), Row(28.f, -5.f, 4.f, 2.5f) }, 0.4f, 26);
 			}
 			{
 				FPanelScope Panel(B,MRSim::EPanel::Screen,Nose+FVector(5,0,10)*Ks,FRotator(27,5,0));
@@ -1124,9 +1143,9 @@ namespace
 			{
 				{
 					FPanelScope Panel(B,MRSim::EPanel::Fairing,FVector(EC.X+6*Ks,Side*18*Ks,EC.Z+10*Ks),FRotator(12,Side*11,Side*8),int(Side));
-					Box(B[EMRVisMat::Paint], FVector(EC.X + 6.f * Ks, Side * 18.f * Ks, EC.Z + 10.f * Ks), FQuat(FVector::RightVector, Rad(-14.f)), FVector(24.f, 1.5f, 15.f) * Ks); // side panels
+					RoadFairing(B, Shape, Side);
 				}
-				Box(B[EMRVisMat::Lens], Nose + FVector(22.f, Side * 7.f, -2.f) * Ks, FQuat(FVector::RightVector, Rad(-12.f)), FVector(1.f, 4.5f, 2.f) * Ks);
+				Box(B[EMRVisMat::Lens], Nose + FVector(21.f, Side * 6.6f, -0.5f) * Ks, FQuat(FRotator(-28.f, Side * 32.f, Side * -8.f)), FVector(3.4f, 3.2f, 1.f) * Ks);
 			}
 			V.FrontLight = Nose + FVector(24.f, 0, -2.f) * Ks;
 			V.bHasFrontLight = true;
@@ -1134,7 +1153,14 @@ namespace
 		if (bAdventure)
 		{
 			for (const float Side : { -1.f, 1.f })
-				Box(B[EMRVisMat::Black], FVector(L * 0.1f, Side * 24.f, RR + 22.f), FQuat::Identity, FVector(20.f, 7.f, 16.f)); // panniers
+			{
+				// Hard luggage: rounded alloy cases with dark lids, corner straps and a rack.
+				const FVector C(L * 0.06f, Side * 25.f, RR + 24.f);
+				Loft(B[EMRVisMat::Alloy], { { C - FVector(19.f, 0, 0), 6.f, 12.f }, { C - FVector(16.f, 0, 0), 7.5f, 14.f }, { C + FVector(12.f, 0, 0), 7.5f, 14.f }, { C + FVector(18.f, 0, 1.f), 5.5f, 11.f } }, 0.85f, 24);
+				Box(B[EMRVisMat::Black], C + FVector(-2.f, 0, 14.f), FQuat::Identity, FVector(16.5f, 7.8f, 1.4f));
+				for (const float X : { -11.f, 7.f }) Box(B[EMRVisMat::Black], C + FVector(X, Side * 7.2f, 0), FQuat::Identity, FVector(1.2f, 0.8f, 13.f));
+				PathTube(B[EMRVisMat::Black], { FVector(L * 0.24f, Side * 11.f, SeatZ - 8.f), FVector(L * 0.18f, Side * 17.f, SeatZ - 10.f), FVector(-L * 0.06f, Side * 17.f, SeatZ - 8.f) }, 0.9f, 8, true);
+			}
 		}
 
 		// This model's own bodywork
@@ -1143,7 +1169,8 @@ namespace
 			for (const float Side : { -1.f, 1.f })
 			{
 				const FQuat Lean(FVector::RightVector, Rad(bDirt ? -24.f : -8.f));
-				if (TankKind == 1) // scooped shroud with a dark vent
+				if (bLightE) {} // these have their own covers
+				else if (TankKind == 1) // scooped shroud with a dark vent
 				{
 					Box(B[EMRVisMat::Paint], TankC + FVector(8.f * Ks, Side * (Tw + 1.f), -5.f * Ks), Lean, FVector(11.f, 1.1f, 6.f) * Ks);
 					Box(B[EMRVisMat::Black], TankC + FVector(12.f * Ks, Side * (Tw + 2.2f * Ks), -5.f * Ks), Lean, FVector(5.f, 0.5f, 2.6f) * Ks);
@@ -1293,14 +1320,22 @@ namespace
 		{
 			// The face of each model: lamps, screens and plates differ.
 			const FVector Face = (bDirt || bTrials || bSupermoto ? UpperClamp + FVector(9.f, 0, -5.f) * Ks : LowerClamp + FVector(20.f, 0, 4.f) * Ks);
-			if (!bFaired)
+			if (!bFaired && !bRoad)
 			{
 				if (FaceKind == 1) for (const float Side : { -1.f, 1.f }) { Tube(St[EMRVisMat::Black], Sv(Face + FVector(-4.f, Side * 5.f, 0) * Ks), Sv(Face + FVector(1.f, Side * 5.f, 0) * Ks), 3.4f * Ks, 3.8f * Ks, 16, true); Disc(St[EMRVisMat::Lens], Sv(Face + FVector(1.3f, Side * 5.f, 0) * Ks), FVector(1, 0, 0), 0.f, 3.1f * Ks, 0.4f, 16); }
 				if (FaceKind == 2) { Box(St[EMRVisMat::Black], Sv(Face), FQuat::Identity, FVector(2.f, 9.f, 2.2f) * Ks); Box(St[EMRVisMat::Lens], Sv(Face + FVector(2.f, 0, 0) * Ks), FQuat::Identity, FVector(0.3f, 8.2f, 1.2f) * Ks); }
 				if (FaceKind == 3) for (const float Side : { -1.f, 1.f }) Bar(St[EMRVisMat::Paint], Sv(Face + FVector(1.f, 0, -6.f) * Ks), Sv(Face + FVector(-2.f, Side * 9.f, 7.f) * Ks), 1.6f * Ks, 4.f * Ks, FVector(1, 0, 0));
+				if (FaceKind == 5) { Ellipsoid(St[EMRVisMat::Black], Sv(Face + FVector(-2.f, 0, 1.f) * Ks), FVector(3.5f, 7.f, 4.5f) * Ks, FQuat::Identity, 18, 8); Ellipsoid(St[EMRVisMat::Lens], Sv(Face + FVector(0.4f, 0, 1.f) * Ks), FVector(1.8f, 5.4f, 3.f) * Ks, FQuat::Identity, 16, 8); } // one oval lamp
+				if (FaceKind == 6) { Tube(St[EMRVisMat::Black], Sv(Face + FVector(-5.f, 0, -8.f) * Ks), Sv(Face + FVector(1.f, 0, -8.f) * Ks), 3.6f * Ks, 4.4f * Ks, 18, true); Disc(St[EMRVisMat::Lens], Sv(Face + FVector(1.3f, 0, -8.f) * Ks), FVector(1, 0, 0), 0.f, 3.7f * Ks, 0.4f, 18); } // small and low
+				if (FaceKind == 7) // big round lamp in a painted mask
+				{
+					Ellipsoid(St[EMRVisMat::Paint], Sv(Face + FVector(-4.f, 0, 1.f) * Ks), FVector(5.f, 11.f, 12.f) * Ks, FQuat::Identity, 20, 10);
+					Disc(St[EMRVisMat::Black], Sv(Face + FVector(0.8f, 0, 1.f) * Ks), FVector(1, 0, 0), 5.2f * Ks, 6.4f * Ks, 1.2f, 24);
+					Disc(St[EMRVisMat::Lens], Sv(Face + FVector(1.f, 0, 1.f) * Ks), FVector(1, 0, 0), 0.f, 5.2f * Ks, 0.8f, 24);
+				}
 				if (FaceKind == 4) Ellipsoid(St[EMRVisMat::Black], Sv(Face + FVector(-3.f, 0, 12.f) * Ks), FVector(1.2f, 10.f, 8.f) * Ks, FQuat(FVector::RightVector, Rad(-32.f)), 18, 8); // fly screen
 			}
-			else if (FaceKind)
+			else if (bFaired && FaceKind)
 				for (const float Side : { -1.f, 1.f }) // winglets and lamp brows on faired bikes
 				{
 					const FVector Root = UpperClamp + FVector(20.f, Side * 17.f, -12.f - 3.f * FaceKind) * Ks;
@@ -1315,8 +1350,27 @@ namespace
 		if (!bDirt && !bTrials && !bFaired)
 		{
 			const FVector Lamp = LowerClamp + FVector(12.f, 0, 4.f) * Ks;
-			Ellipsoid(St[bRetro || bCruiser ? EMRVisMat::Chrome : EMRVisMat::Black], Sv(Lamp), FVector(8.f, 9.f, 9.f) * Ks, FQuat::Identity, 18, 10);
-			Disc(St[EMRVisMat::Lens], Sv(Lamp + FVector(7.f, 0, 0) * Ks), FVector(1, 0, 0), 0.f, 7.f * Ks, 0.6f, 24);
+			auto Row = [&](float X, float Z, float W, float H) { return FSlice{ Sv(Lamp + FVector(X, 0, Z) * Ks), W * Ks, H * Ks }; };
+			if (bRoad && Road == 0) // sharp mask with a lamp under a brow
+			{
+				Loft(St[EMRVisMat::Paint], { Row(-7.f, 4.f, 9.f, 6.f), Row(0.f, 3.f, 10.f, 7.f), Row(6.f, 1.f, 7.f, 4.5f), Row(9.f, -1.f, 3.f, 2.f) }, 0.55f, 20);
+				for (const float Side : { -1.f, 1.f }) Box(St[EMRVisMat::Lens], Sv(Lamp + FVector(6.6f, Side * 4.f, 0.f) * Ks), FQuat(FRotator(-20.f, Side * 28.f, 0)), FVector(1.f, 3.f, 1.f) * Ks);
+				Tube(St[EMRVisMat::Black], Sv(Lamp + FVector(3.f, 0, -6.f) * Ks), Sv(Lamp + FVector(7.f, 0, -6.f) * Ks), 3.f * Ks, 3.4f * Ks, 18, true);
+				Disc(St[EMRVisMat::Lens], Sv(Lamp + FVector(7.3f, 0, -6.f) * Ks), FVector(1, 0, 0), 0.f, 2.8f * Ks, 0.4f, 18);
+			}
+			else if (bRoad && Road == 2) // tall screen, twin lamps and a beak
+			{
+				Loft(St[EMRVisMat::Black], { Row(-5.f, 1.f, 11.f, 7.f), Row(3.f, 0.f, 11.f, 7.f), Row(7.f, -1.f, 8.f, 4.f) }, 0.6f, 20);
+				for (const float Side : { -1.f, 1.f }) Disc(St[EMRVisMat::Lens], Sv(Lamp + FVector(7.f, Side * 5.f, 0) * Ks), FVector(1, 0, 0), 0.f, 3.6f * Ks, 0.6f, 20);
+				const FVector Beak[3] = { Sv(Lamp + FVector(-6.f, 0, -8.f) * Ks), Sv(Lamp + FVector(14.f, 0, -4.f) * Ks), Sv(Lamp + FVector(32.f, 0, -16.f) * Ks) };
+				CurvedGuard(St[EMRVisMat::Paint], Beak, 15.f * Ks, 7.f * Ks, 1.5f);
+				Box(St[EMRVisMat::Black], Sv(Lamp + FVector(-3.f, 0, 20.f) * Ks), FQuat(FVector::RightVector, Rad(-24.f)), FVector(0.4f, 9.f, 13.f) * Ks);
+			}
+			else
+			{
+				Ellipsoid(St[bRetro || bCruiser || bRoad ? EMRVisMat::Chrome : EMRVisMat::Black], Sv(Lamp), (bRoad ? FVector(6.f, 7.4f, 7.4f) : FVector(8.f, 9.f, 9.f)) * Ks, FQuat::Identity, 20, 10);
+				Disc(St[EMRVisMat::Lens], Sv(Lamp + FVector(bRoad ? 5.f : 7.f, 0, 0) * Ks), FVector(1, 0, 0), 0.f, (bRoad ? 5.8f : 7.f) * Ks, 0.6f, 24);
+			}
 			Box(St[EMRVisMat::Black], Sv(UpperClamp + D * 5.f + FVector(2.f, 0, 2.f)), FQuat(FVector::RightVector, Rad(-25.f)), FVector(3.f, 9.f, 6.f) * Ks); // clocks
 			V.FrontLight = Lamp + FVector(8.f, 0, 0);
 			V.bHasFrontLight = true;
@@ -1326,7 +1380,9 @@ namespace
 			Box(St[EMRVisMat::Paint], Sv(UpperClamp + FVector(6.f, 0, -2.f) * Ks), FQuat(FVector::RightVector, Rad(-(90.f - Rake) + 90.f - 20.f)), FVector(1.f, 12.f, 11.f) * Ks); // number plate
 			{
 				FPanelScope Panel(St,MRSim::EPanel::FrontGuard,Sv(LowerClamp+FVector(0,0,-3)*Ks),FRotator(-13,-7,0));
-				Bar(St[EMRVisMat::Paint], Sv(LowerClamp + FVector(0, 0, -3.f) * Ks), Sv(LowerClamp + FVector(38.f, 0, -14.f) * Ks), 16.f * Ks, 0.8f, FVector(0, 0, 1)); // high fender
+				const float Reach = Style.Vary(6, 34.f, 42.f);
+				const FVector Fender[3] = { Sv(LowerClamp + FVector(-9.f, 0, -4.f) * Ks), Sv(LowerClamp + FVector(18.f, 0, -1.f) * Ks), Sv(LowerClamp + FVector(Reach, 0, -13.f) * Ks) };
+				CurvedGuard(St[EMRVisMat::Paint], Fender, Style.Vary(7, 13.f, 17.f) * Ks, Style.Vary(8, 7.f, 12.f) * Ks, 1.5f); // high fender
 			}
 		}
 		else
@@ -1373,112 +1429,6 @@ namespace
 		V.FootHalfWidth = 15.f * Ks;
 		V.Seat = bTrials ? FVector(L * 0.4f, 0, SeatZ + 26.f) : FVector(L * (bDirt ? 0.46f : bCruiser ? 0.3f : 0.37f), 0, SeatZ + 3.f * Ks);
 		V.Head = V.Seat + (bFaired ? FVector(26.f, 0, 52.f) : bCruiser ? FVector(-2.f, 0, 74.f) : FVector(12.f, 0, 70.f)) * FMath::Max(Ks, 0.8f);
-	}
-
-	// ------------------------------------------------------------------ e-scooters
-	void BuildScooter(FMRVehicleVisual& V, const MRSim::FVehicleParams& P, const FString& Id)
-	{
-		const float L = P.Wheelbase * 100.f, RF = P.WheelRadiusFront * 100.f, RR = P.WheelRadiusRear * 100.f;
-		const bool bOff = Has(Id, TEXT("offroad")) || P.Tyre == ETyre::Knobbly;
-		const bool bSprung = P.Front.Travel > 0.025f;
-		const bool bDual = Has(Id, TEXT("dual")) || bOff;
-		const float DeckZ = RR + (bSprung ? 9.f : 6.f);
-		const float DeckW = bOff ? 22.f : bDual ? 20.f : 16.f;
-		const FVector RearAxle(0, 0, RR), FrontAxle(L, 0, RF);
-		const float HA = bOff ? 72.f : 76.f;
-		const FVector D(-FMath::Cos(Rad(HA)), 0, FMath::Sin(Rad(HA)));
-		const float X0 = RR * 0.9f, X1 = L * 0.74f;
-		FStyle Style(Id);
-		const int32 DeckKind = Style.Pick(4), StemKind = Style.Pick(4), WheelKind = Style.Pick(3), TrimKind = Style.Pick(3);
-
-		FMRPartMesh& B = V.Body;
-		Box(B[EMRVisMat::Paint], FVector((X0 + X1) * 0.5f, 0, DeckZ - 2.5f), FQuat::Identity, FVector((X1 - X0) * 0.5f, DeckW * 0.5f, 2.5f)); // deck shell
-		Box(B[EMRVisMat::Rubber], FVector((X0 + X1) * 0.5f, 0, DeckZ + 0.15f), FQuat::Identity, FVector((X1 - X0) * 0.5f - 1.f, DeckW * 0.5f - 1.f, 0.2f)); // grip tape
-		for (const float Side : { -1.f, 1.f })
-		{
-			const FVector E0(X0 + 3.f, Side * (DeckW * 0.5f + 0.2f), DeckZ - 2.2f), E1(X1 - 3.f, Side * (DeckW * 0.5f + 0.2f), DeckZ - 2.2f);
-			if (DeckKind == 1) Bar(B[EMRVisMat::Lens], E0, E1, 0.5f, 0.7f);                                       // lit edge
-			if (DeckKind == 2) Tube(B[EMRVisMat::Alloy], E0, E1, 1.1f, 1.1f, 10, true);                           // tube rails
-			if (DeckKind == 3) for (int32 k = 0; k < 7; ++k) Box(B[EMRVisMat::Black], FMath::Lerp(E0, E1, (k + 0.5f) / 7.f), FQuat::Identity, FVector(1.4f, 0.4f, 1.7f)); // cooling slots
-			for (int32 k = 0; k < 4; ++k) Tube(B[EMRVisMat::Chrome], FMath::Lerp(E0, E1, k / 3.f) + FVector(0, -Side * 2.f, 2.2f), FMath::Lerp(E0, E1, k / 3.f) + FVector(0, -Side * 2.f, 2.7f), 0.45f, 0.45f, 6, true);
-			if (TrimKind) Box(B[EMRVisMat::Amber], RearAxle + FVector(-RR * 0.7f, Side * DeckW * (TrimKind == 1 ? 0.28f : 0.36f), RR * 0.9f), FQuat::Identity, FVector(0.8f, 1.2f, 0.8f)); // indicators
-		}
-		for (const float Side : { -1.f, 1.f })
-			Bar(B[EMRVisMat::Black], FVector(X0, Side * (DeckW * 0.5f - 1.f), DeckZ - 2.f), RearAxle + AxisY * (Side * 5.f), 2.f, 3.f); // rear fork
-		ArcStrip(B[EMRVisMat::Black], RearAxle, RR + 2.4f, DeckW * 0.6f, Rad(35.f), Rad(175.f), 18, 0.6f);
-		Box(B[EMRVisMat::RedLens], RearAxle + FVector(-RR - 2.f, 0, RR * 0.6f), FQuat::Identity, FVector(0.8f, 3.f, 1.f));
-		const FVector Crown = FrontAxle + D * (RF + 9.f);
-		const FVector Neck = Crown + D * 8.f;
-		Bar(B[EMRVisMat::Paint], FVector(X1 - 4.f, 0, DeckZ - 2.f), Neck - D * 3.f, 7.f, 5.f, FVector(0, 0, 1));            // neck
-		Tube(B[EMRVisMat::Black], Neck - D * 4.f, Neck + D * 4.f, 2.4f, 2.4f, 14, true);                                    // head tube
-		if (bSprung)
-		{
-			for (const float Side : { -1.f, 1.f })
-				Helix(B[EMRVisMat::Gold], FVector(X0 + 2.f, Side * 4.f, DeckZ - 4.f), RearAxle + FVector(4.f, Side * 4.f, 3.f), 1.4f, 0.3f, 6.f);
-		}
-
-		const FVector SteerOff(L, 0, 0);
-		auto Sv = [&](const FVector& X) { return X - SteerOff; };
-		auto Lv = [&](const FVector& X) { return X - FrontAxle; };
-		FMRPartMesh& St = V.Steer;
-		FMRPartMesh& Lw = V.FrontLowers;
-		const float StemTopZ = 108.f;
-		const float StemLen = (StemTopZ - Neck.Z) / D.Z;
-		const FVector StemTop = Neck + D * StemLen;
-		if (StemKind == 1) for (const float Side : { -1.f, 1.f }) Tube(St[EMRVisMat::Paint], Sv(Crown + AxisY * (Side * 2.2f)), Sv(StemTop + AxisY * (Side * 2.2f)), 1.3f, 1.2f, 12, true); // twin stem
-		else if (StemKind == 2) Bar(St[EMRVisMat::Paint], Sv(Crown), Sv(StemTop), 3.4f, 4.6f, FVector(1, 0, 0));       // square section
-		else Tube(St[EMRVisMat::Paint], Sv(Crown), Sv(StemTop), 2.f, 1.8f, 14, true);                                      // stem
-		if (StemKind == 3) { Tube(St[EMRVisMat::Black], Sv(FMath::Lerp(Neck, StemTop, 0.3f)), Sv(FMath::Lerp(Neck, StemTop, 0.72f)), 3.6f, 3.6f, 16, true); Tube(St[EMRVisMat::Alloy], Sv(FMath::Lerp(Neck, StemTop, 0.5f)), Sv(FMath::Lerp(Neck, StemTop, 0.52f)), 3.75f, 3.75f, 16, true); } // battery stem
-		PathTube(St[EMRVisMat::Black], { Sv(StemTop + FVector(1.f, 5.f, -1.f)), Sv(FMath::Lerp(StemTop, Neck, 0.3f) + FVector(4.f, 2.5f, 0)), Sv(Neck + D * 5.f + FVector(3.f, 1.f, 0)) }, 0.35f, 6, false); // cable
-		Box(St[EMRVisMat::Black], Sv(Neck + D * 6.f + FVector(2.f, 0, 0)), FQuat::Identity, FVector(3.f, 3.f, 4.f)); // fold latch
-		Bar(St[EMRVisMat::Black], Sv(Crown - AxisY * 6.f), Sv(Crown + AxisY * 6.f), 3.f, 3.f, D);
-		for (const float Side : { -1.f, 1.f })
-		{
-			Tube(St[EMRVisMat::Black], Sv(Crown + AxisY * (Side * 5.f)), Sv(Crown - D * 6.f + AxisY * (Side * 5.f)), 1.3f, 1.3f, 10, true);
-			Tube(Lw[EMRVisMat::Black], Lv(FrontAxle + AxisY * (Side * 5.f)), Lv(FrontAxle + D * (RF + 2.f) + AxisY * (Side * 5.f)), 1.3f, 1.3f, 10, true);
-			if (bSprung) Helix(Lw[EMRVisMat::Gold], Lv(FrontAxle + D * 4.f + AxisY * (Side * 5.f)), Lv(FrontAxle + D * (RF + 2.f) + AxisY * (Side * 5.f)), 1.6f, 0.3f, 5.f);
-		}
-		const float H = bOff ? 31.f : 26.f;
-		PathTube(St[EMRVisMat::Black], { Sv(StemTop + FVector(0, -H, 0)), Sv(StemTop + FVector(0, H, 0)) }, 1.1f, 10, true);
-		for (const float Side : { -1.f, 1.f })
-		{
-			Tube(St[EMRVisMat::Rubber], Sv(StemTop + FVector(0, Side * (H - 11.f), 0)), Sv(StemTop + FVector(0, Side * (H + 0.5f), 0)), 1.6f, 1.6f, 12, true);
-			Bar(St[EMRVisMat::Alloy], Sv(StemTop + FVector(0, Side * (H - 12.f), 0.5f)), Sv(StemTop + FVector(5.f, Side * (H - 4.f), -1.f)), 0.8f, 1.2f);
-		}
-		Box(St[EMRVisMat::Black], Sv(StemTop + FVector(1.f, 0, 2.f)), FQuat(FVector::RightVector, Rad(-20.f)), FVector(4.f, 4.f, 1.2f)); // display
-		Box(St[EMRVisMat::Black], Sv(StemTop + FVector(0, H - 13.f, -1.f)), FQuat::Identity, FVector(1.5f, 1.5f, 1.5f));                 // throttle
-		V.FrontLight = FMath::Lerp(Crown, StemTop, 0.55f) + FVector(2.5f, 0, 0);
-		V.bHasFrontLight = true;
-		Ellipsoid(St[EMRVisMat::Black], Sv(V.FrontLight), FVector(2.f, 3.5f, 2.f), FQuat::Identity, 12, 6);
-		Disc(St[EMRVisMat::Lens], Sv(V.FrontLight + FVector(1.8f, 0, 0)), FVector(1, 0, 0), 0.f, 1.8f, 0.4f, 16);
-		ArcStrip(Lw[EMRVisMat::Black], FVector::ZeroVector, RF + 2.4f, DeckW * 0.55f, Rad(40.f), Rad(140.f), 14, 0.6f);
-
-		FWheelSpec W;
-		W.TyreW = (bOff ? 9.f : 5.5f) * FMath::Max(RR / 12.5f, 0.8f);
-		W.TyreH = W.TyreW * 0.95f;
-		W.Knobs = bOff ? 1 : 0;
-		W.Spokes = 0;
-		W.CastArms = 5 + WheelKind * 2;
-		W.RimDepth = 1.5f + 0.4f * WheelKind;
-		W.bRimBlack = WheelKind != 1;
-		W.HubR = 2.5f;
-		W.HubHalf = 3.5f;
-		W.RotorR = bDual || bOff ? 6.5f : 0.f;
-		FWheelSpec Wf = W, Wr = W;
-		Wf.R = RF; Wr.R = RR;
-		Wf.HubMotorR = RF * 0.48f;
-		if (bDual) Wr.HubMotorR = RR * 0.48f;
-		else Wr.RotorR = 5.5f;
-		BuildWheel(V.FrontWheel, Wf);
-		BuildWheel(V.RearWheel, Wr);
-
-		V.Bars = StemTop;
-		V.BarHalfWidth = H - 6.f;
-		V.Foot = FVector(L * 0.42f, 0, DeckZ + 3.f);
-		V.FootHalfWidth = FMath::Min(DeckW * 0.5f - 4.f, 7.f);
-		V.bStanding = true;
-		V.Seat = FVector(L * 0.4f, 0, DeckZ + 95.f);
-		V.Head = FVector(L * 0.5f, 0, DeckZ + 158.f);
 	}
 }
 

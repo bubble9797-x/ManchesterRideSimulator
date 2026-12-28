@@ -1,6 +1,7 @@
 // Editor only: -ShotTour=<file> visits many places in one launch and saves a picture of each, then quits.
 // Lines: name,lat,lon,heightM,compassYaw,pitch[,clear]. With "ride" as the height the camera is the player's own behind the bike,
-// and an eighth word "foot" gets off first. Use a disposable -UserDir.
+// and an eighth word "foot" gets off first. With "side" as the height the camera stands beside the rider: an eighth word
+// "walk", "sprint" or "jump" is done on foot, and "bike:<id>:<kit 0-4>" shows that vehicle. Use a disposable -UserDir.
 #include "Core/MRPlayerController.h"
 
 #if WITH_EDITOR
@@ -8,6 +9,7 @@
 #include "Camera/CameraComponent.h"
 #include "GeoProjection.h"
 #include "Misc/FileHelper.h"
+#include "Sim/Tuning.h"
 #include "UnrealClient.h"
 #include "Vehicles/MRRideVehicle.h"
 #include "World/MRGeoWorld.h"
@@ -17,7 +19,9 @@
 bool AMRPlayerController::TickShotTour()
 {
 	static TArray<FString> Stops;
-	static int32 At = -1, Wait = 0, BlastAt = -1;
+	static int32 At = -1, Wait = 0, BlastAt = -1, SideWay = 0;
+	static bool bSideBike = false;
+	static TWeakObjectPtr<ACameraActor> SideCam;
 	static bool bTour = [&]()
 	{
 		FString File;
@@ -29,6 +33,13 @@ bool AMRPlayerController::TickShotTour()
 	if (!V || !Geo || GetWorld()->GetTimeSeconds() < 3.f) return true;
 	if (Wait > 0)
 	{
+		if (SideCam.IsValid() && GetViewTarget() == SideCam.Get())
+		{
+			const FVector Right = V->GetActorRightVector(), Look = V->GetActorLocation() + FVector(0, 0, bSideBike ? -8.f : 25.f);
+			SideCam->SetActorLocationAndRotation(Look + Right * (bSideBike ? 270.f : 420.f) + FVector(0, 0, 45), (-Right * (bSideBike ? 270.f : 420.f) - FVector(0, 0, 45)).Rotation());
+			V->WalkShow = Wait < 60 ? SideWay : 0; // 60 frames of it before the picture; a jump starts just before
+			if (SideWay == 3) V->WalkShow = Wait > 16 && Wait < 60 ? 2 : Wait <= 16 ? 3 : 0;
+		}
 		if (--Wait == BlastAt) V->SelfDestruct();
 		if (Wait == 4)
 		{
@@ -54,7 +65,25 @@ bool AMRPlayerController::TickShotTour()
 	float Ground = 0;
 	AMRGeoWorld::GetGroundHeight(X, Y, Ground);
 	V->SetActorLocationAndRotation(FVector(X, Y, Ground + (bRide ? 120.f : 60.f)), FRotator(0, Aim.Yaw, 0), false, nullptr, ETeleportType::TeleportPhysics);
-	if (bRide) SetViewTarget(V);
+	if (W[3] == TEXT("side") && W.Num() > 7)
+	{
+		TArray<FString> B; W[7].ParseIntoArray(B, TEXT(":"));
+		bSideBike = B[0] == TEXT("bike") && B.Num() > 1;
+		SideWay = B[0] == TEXT("walk") ? 1 : B[0] == TEXT("sprint") ? 2 : B[0] == TEXT("jump") ? 3 : 0;
+		if (bSideBike)
+		{
+			if (V->IsOnFoot()) V->ToggleOnFoot();
+			V->InitVehicle(FName(*B[1]), FLinearColor(.02f, .16f, .42f), FLinearColor(.03f, .05f, .2f), FLinearColor::White);
+			MRSim::FTune Tune;
+			Tune.Kit = B.Num() > 2 ? FCString::Atoi(*B[2]) : 0;
+			V->SetTune(int32(Tune.Code()));
+		}
+		if (!SideCam.IsValid()) SideCam = GetWorld()->SpawnActor<ACameraActor>();
+		SideCam->GetCameraComponent()->SetFieldOfView(bSideBike ? 48.f : 55.f);
+		SideCam->GetCameraComponent()->bConstrainAspectRatio = false;
+		SetViewTarget(SideCam.Get());
+	}
+	else if (bRide) SetViewTarget(V);
 	else
 	{
 		static TWeakObjectPtr<ACameraActor> Cam;
@@ -68,7 +97,7 @@ bool AMRPlayerController::TickShotTour()
 		SetViewTarget(Cam.Get());
 	}
 	Geo->SettleStreaming(45.0);
-	if (bRide && W.Num() > 7 && W[7] == TEXT("foot") && !V->IsOnFoot()) V->ToggleOnFoot();
+	if (W.Num() > 7 && ((bRide && W[7] == TEXT("foot")) || (W[3] == TEXT("side") && !bSideBike)) && !V->IsOnFoot()) V->ToggleOnFoot();
 	UE_LOG(LogTemp, Display, TEXT("Tour stop %d %s"), At, *W[0]);
 	Wait = At == 0 ? 240 : 90; // let exposure and shaders settle
 	BlastAt = W.Num() > 7 && W[7].StartsWith(TEXT("blast")) ? 4 + FCString::Atoi(*W[7].Mid(5)) : -1; // "blast20": blown up 20 frames before the picture

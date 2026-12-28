@@ -169,6 +169,7 @@ public:
 	FVector GetParkedLocation() const { return ParkedAt.GetLocation(); }
 #if WITH_DEV_AUTOMATION_TESTS
 	bool CheckWalking();
+	int32 WalkShow = 0; // pictures: 1 walk, 2 sprint, 3 sprint and jump
 #endif
 	bool IsOnFoot() const { return bOnFoot; }
 	/** Puts the rider on the ground at Where (Unreal cm), facing YawDeg, stopped. Used by the map's teleport-to-waypoint. */
