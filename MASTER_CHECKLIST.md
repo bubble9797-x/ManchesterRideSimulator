@@ -217,6 +217,9 @@ asked for the online part on 28 December 2026, which replaces the earlier "stric
 - [V] Candidate packaged, upgraded from 11 older installers, relay swap and rollback rehearsed: `PROGRESS.md`
 - [V] Released 28 December 2026 with the owner's approval; live offers checked from Build 3 up
 
+- [V] Build 18, multiplayer Drive By: released 28 December 2026 with the owner's approval; live offers checked from builds 1 to 17
+- [B] Build 18 between two PCs over the internet, and a signed-in rider on the live server: not tested
+
 Extra evidence words: **heroes**, **garage**, **models**, **park** = headless checks in `Tools/Test-OfflineOverhaul.ps1` or the
 `-RideCheck` park run; **three clients** = `Tools/server/test_friends.ps1` on a throwaway relay.
 

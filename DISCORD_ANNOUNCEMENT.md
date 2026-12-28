@@ -1,6 +1,6 @@
 # Discord announcement, Builds 15 to 18
 
-Not posted. Hold it until Build 18 is live. Each part fits in one Discord message.
+Not posted. Build 18 is live, so it is ready to post. Each part fits in one Discord message.
 
 ## Part 1
 

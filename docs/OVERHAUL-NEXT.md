@@ -7,7 +7,7 @@ Updated 28 December 2026. `MASTER_CHECKLIST.md` lists every requirement and its 
 1. **Apple Music**: sign in on the phone's web page with your own account, then check playback with the phone closed.
 2. **A real controller, headphones and a person riding**: sound balance, vibration and feel have not been judged by anyone.
 3. **Target PC**: run `Tools/Measure-Performance.ps1` on the Ryzen 5 5600G / RTX 3060.
-4. **Release**: Build 17 is live since 28 December 2026. The next one needs your approval. See `HANDOVER.md`.
+4. **Release**: Build 18 is live since 28 December 2026. The next one needs your approval. See `HANDOVER.md`.
 
 ## Known issues
 

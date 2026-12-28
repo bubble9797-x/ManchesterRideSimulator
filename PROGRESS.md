@@ -1,4 +1,4 @@
-# Build 18, not released
+# Build 18, released 28 December 2026
 
 Drive By between riders. Game source `d943cee6`. Files and hashes are in `HANDOVER.md`.
 
@@ -14,6 +14,15 @@ Drive By between riders. Game source `d943cee6`. Files and hashes are in `HANDOV
 | Two packaged games on relay 1.5.0 | Joined Drive By through the menus, went back to free roam, then became friends |
 
 The packaged game and the relay rehearsal failed once while both upgrade runs were using the disk, and passed when run alone.
+
+Live checks after the release at 15:09:
+
+| Check | Result |
+|---|---|
+| Checksum on `main` and `ride/windows-update` | both match the installer |
+| Live relay | offers Build 18 to builds 1 to 17; full Build 3 protocol download matched |
+| Public Playit address, from the hosting PC | right offer for builds 3, 4, 5, 6, 9, 15, 16 and 17 |
+| Accounts, identity, operators, bans, whitelist | unchanged, 8 accounts. Existing settings kept, `game-modes=true` added. About 4 seconds of downtime |
 
 Not tested: Drive By over a real internet connection or at speed between people, a physical controller, sound by ear, a signed-in rider on the live server, installers 7 and 8 (not on this PC).
 # Build 17, released 28 December 2026

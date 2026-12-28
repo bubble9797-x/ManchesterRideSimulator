@@ -1,5 +1,10 @@
 # Manchester Riding Simulator
 
+## Build 18
+
+Released 28 December 2026 (0.18.0, relay 1.5.0). Drive By between riders, on the main server or one you host, apart from free
+roam. See `CHANGELOG.md`.
+
 ## Build 17
 
 Released 28 December 2026 (0.17.0, relay 1.4.0).

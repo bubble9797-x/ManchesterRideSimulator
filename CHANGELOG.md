@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.18.0, Build 18 (not released)
+## 0.18.0, Build 18 (28 December 2026)
 
 - Drive By with other riders: a game type of its own on the Manchester server, apart from free roam. Everyone stays on the bike and plays for themselves, first to ten. Needs relay 1.5.0.
 - The server always has a place open for Drive By and one for Heroes & Villains, so neither needs a host. Riders can also host Drive By on their own server, with a password.
