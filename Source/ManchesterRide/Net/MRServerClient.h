@@ -25,6 +25,7 @@ enum class EMRServerState : uint8
 	LoggingIn,  // account check
 	Online,
 	Updating,   // downloading a newer game from the server
+	Returning,  // the connection dropped: trying again in a moment
 	Failed,     // see GetErrorText()
 };
 
@@ -129,7 +130,12 @@ public:
 
 	EMRServerState GetState() const { return State; }
 	bool IsOnline() const { return State == EMRServerState::Online; }
-	bool IsBusy() const { return State == EMRServerState::Connecting || State == EMRServerState::LoggingIn || State == EMRServerState::Updating; }
+	bool IsBusy() const { return State == EMRServerState::Connecting || State == EMRServerState::LoggingIn || State == EMRServerState::Updating || State == EMRServerState::Returning; }
+	/** The connection dropped and the game is on its way back to where you were. */
+	bool IsReturning() const { return Back.IsSet(); }
+#if WITH_EDITOR
+	void CutLink(bool bCut) { if (Link) Link->bCut = bCut; }
+#endif
 	FText GetStatusText() const { return StatusText; }
 	FText GetErrorText() const { return ErrorText; }
 	const TArray<FMRChatLine>& GetChat() const { return Chat; }
@@ -227,6 +233,8 @@ private:
 	void OnLinkUp();
 	void HandleMessage(const std::vector<uint8_t>& M);
 	void Fail(const FText& Why);
+	void LoseLink(const FText& Why);
+	void TryAgain();
 	void ResetSession();
 	void AddChat(uint8 Kind, const FString& From, const FString& Text);
 	UMRSaveGame* Profile() const;
@@ -312,6 +320,20 @@ private:
 	TOptional<FSky> SkyBefore;         // your own weather, for when you come back
 	bool bRoomsReady = false, bJustMoved = false, bRoomSaidNo = false;
 	double RoomsAsked = 0.0;
+
+	// After a dropped connection. All of it is only ever in memory.
+	struct FBack
+	{
+		FMRRoom Room;      // the player server you were on; Id 0 is the main one
+		FString Password, Place;
+		int32 Tries = 0;
+		double At = 0.0;    // the next try
+		double Until = 0.0; // how long to keep looking for that server
+	};
+	TOptional<FBack> Back;
+	FString SessionUser, SessionToken;  // this session's login, also when it is not kept on the PC
+	FString RoomPassword, TriedPassword;
+	TOptional<FString> MyRoomPassword;  // of the server you opened, to open it again if the relay restarted
 	double OnlineSince = 0.0;
 
 	// voice

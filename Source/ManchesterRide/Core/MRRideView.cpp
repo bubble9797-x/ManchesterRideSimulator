@@ -196,4 +196,6 @@ void AMRHUD::DrawSessionInfo(AMRPlayerController* PC)
 		Word(GI->GetLastErrorText().ToString(), Mid, 76, 21, EWeight::Semibold, RideWarn, .5f, 900, 0, true);
 	else if (SC && SC->GetState() == EMRServerState::Failed && !SC->GetErrorText().IsEmpty())
 		Word(SC->GetErrorText().ToString().Left(150), Mid, 76, 21, EWeight::Semibold, RideWarn, .5f, 900, 0, true);
+	else if (SC && SC->IsReturning() && !SC->IsOnline())
+		Word(SC->GetStatusText().ToString().Left(150), Mid, 76, 21, EWeight::Semibold, RideWarn, .5f, 900, 0, true);
 }

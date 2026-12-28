@@ -8,6 +8,7 @@
 #include "Core/MRHUD.h"
 #include "Core/MRMenuArt.h"
 #include "Core/MRSaveGame.h"
+#include "Core/MRSaves.h"
 #include "Input/MRInputConfig.h"
 #include "Net/MRServerClient.h"
 #include "Vehicles/MRRideVehicle.h"
@@ -51,7 +52,7 @@ void AMRPlayerController::SetDuel(bool bOn)
 		if (DriveSave)
 		{
 			DriveSave->Tool = DriveTool; // the score stays on the server
-			UGameplayStatics::SaveGameToSlot(DriveSave, UMRDriveBySave::SlotName, 0);
+			MRSaves::Save(DriveSave, UMRDriveBySave::SlotName);
 		}
 		PutAwayGuns();
 		if (V) V->ClearPulse();

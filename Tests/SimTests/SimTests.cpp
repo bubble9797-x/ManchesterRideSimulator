@@ -1064,6 +1064,15 @@ int main(int Argc, char** Argv)
 		CHECK(Dual.TrafficLane(-1,true,false,lane) && lane==-150,"one way bypass");
 		CHECK(Street.TrafficLane(0,true,false,lane) && lane==Street.Offset(false),"unmarked street unchanged");
 		CHECK(FRoad{1}.Offset(false)==0 && FRoad{0}.Cruise(true)==720,"legacy road defaults");
+		// M60 as the map has it: three lanes, 15.25 m with its hard shoulder, 70 mph. Then a slip road of one lane and one of two.
+		const FRoad M60{1u|(3u<<3)|(8u<<8)|(153u<<16)|(70u<<24)}, Slip{1u|(1u<<3)|(8u<<8)|(70u<<16)}, Slip2{1u|(2u<<3)|(8u<<8)|(70u<<16)};
+		CHECK(M60.Motorway() && Slip.Motorway() && !Dual.Motorway() && !M60.Sunk() && FRoad{M60.Flags|(1u<<31)}.Sunk(),"motorway and underpass flags");
+		CHECK(M60.Cruise(false)==2700 && M60.Cruise(true)==2350 && Slip.Cruise(false)==1500 && FRoad{M60.Flags|(1u<<31)}.Cruise(false)==2700,"motorway speeds");
+		CHECK(M60.MotorwayLane(0)>M60.MotorwayLane(1) && M60.MotorwayLane(1)>M60.MotorwayLane(2),"the slow lane is on the left");
+		CHECK(M60.MotorwayLane(0)==365 && M60.MotorwayLane(1)==0 && M60.MotorwayLane(2)==-365 && M60.MotorwayLane(0)+182+200<M60.Width()*.5f,"in the middle of the carriageway, clear of its edge");
+		CHECK(Slip.MotorwayLane(0)==0 && Slip2.MotorwayLane(0)==175 && Slip2.MotorwayLane(1)==-175,"slip road lanes fit the road");
+		CHECK(M60.MotorwayLane(2)==M60.MotorwayLane(5) && Slip.MotorwayLane(0)==Slip.MotorwayLane(2),"no lane that is not there");
+		CHECK(M60.Rank()<Slip.Rank() && Slip.Rank()<=FRoad{0}.Rank(),"slip roads give way to the motorway");
 		const FApproach Enter{1,2,520,1}, Circle{1,0,850,2}, Equal{1,2,520,2}, Remote{3,0,50,3};
 		CHECK(Enter.YieldsTo(Circle) && !Circle.YieldsTo(Enter),"give way to circulating traffic");
 		CHECK(Equal.YieldsTo(Enter) && !Enter.YieldsTo(Equal),"stable merge order");

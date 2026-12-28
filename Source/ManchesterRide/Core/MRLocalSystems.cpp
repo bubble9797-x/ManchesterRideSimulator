@@ -13,6 +13,7 @@
 #include "World/MRWorldEnvironment.h"
 #include "World/MRGeoWorld.h"
 #include "World/MRRouter.h"
+#include "Sim/TrafficRules.h"
 #include "World/MRServiceStops.h"
 #include "World/MRLandmarks.h"
 #include "World/MRSignals.h"
@@ -852,6 +853,286 @@ void AMRPlayerController::CheckCityTraffic()
 	}
 #if WITH_EDITOR
 	if (TickShotTour()) return;
+	if (FParse::Param(FCommandLine::Get(),TEXT("MRSunkCheck")))
+	{
+		// Every cutting, underpass and tunnel in the road network: a rider-sized box goes through it both ways.
+		// -MRPart=0/3 does the first third. One cell at a time, so that the cells behind can go.
+		// With -MRRaised it is every road that climbs to a bridge instead, and -MREvery=5 looks in every fifth cell only.
+		FString Part;
+		static int32 Mine=0,Of=1;
+		static TMap<FIntPoint,TArray<int32>> Places; // by cell
+		static TArray<FIntPoint> Keys;
+		static TArray<uint8> Ways; // roads per node: where one stops, a wall may stand
+		static int32 Edges=0,Blocked=0,Unsettled=0,NoFloor=0,Next=-1,Cells=0;
+		static double Metres=0,Start=0;
+		static TSet<FIntPoint> Seen;
+		if (Next<0 && FParse::Value(FCommandLine::Get(),TEXT("MRPart="),Part)) { FString A,B; if (Part.Split(TEXT("/"),&A,&B)) { Mine=FCString::Atoi(*A); Of=FMath::Max(1,FCString::Atoi(*B)); } }
+		const auto G=FMRRouteGraph::Get();
+		auto* V=GetVehicle();
+		if (!G || !V) return;
+		if (Next<0) Ways.SetNumZeroed(G->Nodes.Num());
+		if (Next<0) for (const auto& E:G->Edges) { if (Ways[E.A]<9) ++Ways[E.A]; if (Ways[E.B]<9) ++Ways[E.B]; }
+		static const bool bRaised=FParse::Param(FCommandLine::Get(),TEXT("MRRaised"));
+		if (Next<0) for (int32 e=0;e<G->Edges.Num();++e)
+			if (bRaised ? !MRCity::FRoad{G->Edges[e].Flags}.Sunk() && (G->DeckZ.Contains(G->Edges[e].First) || G->DeckZ.Contains(G->Edges[e].First+G->Edges[e].Num-1)) : MRCity::FRoad{G->Edges[e].Flags}.Sunk())
+			{
+				const FVector2f M=G->Points[G->Edges[e].First];
+				Places.FindOrAdd(FIntPoint(FMath::FloorToInt32(M.X/25600),FMath::FloorToInt32(M.Y/25600))).Add(e);
+			}
+		if (Next<0)
+		{
+			Places.GetKeys(Keys);
+			Keys.Sort([](const FIntPoint& A,const FIntPoint& B){ return A.X==B.X?A.Y<B.Y:A.X<B.X; });
+			// -MRCells=3_0,-1_-3 looks at those cells only.
+			if (FString Only; FParse::Value(FCommandLine::Get(),TEXT("MRCells="),Only,false))
+			{
+				TArray<FString> Names;
+				Only.ParseIntoArray(Names,TEXT(","));
+				Keys.RemoveAll([&](const FIntPoint& C){ return !Names.Contains(FString::Printf(TEXT("%d_%d"),C.X,C.Y)); });
+			}
+			if (int32 Every=1; FParse::Value(FCommandLine::Get(),TEXT("MREvery="),Every) && Every>1)
+			{
+				int32 K=0,Offset=0;
+				FParse::Value(FCommandLine::Get(),TEXT("MROffset="),Offset); Keys.RemoveAll([&](const FIntPoint&){ return K++%Every!=Offset; });
+			}
+			// Each process takes one stretch of the county, not every third cell: neighbours share what is loaded.
+			Next=Keys.Num()*Mine/Of; Cells=Keys.Num()*(Mine+1)/Of-Next; Mine=Next+Cells;
+			Start=FPlatformTime::Seconds();
+		}
+		if (Next<Mine)
+		{
+			static bool bThere=false;
+			const auto& List=Places[Keys[Next]];
+			if (!bThere) { V->TeleportRider(FVector2D(G->Points[G->Edges[List[0]].First]),0); bThere=true; return; }
+			bThere=false; ++Next;
+			if (Next%4==0) CollectGarbage(GARBAGE_COLLECTION_KEEPFLAGS);
+			if (!Geo->SettleStreaming(60)) { ++Unsettled; return; }
+			for (const int32 e:List)
+			{
+				const auto& E=G->Edges[e];
+				++Edges;
+				const float Half=MRCity::FRoad{E.Flags}.Width()*.5f, Side=FMath::Max(0.f,FMath::Min(150.f,Half-130.f));
+				for (int32 i=0;i+1<E.Num;++i)
+				{
+					const float* Z0=G->DeckZ.Find(E.First+i); const float* Z1=G->DeckZ.Find(E.First+i+1);
+					if (!Z0 || !Z1) continue;
+					const FVector A(FVector2D(G->Points[E.First+i]),*Z0),B(FVector2D(G->Points[E.First+i+1]),*Z1);
+					const FVector Dir=(B-A).GetSafeNormal2D(), Left(Dir.Y,-Dir.X,0);
+					Metres+=FVector::Dist(A,B)/100;
+					for (const float Lane:{-Side,Side})
+					{
+						if (Lane==Side && Side==0) break;
+						for (const bool Back:{false,true})
+						{
+							const double Stop0=i==0 && Ways[E.A]<2?100:0,Stop1=i+2==E.Num && Ways[E.B]<2?100:0;
+							if (Stop0+Stop1>0 && FVector::Dist2D(A,B)<Stop0+Stop1+20) continue;
+							const FVector A1=A+(B-A).GetSafeNormal()*Stop0,B1=B-(B-A).GetSafeNormal()*Stop1;
+								const FVector From=(Back?B1:A1)+Left*Lane,To=(Back?A1:B1)+Left*Lane;
+								auto Group=[](const FHitResult& H)
+								{
+									if (H.GetComponent()) for (const FName& Tag:H.GetComponent()->ComponentTags) if (Tag.GetComparisonIndex()==FName(TEXT("MRGroup")).GetComparisonIndex()) return FString::FromInt(Tag.GetNumber()-1);
+									return FString();
+								};
+								auto Stops=[](const FHitResult& H){ return H.GetComponent() && H.GetComponent()->GetCollisionResponseToChannel(ECC_Pawn)==ECR_Block; };
+								auto Report=[&](const FVector& At,const FHitResult& H,double Up)
+								{
+									const FIntPoint Cell(FMath::FloorToInt32(At.X/300),FMath::FloorToInt32(At.Y/300));
+									if (Seen.Contains(Cell)) return;
+									Seen.Add(Cell); ++Blocked;
+									if (Blocked<=400) UE_LOG(LogTemp,Display,TEXT("Sunk: blocked at (%.0f, %.0f) %s, kind %u, group %s, %.0f cm up, normal %.2f %.2f %.2f%s"),At.X,At.Y,Back?TEXT("backwards"):TEXT("forwards"),MRCity::FRoad{E.Flags}.Kind(),*Group(H),Up,H.ImpactNormal.X,H.ImpactNormal.Y,H.ImpactNormal.Z,H.bStartPenetrating?TEXT(" (inside it)"):TEXT(""));
+								};
+								// What a wheel stands on: the highest surface not above Top. It is a ball, as a line would fall through the hair between two pieces of road.
+								auto Road=[&](const FVector& On,double Top,FHitResult& Out)
+								{
+									TArray<FHitResult> Hits;
+									GetWorld()->SweepMultiByObjectType(Hits,FVector(On.X,On.Y,Top+12),FVector(On.X,On.Y,Top-300),FQuat::Identity,FCollisionObjectQueryParams(ECC_WorldStatic),FCollisionShape::MakeSphere(12),FCollisionQueryParams(NAME_None,false,V));
+									for (const auto& H:Hits) if (Stops(H) && !H.bStartPenetrating) { Out=H; return true; }
+									return false;
+								};
+								// Along the surface itself, half a metre at a time: no step over 35 cm, and nothing in the way of the rider above it.
+								const int32 Steps=FMath::Max(1,FMath::CeilToInt32(FVector::Dist2D(From,To)/50));
+								double Z=From.Z;
+								bool bOn=false;
+								for (int32 k=0;k<=Steps;++k)
+								{
+									const FVector Here=FMath::Lerp(From,To,double(k)/Steps),Q=FMath::Lerp(From,To,double(FMath::Max(0,k-1))/Steps);
+									FHitResult Floor;
+									if (!Road(Here,bOn?Z+60:Here.Z+110,Floor))
+									{
+										if (bOn || k==0) { ++NoFloor; if (NoFloor<=20) UE_LOG(LogTemp,Display,TEXT("Sunk: no road surface at (%.0f, %.0f), kind %u"),Here.X,Here.Y,MRCity::FRoad{E.Flags}.Kind()); }
+										bOn=false;
+										continue;
+									}
+									const double Now=Floor.ImpactPoint.Z,Was=bOn?Z:Now;
+									if (Now-Was>35) Report(Here,Floor,Now-Was);
+									TArray<FHitResult> Hits;
+									GetWorld()->SweepMultiByObjectType(Hits,FVector(Q.X,Q.Y,Was+110),FVector(Here.X,Here.Y,Now+110+(k?0:1)),Dir.ToOrientationQuat(),FCollisionObjectQueryParams(ECC_WorldStatic),FCollisionShape::MakeBox(FVector(40,28,50)),FCollisionQueryParams(NAME_None,false,V));
+									for (const auto& H:Hits)
+									{
+										if (!Stops(H) || (!H.bStartPenetrating && FMath::Abs(H.ImpactNormal.Z)>.65)) continue;
+										const FVector At=H.bStartPenetrating?Here:H.ImpactPoint;
+										Report(At,H,H.bStartPenetrating?110:At.Z-Now);
+									}
+									Z=Now; bOn=true;
+								}
+						}
+					}
+				}
+			}
+			return;
+		}
+		CheckPhase=-1;
+		UE_LOG(LogTemp,Display,TEXT("Sunk: %d roads, %.0f m in %d cells, %d blocked spots, %d without a surface, %d cells not loaded, %.0f s"),Edges,Metres,Cells,Blocked,NoFloor,Unsettled,FPlatformTime::Seconds()-Start);
+		auto Check=[](bool Passed,const TCHAR* Test)
+		{
+			if(Passed) { UE_LOG(LogTemp,Display,TEXT("CityCheck PASS %s"),Test); }
+			else { UE_LOG(LogTemp,Error,TEXT("CityCheck FAIL %s"),Test); }
+		};
+		Check(((Edges>50 && Metres>1000) || FCString::Strifind(FCommandLine::Get(),TEXT("MRCells="))) && Edges && !Unsettled,TEXT("sunk roads looked at"));
+		Check(!Blocked,bRaised?TEXT("nothing stands in the way on a raised road"):TEXT("nothing stands in the way in an underpass"));
+		Check(!NoFloor,TEXT("a road surface all the way through"));
+		FPlatformMisc::RequestExit(false);
+		return;
+	}
+	if (FParse::Param(FCommandLine::Get(),TEXT("MRUnderpassCheck")))
+	{
+		// Rides the sat-nav route from -StartLatLon to -Waypoint, which leads under a street.
+		static double Began=-1,Deepest=0,Furthest=0,HeldAt=0; static int32 Below=0,Crashes=0,Rescued=0,Resets=0; static bool bWasCrashed=false,bStayed=false;
+		static FVector Last=FVector::ZeroVector,RescueAt=FVector::ZeroVector; static TArray<FVector2f> Way; static float WayLen=0;
+		auto* V=GetVehicle();
+		const double Now=GetWorld()->GetTimeSeconds();
+		auto Finish=[&](const TCHAR* Why)
+		{
+			CheckPhase=-1;
+			UE_LOG(LogTemp,Display,TEXT("Underpass: %s after %.0f s, %.0f of %.0f m ridden, %.1f m below the street at most, %d looks below, %d crashes, %d jumps, ended at (%.0f, %.0f)"),Why,Now-Began,Furthest/100,WayLen/100,-Deepest/100,Below,Crashes,Resets,V->GetActorLocation().X,V->GetActorLocation().Y);
+			auto Check=[](bool Passed,const TCHAR* Test)
+			{
+				if(Passed) { UE_LOG(LogTemp,Display,TEXT("CityCheck PASS %s"),Test); }
+				else { UE_LOG(LogTemp,Error,TEXT("CityCheck FAIL %s"),Test); }
+			};
+			Check(WayLen>0 && Furthest>WayLen-3000,TEXT("rode in one end of the underpass and out of the other"));
+			Check(Deepest<-300 && Below>20,TEXT("well below the street"));
+			Check(Crashes==0 && Resets==0,TEXT("without a crash or being put back on top"));
+			Check(bStayed,TEXT("a reset in the underpass leaves the rider in the underpass"));
+			float Ground=0;
+			const FVector Here=V->GetActorLocation();
+			Check(AMRGeoWorld::GetGroundHeight(Here.X,Here.Y,Ground) && FMath::Abs(Here.Z-Ground)<200,TEXT("back at street level"));
+		};
+		if (Began<0)
+		{
+			if (Now>40) { Began=Now; Finish(TEXT("no route")); return; }
+			if (Now<6 || Route.Num()<3) return;
+			Began=Now; Way=Route;
+			for (int32 i=1;i<Way.Num();++i) WayLen+=FVector2f::Distance(Way[i-1],Way[i]);
+			const FVector2f D=Way[1]-Way[0];
+			V->TeleportRider(FVector2D(Way[0]),FMath::RadiansToDegrees(FMath::Atan2(D.Y,D.X)));
+			Last=V->GetActorLocation();
+			return;
+		}
+		const FVector Here=V->GetActorLocation();
+		if (Now-Began<1.5) { Last=Here; return; }
+		if (RescueAt.IsZero() && FVector::Dist2D(Here,Last)>600) { ++Resets; }
+		Last=Here;
+		if (V->GetSimState().bCrashed && !bWasCrashed)
+		{
+			++Crashes;
+			float Under=0;
+			AMRGeoWorld::GetGroundHeight(Here.X,Here.Y,Under);
+			TArray<FHitResult> Hits;
+			GetWorld()->SweepMultiByObjectType(Hits,Here,Here+V->GetActorForwardVector()*150,FQuat::Identity,FCollisionObjectQueryParams(FCollisionObjectQueryParams::AllObjects),FCollisionShape::MakeSphere(60),FCollisionQueryParams(NAME_None,false,V));
+			FString What;
+			for (const auto& H:Hits) What+=FString::Printf(TEXT(" %s/%s n(%.1f %.1f %.1f)"),*GetNameSafe(H.GetActor()),*GetNameSafe(H.GetComponent()),H.ImpactNormal.X,H.ImpactNormal.Y,H.ImpactNormal.Z);
+			UE_LOG(LogTemp,Display,TEXT("Underpass: crash at (%.0f, %.0f), %.0f m along, %.1f m from the ground, heading %.0f:%s"),Here.X,Here.Y,Furthest/100,(Here.Z-Under)/100,V->GetActorRotation().Yaw,*What);
+		}
+		bWasCrashed=V->GetSimState().bCrashed;
+		int32 Seg=0; float T=0;
+		MRDistanceToPolyline(Way,FVector2D(Here),0,Way.Num()-2,Seg,T);
+		double Along=0;
+		for (int32 i=0;i<Seg;++i) Along+=FVector2f::Distance(Way[i],Way[i+1]);
+		Along+=T*FVector2f::Distance(Way[Seg],Way[Seg+1]);
+		Furthest=FMath::Max(Furthest,Along);
+		float Ground=0;
+		AMRGeoWorld::GetGroundHeight(Here.X,Here.Y,Ground);
+		Deepest=FMath::Min(Deepest,Here.Z-Ground);
+		Below+=Here.Z<Ground-250;
+		MRSim::FRiderInput In;
+		if (!Rescued && Here.Z<Ground-300)
+		{
+			// Stop at the bottom, ask to be put back, and see where that is.
+			In.FrontBrake=In.RearBrake=1;
+			if (!HeldAt) HeldAt=Now;
+			if (RescueAt.IsZero() && Now-HeldAt>4) { RescueAt=Here; V->RequestRespawn(); }
+			else if (!RescueAt.IsZero() && Now-HeldAt>8)
+			{
+				Rescued=1;
+				bStayed=FVector::Dist2D(Here,RescueAt)<4000 && Here.Z<Ground-100;
+				UE_LOG(LogTemp,Display,TEXT("Underpass: reset %.0f m away, %.1f m below the street"),FVector::Dist2D(Here,RescueAt)/100,(Ground-Here.Z)/100);
+				RescueAt=FVector::ZeroVector;
+			}
+			V->SetRiderInput(In);
+			return;
+		}
+		if (!RescueAt.IsZero() && Now-HeldAt>8) { Rescued=1; RescueAt=FVector::ZeroVector; } // put on the street instead: bStayed says so
+		// Aim for a point nine metres on along the route.
+		double Left=900; FVector2f Aim=Way.Last();
+		for (int32 i=Seg;i+1<Way.Num();++i)
+		{
+			const FVector2f A=i==Seg?FMath::Lerp(Way[i],Way[i+1],T):Way[i];
+			const double L=FVector2f::Distance(A,Way[i+1]);
+			if (L>=Left) { Aim=A+(Way[i+1]-A)*float(Left/L); break; }
+			Left-=L;
+		}
+		const double Want=FMath::RadiansToDegrees(FMath::Atan2(Aim.Y-Here.Y,Aim.X-Here.X));
+		const float Turn=float(FMath::FindDeltaAngleDegrees(double(V->GetActorRotation().Yaw),Want)),Speed=V->GetSimState().Speed;
+		const float Pace=FMath::GetMappedRangeValueClamped(FVector2f(8,40),FVector2f(6.5f,2.5f),FMath::Abs(Turn)); // slow down for bends
+		In.Steer=FMath::Clamp(Turn/30.f,-1.f,1.f)*FMath::Min(1.f,4.f/FMath::Max(1.f,Speed));
+		In.Throttle=Speed<Pace?.7f:0.f;
+		if (Speed>Pace+1) In.RearBrake=.4f;
+		V->SetRiderInput(In);
+		if (Furthest>WayLen-2500) Finish(TEXT("arrived"));
+		else if (Now-Began>150) Finish(TEXT("out of time"));
+		return;
+	}
+	if (FParse::Param(FCommandLine::Get(),TEXT("MRMotorwayCheck")))
+	{
+		// Start beside a motorway with -StartLatLon and watch it for a minute and a half.
+		static int32 Most=0,Samples=0,WrongWay=0,Touching=0,Lanes=0; static double Speeds=0,Fastest=0,Next=0;
+		const double Now=GetWorld()->GetTimeSeconds();
+		if (Now>25 && Now>=Next)
+		{
+			Next=Now+.5;
+			const auto Cars=Geo->GetCityCars();
+			int32 Here=0;
+			for (int32 i=0;i<Cars.Num();++i)
+			{
+				const auto& A=Cars[i];
+				WrongWay+=A.bWrongWay;
+				if (!A.bMotorway) continue;
+				++Here; ++Samples; Speeds+=A.Speed; Fastest=FMath::Max(Fastest,double(A.Speed)); Lanes|=1<<A.Lane;
+				for (int32 j=0;j<Cars.Num();++j)
+				{
+					const FVector D=Cars[j].Pos-A.Pos;
+					if (j!=i && FMath::Abs(D.Z)<200 && FMath::Abs(D|A.Forward)<(A.bBus || Cars[j].bBus?600:350) && FMath::Abs(D.X*A.Forward.Y-D.Y*A.Forward.X)<150) ++Touching;
+				}
+			}
+			Most=FMath::Max(Most,Here);
+		}
+		if (Now<115) return;
+		CheckPhase=-1;
+		const double Mph=Samples?Speeds/Samples/44.704:0;
+		UE_LOG(LogTemp,Display,TEXT("Motorway: %d cars at once, %.0f mph on average, %.0f at most, %d of %d looks touching"),Most,Mph,Fastest/44.704,Touching,Samples);
+		auto Check=[](bool Passed,const TCHAR* Test)
+		{
+			if(Passed) { UE_LOG(LogTemp,Display,TEXT("CityCheck PASS %s"),Test); }
+			else { UE_LOG(LogTemp,Error,TEXT("CityCheck FAIL %s"),Test); }
+		};
+		Check(Most>=6,TEXT("traffic on the motorway"));
+		Check(Mph>45 && Mph<72,TEXT("at motorway speed"));
+		Check(Lanes==7,TEXT("in all three lanes"));
+		Check(WrongWay==0,TEXT("nobody drives the wrong way"));
+		Check(Touching<=Samples/100,TEXT("cars keep apart"));
+		return;
+	}
 #endif
 	if (FParse::Param(FCommandLine::Get(),TEXT("MRCityShot")))
 	{

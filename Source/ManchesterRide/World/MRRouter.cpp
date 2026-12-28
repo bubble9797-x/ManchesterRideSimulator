@@ -133,8 +133,10 @@ bool FMRRouteGraph::Load(const FString& Path)
 		if (Find(E.A) != Main) continue;
 		TSet<int32> Seen;
 		for (int32 i = 0; i < E.Num; ++i)
+		// Straights can be mapped as two points far apart: visit every bucket on the way.
+		for (int32 k = 0, N = i + 1 < E.Num ? FMath::Max(1, FMath::CeilToInt32(FVector2f::Distance(Points[E.First + i], Points[E.First + i + 1]) / (BucketCm * 0.25f))) : 1; k < N; ++k)
 		{
-			const FVector2f& P = Points[E.First + i];
+			const FVector2f P = k ? FMath::Lerp(Points[E.First + i], Points[E.First + i + 1], float(k) / N) : Points[E.First + i];
 			const int32 X = FMath::Clamp(FMath::FloorToInt((P.X - GridMin.X) / BucketCm), 0, GridW - 1);
 			const int32 Y = FMath::Clamp(FMath::FloorToInt((P.Y - GridMin.Y) / BucketCm), 0, GridH - 1);
 			const int32 B = Y * GridW + X;
@@ -144,7 +146,7 @@ bool FMRRouteGraph::Load(const FString& Path)
 	return Nodes.Num() > 0 && Edges.Num() > 0;
 }
 
-bool FMRRouteGraph::Snap(const FVector2D& P, float MaxCm, FSnap& Out) const
+bool FMRRouteGraph::Snap(const FVector2D& P, float MaxCm, FSnap& Out, bool bMotorways) const
 {
 	if (GridW == 0) return false;
 	const FVector2f Pf(P);
@@ -164,6 +166,7 @@ bool FMRRouteGraph::Snap(const FVector2D& P, float MaxCm, FSnap& Out) const
 				if (Tried.Contains(e)) continue;
 				Tried.Add(e);
 				const FEdge& E = Edges[e];
+				if (!bMotorways && E.Motorway()) continue;
 				float Along = 0.f;
 				for (int32 i = 0; i + 1 < E.Num; ++i)
 				{
@@ -185,12 +188,12 @@ bool FMRRouteGraph::Snap(const FVector2D& P, float MaxCm, FSnap& Out) const
 	return bFound;
 }
 
-bool FMRRouteGraph::FindRoute(const FVector2D& From, const FVector2D& To, TArray<FVector2f>& OutPts, float& OutLenCm, float MaxSnapCm) const
+bool FMRRouteGraph::FindRoute(const FVector2D& From, const FVector2D& To, TArray<FVector2f>& OutPts, float& OutLenCm, float MaxSnapCm, bool bMotorways) const
 {
 	OutPts.Reset();
 	OutLenCm = 0.f;
 	FSnap S, G;
-	if (!Snap(From, MaxSnapCm, S) || !Snap(To, MaxSnapCm, G)) return false;
+	if (!Snap(From, MaxSnapCm, S, bMotorways) || !Snap(To, MaxSnapCm, G, bMotorways)) return false;
 	const FEdge& SE = Edges[S.Edge];
 	const FEdge& GE = Edges[G.Edge];
 	const bool bSOneWay = (SE.Flags & 1) != 0, bGOneWay = (GE.Flags & 1) != 0;
@@ -214,7 +217,7 @@ bool FMRRouteGraph::FindRoute(const FVector2D& From, const FVector2D& To, TArray
 	TArray<FOpen> Heap;
 	auto Less = [](const FOpen& A, const FOpen& B) { return A.F < B.F; };
 	const FVector2f Goal = G.P;
-	constexpr float MinFactor = 0.9f;
+	const float MinFactor = bMotorways ? 0.6f : 0.9f;
 	auto H = [&](int32 N) { return FVector2f::Distance(Nodes[N], Goal) * MinFactor; };
 	auto Push = [&](int32 N, float Cost, int32 Via)
 	{
@@ -249,6 +252,7 @@ bool FMRRouteGraph::FindRoute(const FVector2D& From, const FVector2D& To, TArray
 		{
 			const int32 Code = Adj[k];
 			const FEdge& E = Edges[Code >> 1];
+			if (!bMotorways && E.Motorway()) continue;
 			const int32 To2 = (Code & 1) ? E.B : E.A;
 			Push(To2, Gc[N] + E.Len * E.Cost, Code);
 		}

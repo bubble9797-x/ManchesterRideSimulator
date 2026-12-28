@@ -113,6 +113,9 @@ namespace MRNet
 		std::string GetServerFingerprint() const;
 		float GetRttMs() const { return float(Srtt); }
 		uint64_t GetBytesIn() const { return BytesIn; }
+#if WITH_EDITOR
+		bool bCut = false; // tests: nothing gets in or out, as when the internet drops
+#endif
 
 	private:
 		void Fail(const std::string& Why);

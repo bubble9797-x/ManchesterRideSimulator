@@ -8,6 +8,7 @@
 #include "Core/MRHUD.h"
 #include "Core/MRModManager.h"
 #include "Core/MRSaveGame.h"
+#include "Core/MRSaves.h"
 #include "Input/MRInputConfig.h"
 #include "Net/MRNetworkSettings.h"
 #include "Sim/Heroes.h"
@@ -438,6 +439,7 @@ void AMRPlayerController::RebuildMenu()
 			break;
 		case EMRServerState::Connecting:
 		case EMRServerState::LoggingIn:
+		case EMRServerState::Returning:
 			Info(SC->GetStatusText().ToString());
 			Add(TEXT("close"), TEXT("Cancel"), FString(), [SC]() { SC->Disconnect(); });
 			break;
@@ -749,7 +751,7 @@ void AMRPlayerController::RebuildMenu()
 		{
 			DriveSave->GunParts.SetNumZeroed(MRDrive::ToolCount);
 			Arena->Sim.Mods[Gun] = DriveSave->GunParts[Gun] = New;
-			UGameplayStatics::SaveGameToSlot(DriveSave, UMRDriveBySave::SlotName, 0);
+			MRSaves::Save(DriveSave, UMRDriveBySave::SlotName);
 		};
 		for (int32 Slot = 0; Slot < MRDrive::GunSlots; ++Slot)
 		{

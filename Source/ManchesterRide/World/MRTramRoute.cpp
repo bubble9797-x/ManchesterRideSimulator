@@ -63,9 +63,8 @@ bool FMRTramRoute::Height(float At,float Ground,float& Out) const
 	if (A==Underground || B==Underground) return false;
 	if (A==OnGround && B==OnGround) return true;
 	const float T=(At-Chainage[I-1])/(Chainage[I]-Chainage[I-1]);
-	// Low decks lie on the ground, the same rule as the track itself (Ribbon in MRGeoWorld.cpp).
-	const float Over=FMath::Lerp(A==OnGround?Ground:A,B==OnGround?Ground:B,T)-Ground;
-	Out=Ground+Over*FMath::Clamp((Over-250.f)/200.f,0.f,1.f);
+	// Never under the ground, the same rule as the track itself (Ribbon in MRGeoWorld.cpp).
+	Out=FMath::Max(Ground,FMath::Lerp(A==OnGround?Ground:A,B==OnGround?Ground:B,T));
 	return true;
 }
 FVector2D FMRTramRoute::Sample(float At) const

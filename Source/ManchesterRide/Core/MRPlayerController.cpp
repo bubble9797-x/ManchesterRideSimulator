@@ -165,6 +165,8 @@ void AMRPlayerController::BeginPlay()
 	{
 		if (UMRGameInstance* GI = GetMRGameInstance()) GI->NotifyConnectedToServer();
 	}
+	if (UMRGameInstance* GI = GetMRGameInstance())
+		if (const FString Line = GI->TakeSaveNotice(); !Line.IsEmpty()) { LocalNotice(Line); NoticeUntil += 12.; }
 	if (!bShownStartMenu && GetNetMode() == NM_Standalone)
 	{
 		bShownStartMenu = true;
@@ -372,12 +374,14 @@ void AMRPlayerController::RequestRoute()
 	const int32 Id = ++RouteRequestId;
 	const FVector2D From(V->GetActorLocation()), To = Waypoint;
 	TWeakObjectPtr<AMRPlayerController> WeakThis(this);
-	Async(EAsyncExecution::ThreadPool, [G, From, To, Id, WeakThis]()
+	const MRSim::EVehicleCategory Ridden = V->GetParams().Category;
+	const bool bMotorways = Ridden == MRSim::EVehicleCategory::Motorcycle; // no bicycles, scooters or dirt bikes on the motorway
+	Async(EAsyncExecution::ThreadPool, [G, From, To, Id, bMotorways, WeakThis]()
 	{
 		TArray<FVector2f> Pts;
 		float Len = 0.f;
 		const double T0 = FPlatformTime::Seconds();
-		const bool bOk = G->FindRoute(From, To, Pts, Len);
+		const bool bOk = G->FindRoute(From, To, Pts, Len, 30000.f, bMotorways);
 		UE_LOG(LogManchesterRide, Log, TEXT("Route: %s, %.2f km, %d points (%.0f ms)"), bOk ? TEXT("found") : TEXT("none"), Len / 100000.f, Pts.Num(), (FPlatformTime::Seconds() - T0) * 1000.0);
 		AsyncTask(ENamedThreads::GameThread, [WeakThis, Id, bOk, Pts = MoveTemp(Pts)]() mutable
 		{
@@ -544,6 +548,9 @@ void AMRPlayerController::PlayerTick(float DeltaTime)
 	else if (FCString::Strifind(FCommandLine::Get(),TEXT("-MRDuelsCheck=")) && FParse::Param(FCommandLine::Get(),TEXT("NoMenu")) &&
 		FString(FCommandLine::Get()).Contains(TEXT("-UserDir=")) && V && GetWorld()->GetTimeSeconds()>3.f)
 		CheckDuels();
+	else if (FCString::Strifind(FCommandLine::Get(),TEXT("-MRReturnCheck=")) && FParse::Param(FCommandLine::Get(),TEXT("NoMenu")) &&
+		FString(FCommandLine::Get()).Contains(TEXT("-UserDir=")) && V && GetWorld()->GetTimeSeconds()>3.f)
+		CheckReturn();
 #endif
 
 	if (UMRServerClient* SC = GetServer())

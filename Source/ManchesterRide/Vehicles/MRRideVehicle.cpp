@@ -2027,7 +2027,8 @@ void AMRRideVehicle::KeepAboveGround()
 	// Photoreal map: the scanned ground can sit a little off our terrain model, so allow more slack.
 	const AMRGeoWorld* GeoW = AMRGeoWorld::Find(this);
 	const float Slack = (GeoW && GeoW->IsPhotoMode()) ? 450.f : 150.f;
-	if (Loc.Z + ContactToCenterUpCm < GroundZ - Slack) // wheels well under the surface
+	if (Loc.Z + ContactToCenterUpCm < GroundZ - Slack // wheels well under the surface
+		&& (Loc.Z + ContactToCenterUpCm < GroundZ - 2000.f || !GeoW || !GeoW->IsBelowStreet(Loc))) // and not in an underpass
 	{
 		float SafeGround = 0.f;
 		if (AMRGeoWorld::GetGroundHeight(SafeLocation.X, SafeLocation.Y, SafeGround) && SafeLocation.Z < SafeGround + ContactToCenterUpCm)

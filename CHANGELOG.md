@@ -1,5 +1,18 @@
 # Changelog
 
+## Not released yet
+
+- Bridges have room under them. Roads and railways climb to them on banks and ramps, and underpasses and tunnels go under the street with lit, walled ramps. No road is under water any more.
+- Motorways have three lanes of moving traffic, and the sat-nav uses them for motorbikes. Bicycles, scooters and dirt bikes are still kept off.
+- Whole windows on every building, and heights that vary from house to house and street to street.
+- A dropped connection brings you back to the server you were on, with its password, also when the server restarts. If you were the host, your server opens again. A kick does not bring you back.
+- Saves are checked, written safely and backed up. A damaged save is put aside and the backup is used.
+- New riders start with a name like Rider123 instead of the name of their Windows account.
+- `/tp` is off during matches except for operators, and riders who blocked each other cannot use it to find each other.
+- Heroes & Villains starts from zero when everyone has left.
+- Private messages stay out of the server log. Wrong passwords no longer lock out the real owner. Accounts are backed up every day for two weeks. Needs relay 1.6.0.
+- Grass is matt in dry weather, and number plates clear the back wheel.
+
 ## 0.18.0, Build 18 (28 December 2026)
 
 - Drive By with other riders: a game type of its own on the Manchester server, apart from free roam. Everyone stays on the bike and plays for themselves, first to ten. Needs relay 1.5.0.

@@ -201,6 +201,7 @@ void UMRServerClient::Disconnect()
 	ResetSession();
 	CloseDownload(false);
 	WantedRoom.Reset(); WantedMode = 0;
+	Back.Reset(); SessionUser.Reset(); SessionToken.Reset(); MyRoomPassword.Reset();
 	State = EMRServerState::Offline;
 	StatusText = LOCTEXT("Left", "You left the server.");
 	UE_LOG(LogManchesterRide, Log, TEXT("Server: disconnected"));
@@ -222,7 +223,47 @@ void UMRServerClient::Fail(const FText& Why)
 	ResetSession();
 	CloseDownload(false);
 	WantedRoom.Reset(); WantedMode = 0;
+	Back.Reset(); SessionUser.Reset(); SessionToken.Reset(); MyRoomPassword.Reset();
 	State = EMRServerState::Failed;
+}
+
+/** The internet dropped, or the relay went away. Being kicked or a refused login never comes here. */
+void UMRServerClient::LoseLink(const FText& Why)
+{
+	static constexpr double Waits[] = { 1, 2, 4, 8, 12, 15, 20, 20, 30, 30 }; // over three minutes with the tries themselves
+	if (!Back)
+	{
+		Back.Emplace();
+		Back->Place = GetPlaceName();
+	}
+	if (State == EMRServerState::Online) Back->Tries = 0;
+	if (Room.Id)
+	{
+		Back->Room = Room;
+		Back->Password = RoomPassword;
+		Back->Place = Room.Name;
+	}
+	if (SessionToken.IsEmpty() || Back->Tries >= UE_ARRAY_COUNT(Waits))
+	{
+		Fail(FText::Format(LOCTEXT("NoReturn", "The connection to the server was lost. {0}"), Why));
+		return;
+	}
+	const double Wait = Waits[Back->Tries++];
+	UE_LOG(LogManchesterRide, Log, TEXT("Server: %s Trying again in %.0f s (%d)"), *Why.ToString(), Wait, Back->Tries);
+	ResetSession();
+	ErrorText = FText::GetEmpty();
+	StatusText = FText::Format(LOCTEXT("Returning", "Connection lost. Getting you back on {0}..."), FText::FromString(Back->Place));
+	Back->At = FPlatformTime::Seconds() + Wait;
+	State = EMRServerState::Returning;
+}
+
+void UMRServerClient::TryAgain()
+{
+	PendingMode = EMRLoginMode::Saved;
+	PendingUser = SessionUser;
+	PendingSecret = SessionToken;
+	State = EMRServerState::Connecting;
+	if (!Link->Start(Utf8(Host), uint16(Port), FPlatformTime::Seconds())) LoseLink(T(Link->GetError()));
 }
 
 void UMRServerClient::ResetSession()
@@ -273,7 +314,7 @@ void UMRServerClient::OnLinkUp()
 	}
 	bTrustNextKey = false;
 	State = EMRServerState::LoggingIn;
-	StatusText = PendingMode == EMRLoginMode::Register ? LOCTEXT("Creating", "Creating your account...") : LOCTEXT("LoggingIn", "Logging in...");
+	if (!Back) StatusText = PendingMode == EMRLoginMode::Register ? LOCTEXT("Creating", "Creating your account...") : LOCTEXT("LoggingIn", "Logging in...");
 	FWriter W;
 	W.U8(CLogin);
 	W.U8(uint8(PendingMode));
@@ -293,6 +334,11 @@ bool UMRServerClient::Tick(float DeltaTime)
 {
 	if (!Link || State == EMRServerState::Offline || State == EMRServerState::Failed) return true;
 	const double Now = FPlatformTime::Seconds();
+	if (State == EMRServerState::Returning)
+	{
+		if (Now >= Back->At) TryAgain();
+		return true;
+	}
 	std::vector<std::vector<uint8_t>> Msgs;
 	Link->Poll(Now, Msgs);
 	if (State == EMRServerState::Connecting && Link->GetState() == FServerLink::EState::Connected) OnLinkUp();
@@ -303,11 +349,13 @@ bool UMRServerClient::Tick(float DeltaTime)
 	}
 	if (Link->GetState() == FServerLink::EState::Failed && State != EMRServerState::Failed)
 	{
-		Fail(T(Link->GetError()));
+		if (State == EMRServerState::Online || (Back && State != EMRServerState::Updating)) LoseLink(T(Link->GetError()));
+		else Fail(T(Link->GetError()));
 		return true;
 	}
 	if (State == EMRServerState::Online)
 	{
+		if (Back && HasRooms() && Now - RoomsAsked > 3.0) AskForRooms(); // its host may need a moment to come back too
 		if (const AMRRideVehicle* V = LocalVehicle(); V && Now - LastStateSent >= 1.0 / 30.0)
 		{
 			LastStateSent = Now;
@@ -402,19 +450,32 @@ void UMRServerClient::HandleMessage(const std::vector<uint8_t>& M)
 			// Ignore legacy relay capabilities.
 			if (!Token.IsEmpty() && bRemember) SaveLogin(MyName, Token);
 			else if (!bRemember && PendingMode != EMRLoginMode::Saved) { SavedUser.Reset(); SavedToken.Reset(); IFileManager::Get().Delete(*LoginFile(), false, true, true); }
+			SessionUser = MyName;
+			if (!Token.IsEmpty()) SessionToken = Token;
+			else if (!Back) SessionToken = SavedToken;
 			State = EMRServerState::Online;
-			bJustJoined = true;
+			bJustJoined = !Back;
 			OnlineSince = FPlatformTime::Seconds();
 			StatusText = FText::Format(LOCTEXT("Online", "Online on {0} as {1}"), FText::FromString(ServerName), FText::FromString(MyName));
 			UE_LOG(LogManchesterRide, Log, TEXT("Server: logged in as %s (id %d%s)"), *MyName, MyId, bOp ? TEXT(", operator") : TEXT(""));
-			AddChat(ChatSystem, FString(), FString::Printf(TEXT("Joined %s. Press T to chat, hold V to talk, Tab for the rider list."), *ServerName));
-			if (!Motd.IsEmpty()) AddChat(ChatServer, ServerName, Motd);
+			if (Back)
+			{
+				AddChat(ChatSystem, FString(), FString::Printf(TEXT("Back on %s."), *ServerName));
+				if (Back->Room.Id) Back->Until = OnlineSince + 25.0;
+				else { Notices.Add(FString::Printf(TEXT("Back on %s"), *ServerName)); Back.Reset(); }
+			}
+			else
+			{
+				AddChat(ChatSystem, FString(), FString::Printf(TEXT("Joined %s. Press T to chat, hold V to talk, Tab for the rider list."), *ServerName));
+				if (!Motd.IsEmpty()) AddChat(ChatServer, ServerName, Motd);
+			}
 			SendLook();
 			LastStateSent = LastPing = 0.0;
 		}
 		else if (Code == LoginNeedUpdate)
 		{
-			CheckOffer(R);
+			if (Back) Fail(LOCTEXT("ReturnUpdate", "The server has a newer game now. Join it again to update.")); // never in the middle of a ride
+			else CheckOffer(R);
 		}
 		else
 		{
@@ -527,7 +588,7 @@ void UMRServerClient::HandleMessage(const std::vector<uint8_t>& M)
 		R.F64();
 		const float Yaw = R.F32();
 		AMRRideVehicle* V = LocalVehicle();
-		if (!V || R.bBad) break;
+		if (!V || R.bBad || !FMath::IsFinite(A) || !FMath::IsFinite(B) || !FMath::IsFinite(Yaw)) break;
 		FVector2D Where(A, B);
 		if (Mode == 1)
 		{

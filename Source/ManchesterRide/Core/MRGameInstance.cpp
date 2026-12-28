@@ -5,6 +5,7 @@
 
 #include "ManchesterRide.h"
 #include "Core/MRSaveGame.h"
+#include "Core/MRSaves.h"
 #include "Core/MRModManager.h"
 #include "Net/MRNetworkSettings.h"
 
@@ -39,17 +40,17 @@ void UMRGameInstance::Init()
 	Super::Init();
 	FMRModManager::LoadClientMods();
 
-	if (UGameplayStatics::DoesSaveGameExist(UMRSaveGame::SlotName, 0))
-	{
-		Profile = Cast<UMRSaveGame>(UGameplayStatics::LoadGameFromSlot(UMRSaveGame::SlotName, 0));
-	}
+	MRSaves::ELoad Went;
+	Profile = MRSaves::Load<UMRSaveGame>(UMRSaveGame::SlotName, &Went);
+	if (Went == MRSaves::ELoad::Restored) SaveNotice = TEXT("Your save was damaged. This is the copy from the last time you played.");
+	else if (Went == MRSaves::ELoad::Lost) SaveNotice = TEXT("Your save was damaged and there was no copy. The damaged file is kept in the SaveGames folder.");
 	if (!Profile)
 	{
 		Profile = Cast<UMRSaveGame>(UGameplayStatics::CreateSaveGameObject(UMRSaveGame::StaticClass()));
 		Profile->HostPort = GetDefault<UMRNetworkSettings>()->DefaultPort;
 		Profile->HostMaxPlayers = GetDefault<UMRNetworkSettings>()->DefaultMaxPlayers;
-		const FString OsUser = FPlatformProcess::UserName(false);
-		if (!OsUser.IsEmpty()) Profile->PlayerName = OsUser.Left(20);
+		// Other riders see this, so it says nothing about who uses the PC. Settings changes it.
+		Profile->PlayerName = FString::Printf(TEXT("Rider%d"), FMath::RandRange(100, 999));
 		SaveProfile();
 	}
 
@@ -87,7 +88,7 @@ void UMRGameInstance::SaveProfile()
 {
 	if (Profile)
 	{
-		UGameplayStatics::SaveGameToSlot(Profile, UMRSaveGame::SlotName, 0);
+		MRSaves::Save(Profile, UMRSaveGame::SlotName);
 	}
 }
 

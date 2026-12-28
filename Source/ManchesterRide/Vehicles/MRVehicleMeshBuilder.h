@@ -34,6 +34,8 @@ struct FMRMeshSection
 	TArray<FVector> N;
 	TArray<int32> T;
 	TArray<FColor> C; // optional per-vertex colour (used only when C.Num() == V.Num(); buildings use it for wall/roof colour)
+	TArray<FVector2D> W; // buildings: window bay and storey at each vertex (see FWindows in MRGeoWorld.cpp)
+	float Storey = 0.f, Bay = 0.f; // buildings: usual storey height and window spacing (cm)
 };
 
 struct FMRPartMesh

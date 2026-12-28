@@ -1,6 +1,7 @@
 #include "Core/MRPlayerController.h"
 #include "Core/MRDriveBySave.h"
 #include "Core/MRSaveGame.h"
+#include "Core/MRSaves.h"
 #include "Core/MRGameInstance.h"
 #include "Input/MRInputConfig.h"
 #include "Net/MRServerClient.h"
@@ -52,7 +53,7 @@ void AMRPlayerController::SetSoloDrive(bool Enable)
 
 void AMRPlayerController::TakeOutGuns()
 {
-	DriveSave=Cast<UMRDriveBySave>(UGameplayStatics::LoadGameFromSlot(UMRDriveBySave::SlotName,0));
+	DriveSave=MRSaves::Load<UMRDriveBySave>(UMRDriveBySave::SlotName);
 	if (!DriveSave) DriveSave=NewObject<UMRDriveBySave>(this);
 	DriveTool=FMath::Clamp(DriveSave->Tool,0,MRDrive::ToolCount);
 	FActorSpawnParameters Spawn;
@@ -105,7 +106,7 @@ void AMRPlayerController::BankDriveRun()
 		DriveSave->BestWave=FMath::Max(DriveSave->BestWave,Run.Wave);
 		DriveSave->DronesCleared+=Run.Cleared;
 	}
-	UGameplayStatics::SaveGameToSlot(DriveSave,UMRDriveBySave::SlotName,0);
+	MRSaves::Save(DriveSave,UMRDriveBySave::SlotName);
 }
 
 void AMRPlayerController::TickSoloDrive(float Dt)

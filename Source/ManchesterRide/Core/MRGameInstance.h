@@ -35,6 +35,8 @@ public:
 
 	UFUNCTION(BlueprintPure) UMRSaveGame* GetProfile() const { return Profile; }
 	void SaveProfile();
+	/** Once, when the save was found damaged at the start: what to tell the player. */
+	FString TakeSaveNotice() { return MoveTemp(SaveNotice); }
 
 	// ---- Sessions ----
 	/** Opens the world as a listen server on the profile's port (UDP). */
@@ -78,6 +80,7 @@ private:
 	void RememberServer(const FString& Address);
 
 	UPROPERTY() TObjectPtr<UMRSaveGame> Profile;
+	FString SaveNotice;
 
 	EMRConnectError LastError = EMRConnectError::None;
 	FText LastErrorText;

@@ -34,6 +34,8 @@ void UMRServerClient::HostRoom(const FString& Name, const FString& Password, int
 	W.Str(MRRoomText::Out(Name.TrimStartAndEnd().Left(32))); W.Str(MRRoomText::Out(Password.Left(32)));
 	W.U16(uint16(FMath::Clamp(Most, 2, 64))); W.U8(Mode);
 	Link->SendReliable(W.B);
+	TriedPassword = Password.Left(32);
+	MyRoomPassword = TriedPassword;
 }
 
 void UMRServerClient::JoinRoom(uint32 Id, const FString& Password)
@@ -41,6 +43,7 @@ void UMRServerClient::JoinRoom(uint32 Id, const FString& Password)
 	if (!HasRooms()) return;
 	FWriter W; W.U8(CRoom); W.U8(RoomJoin); W.U32(Id); W.Str(MRRoomText::Out(Password.Left(32)));
 	Link->SendReliable(W.B);
+	TriedPassword = Password.Left(32);
 }
 
 void UMRServerClient::PlayOnline(uint8 Mode)
@@ -55,16 +58,30 @@ void UMRServerClient::PlayOnline(uint8 Mode)
 
 void UMRServerClient::FindWantedPlace()
 {
-	if (!WantedMode) return;
-	const uint8 Mode = WantedMode;
-	WantedMode = 0;
-	for (const FMRRoom& R : Rooms) if (R.bOwn && R.Mode == Mode) { JoinRoom(R.Id, FString()); return; }
-	Notices.Add(TEXT("This server has no place for that yet. Find or host one in the server browser."));
+	if (const uint8 Mode = WantedMode)
+	{
+		WantedMode = 0;
+		Back.Reset(); // you have chosen something else
+		for (const FMRRoom& R : Rooms) if (R.bOwn && R.Mode == Mode) { JoinRoom(R.Id, FString()); return; }
+		Notices.Add(TEXT("This server has no place for that yet. Find or host one in the server browser."));
+		return;
+	}
+	if (!Back) return;
+	// Back after a dropped connection. Ids start again when the relay restarts, names do not.
+	const FBack Was = *Back;
+	const FMRRoom* There = Rooms.FindByPredicate([&](const FMRRoom& R) { return R.Name == Was.Room.Name && R.Mode == Was.Room.Mode; });
+	const bool bOpenAgain = !There && Was.Room.bMine && MyRoomPassword.IsSet();
+	if (!There && !bOpenAgain && FPlatformTime::Seconds() < Was.Until) return; // ask again
+	Back.Reset();
+	if (There) JoinRoom(There->Id, Was.Password);
+	else if (bOpenAgain) HostRoom(Was.Room.Name, FString(*MyRoomPassword), Was.Room.Max, Was.Room.Mode);
+	else Notices.Add(FString::Printf(TEXT("%s has closed. You are on %s."), *Was.Room.Name, *ServerName));
 }
 
 void UMRServerClient::LeaveRoom()
 {
 	if (!HasRooms()) return;
+	Back.Reset();
 	FWriter W; W.U8(CRoom); W.U8(RoomLeave);
 	Link->SendReliable(W.B);
 }
@@ -72,6 +89,7 @@ void UMRServerClient::LeaveRoom()
 void UMRServerClient::CloseRoom()
 {
 	if (!HasRooms()) return;
+	Back.Reset(); MyRoomPassword.Reset();
 	FWriter W; W.U8(CRoom); W.U8(RoomClose);
 	Link->SendReliable(W.B);
 }
@@ -95,6 +113,7 @@ void UMRServerClient::ForgetRooms()
 	RestoreSky();
 	Rooms.Reset(); IncomingRooms.Reset();
 	Room = FMRRoom();
+	RoomPassword.Reset(); TriedPassword.Reset();
 	bRoomsReady = bJustMoved = false;
 	RoomsAsked = 0.;
 	ForgetDrive();
@@ -159,6 +178,9 @@ void UMRServerClient::HandleRoom(FReader& R)
 			}
 			else if (!Now.Id) RestoreSky();
 		}
+		if (bMoved && Now.Id) Back.Reset(); // you are somewhere again
+		if (!Now.Id) RoomPassword.Reset();
+		else if (bMoved || Now.bMine) RoomPassword = TriedPassword;
 		Room = MoveTemp(Now);
 		MaxPlayers = Room.Max;
 		bRoomsReady = true;
@@ -167,9 +189,10 @@ void UMRServerClient::HandleRoom(FReader& R)
 		{
 			const FWantedRoom W = *WantedRoom;
 			WantedRoom.Reset();
+			Back.Reset();
 			HostRoom(W.Name, W.Password, W.Most, W.Mode);
 		}
-		else if (WantedMode) AskForRooms();
+		else if (WantedMode || Back) AskForRooms();
 		break;
 	}
 	case RoomAnswer:

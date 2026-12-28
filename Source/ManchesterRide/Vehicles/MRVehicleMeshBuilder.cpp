@@ -1106,9 +1106,13 @@ namespace
 				if (!bRoad) Ellipsoid(B[EMRVisMat::Paint], SeatC + FVector(-30.f, 0, 1.f) * Ks, FVector(22.f, 11.f, 7.f) * Ks, FQuat(FVector::RightVector, Rad(-10.f)), 18, 8); // tail unit
 				Box(B[EMRVisMat::RedLens], SeatC + FVector(-52.f, 0, 2.f) * Ks, FQuat::Identity, FVector(1.f, 5.f, 1.5f) * Ks);
 				{
+					// The plate hangs behind the tyre, clear of it with the suspension pushed in. On a short tail that takes a longer holder.
+					FVector Hang = SeatC + FVector(-56.f, 0, -21.f) * Ks;
+					const float Clear = RR + 5.f, Below = Hang.Z - 7.f * Ks - (RearAxle.Z + 9.f);
+					Hang.X = FMath::Min(Hang.X, RearAxle.X - FMath::Sqrt(FMath::Max(0.f, Clear * Clear - Below * Below)));
 					FPanelScope Panel(B,MRSim::EPanel::Plate,SeatC+FVector(-46,0,-2)*Ks,FRotator(-25,12,6));
-					Bar(B[EMRVisMat::Black], SeatC + FVector(-46.f, 0, -2.f) * Ks, SeatC + FVector(-56.f, 0, -18.f) * Ks, 10.f * Ks, 1.f); // hugger / plate holder
-					Box(B[EMRVisMat::Plate], SeatC + FVector(-56.f, 0, -21.f) * Ks, FQuat(FVector::RightVector, Rad(-10.f)), FVector(0.5f, 10.f, 6.f) * Ks); // UK rear number plate (yellow)
+					Bar(B[EMRVisMat::Black], SeatC + FVector(-46.f, 0, -2.f) * Ks, Hang + FVector(0, 0, 3.f) * Ks, 10.f * Ks, 1.f); // hugger / plate holder
+					Box(B[EMRVisMat::Plate], Hang, FQuat(FVector::RightVector, Rad(-10.f)), FVector(0.5f, 10.f, 6.f) * Ks); // UK rear number plate (yellow)
 				}
 				for(float Side:{-1.f,1.f})
 				{

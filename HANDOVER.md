@@ -2,6 +2,20 @@
 
 Updated 28 December 2026. Branch `ride/menus-friends`, draft pull request 3.
 
+## Not released yet
+
+Everything under "Not released yet" in CHANGELOG.md is on this branch only. A release needs the owner's approval, build
+number 19 and relay 1.6.0, swapped before the installer is offered.
+
+- Bridges, underpasses and earthworks come from `Tools/geo_pipeline/raise_bridges.mjs`. Its rules and the in-game sweep are
+  in `Tools/geo_pipeline/README.md`.
+- The sweep still reports places, so it does not pass. All underpasses (1,325 roads, 24 km): 23 places, mostly footpaths, tracks
+  and car park ramps; about seven are small streets. Travis Street 53.47620,-2.22747 is the worst: the railway starts 4 m
+  after the junction, so its ramp is too steep. One twelfth of the raised roads (529 roads, 13 km): 13 places, mostly car
+  park decks that the map draws inside their building.
+- Raised slip roads and paths by First Street, 53.47005,-2.24640, are untidy: pieces of parapet stand around the junction.
+- `-MROfflineCheck` with `-nullrhi` always fails "phone case and first-person view". Run it with `-MRPhoneShot -windowed`.
+
 ## Build 18 is live on Windows
 
 Released 28 December 2026 at 15:09 with the owner's approval. Use Build 19 or later for any changed installer.

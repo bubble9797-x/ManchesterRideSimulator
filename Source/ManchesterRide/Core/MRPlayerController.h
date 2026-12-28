@@ -392,6 +392,7 @@ private:
 	void BuildRooms();
 	FString MyRoomName() const;
 	void CheckRooms();
+	void CheckReturn();
 	void CheckFights();
 	struct FMRRoomPick { uint32 Id = 0; FString Name, Host; } RoomTarget;
 	FString RoomPassDraft;
