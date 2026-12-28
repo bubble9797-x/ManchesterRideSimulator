@@ -153,7 +153,11 @@ void AMRPlayerController::CheckDuels()
 		if (!bDuelFallen) return;
 		Report(SC->GetMyDrive().bDown && V->GetSimState().bCrashed && DuelBy == TEXT("Anna") && SC->GetMyDrive().Falls == 1, TEXT("an empty shield throws you off"));
 		Next(); break;
-	case 9: if (!Waited(1.5)) return; Shot(TEXT("Duels-4-Down")); Next(); break;
+	case 9:
+		if (!Waited(1.5)) return;
+		OnRespawn(FInputActionValue());
+		if (!V->GetSimState().bCrashed) Report(false, TEXT("the respawn key does not beat the server"));
+		Shot(TEXT("Duels-4-Down")); Next(); break;
 	case 10:
 		if (bDuelFallen || SC->GetMyDrive().bDown) return;
 		Report(!V->GetSimState().bCrashed && SC->GetMyDrive().Shield == 100.f && !V->IsOnFoot(), TEXT("back on the bike with a full shield"));

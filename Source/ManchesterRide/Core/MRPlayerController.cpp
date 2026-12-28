@@ -780,7 +780,7 @@ void AMRPlayerController::OnGearUp(const FInputActionValue&) { if (AMRRideVehicl
 void AMRPlayerController::OnGearDown(const FInputActionValue&) { if (AMRRideVehicle* V = GetVehicle()) V->RequestGearChange(-1); }
 void AMRPlayerController::OnAssistUp(const FInputActionValue&) { if (UMRSaveGame* P = GetProfile()) P->AssistLevel = FMath::Min(3, P->AssistLevel + 1); }
 void AMRPlayerController::OnAssistDown(const FInputActionValue&) { if (UMRSaveGame* P = GetProfile()) P->AssistLevel = FMath::Max(0, P->AssistLevel - 1); }
-void AMRPlayerController::OnRespawn(const FInputActionValue&) { if (AMRRideVehicle* V = GetVehicle(); V && !HeroMatch) V->RequestRespawn(); }
+void AMRPlayerController::OnRespawn(const FInputActionValue&) { if (AMRRideVehicle* V = GetVehicle(); V && !HeroMatch && !bDuelFallen) V->RequestRespawn(); } // the server says when you are up again
 void AMRPlayerController::OnReplay(const FInputActionValue&) { if (!IsMenuOpen() && !bMapOpen && !HasDriveGuns() && !HeroMatch) if (AMRRideVehicle* V = GetVehicle()) V->ToggleReplay(); }
 void AMRPlayerController::OnOpenMenu(const FInputActionValue&) { if (!IsMenuOpen()) OpenMenu(EMRMenuScreen::Main); }
 void AMRPlayerController::OnSelfDestruct(const FInputActionValue&) { if (!IsMenuOpen() && !bChatOpen) SelfDestruct(); }

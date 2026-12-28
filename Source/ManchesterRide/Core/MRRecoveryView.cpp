@@ -92,7 +92,7 @@ bool AMRHUD::DrawRecovery(AMRPlayerController* PC, AMRRideVehicle* V)
 	const auto* Keys = UMRInputConfig::Get();
 	const FName Action = bCrash ? TEXT("Respawn") : TEXT("DriveFire");
 	const FKey Key = PC->IsMenuPad() ? Keys->GetGamepadKey(Action) : Keys->GetKeyboardKey(Action);
-	if (Key.IsValid())
+	if (Key.IsValid() && !(bCrash && PC->bDuelFallen))
 	{
 		const float Cap = KeyCap(KeyName(Key), EdgeGap, Baseline, 25 * Size, 46 * Size, PaperInk, 340);
 		Word(bCrash ? TEXT("Respawn now") : TEXT("Ride again"), EdgeGap + Cap + 20, Baseline,
