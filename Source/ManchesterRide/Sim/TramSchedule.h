@@ -1,6 +1,8 @@
 #pragma once
 #include <algorithm>
 #include <cmath>
+#include <utility>
+#include <vector>
 
 namespace MRCity
 {
@@ -30,5 +32,33 @@ struct FTramSchedule
 		return Second+Travel(Length-Second,time-Duration(Second-Stop)-Dwell);
 	}
 	static int Interval(int Frequency) { return Frequency<=0?0:Frequency==1?180:Frequency==2?120:75; }
+};
+
+// A whole line: any number of stops, in order along the track.
+struct FTramLine
+{
+	float Length=0;
+	std::vector<float> Stops, Arrivals; // cm along the line, seconds after leaving the start
+	float End=0;
+	FTramLine()=default;
+	FTramLine(float length,std::vector<float> stops) : Length(length), Stops(std::move(stops))
+	{
+		float at=0;
+		for (const float stop : Stops)
+		{
+			End+=FTramSchedule::Duration(stop-at);
+			Arrivals.push_back(End);
+			End+=FTramSchedule::Dwell;
+			at=stop;
+		}
+		End+=FTramSchedule::Duration(Length-at);
+	}
+	float TripTime() const { return End; }
+	float Position(float time) const
+	{
+		const size_t next=size_t(std::lower_bound(Arrivals.begin(),Arrivals.end(),time)-Arrivals.begin());
+		const float from=next?Stops[next-1]:0.f, left=next?Arrivals[next-1]+FTramSchedule::Dwell:0.f;
+		return from+FTramSchedule::Travel((next<Stops.size()?Stops[next]:Length)-from,time-left);
+	}
 };
 }

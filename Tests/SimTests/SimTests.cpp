@@ -1143,6 +1143,19 @@ int main(int Argc, char** Argv)
 			Smooth=Smooth && Step>=0 && Step<90.1f;
 		}
 		CHECK(Smooth && Two.Position(Two.TripTime()+1)==Two.Length,"two-stop tram speed and terminus");
+		const FTramLine Same(109000,{13000,71500}), Long(900000,{45000,135000,225000,400000,860000});
+		bool Equal=std::abs(Same.TripTime()-Two.TripTime())<.01f, Steady=true;
+		for (int i=0;i<Two.TripTime()*10;++i) Equal=Equal && std::abs(Same.Position(i*.1f)-Two.Position(i*.1f))<1.f;
+		CHECK(Equal,"a line with two stops keeps the old timetable");
+		for (int i=0;i<Long.TripTime()*10;++i)
+		{
+			const float Step=Long.Position((i+1)*.1f)-Long.Position(i*.1f);
+			Steady=Steady && Step>-.1f && Step<90.6f;
+		}
+		CHECK(Steady && Long.Position(-5)==0 && Long.Position(Long.TripTime()+1)==Long.Length,"long line speed and terminals");
+		bool Served=true;
+		for (size_t i=0;i<Long.Stops.size();++i) Served=Served && std::abs(Long.Position(Long.Arrivals[i]+6)-Long.Stops[i])<.5f;
+		CHECK(Served,"every stop of a long line is served");
 	}
 	{
 		auto FreeFall=[](float Scale){

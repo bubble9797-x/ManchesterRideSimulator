@@ -77,7 +77,8 @@ OSM nodes and ways in longitude/latitude order, excluding relations. Bus
 tags include negative and directional values, so filter them and match the
 source geometry to shipped roads before placing lanes.
 
-Run `node make_trams.mjs` then `node make_transit.mjs ../../Saved/transport.geojson`.
+Run `node add_rail_decks.mjs` (rail bridge heights), `node make_trams.mjs`, `node make_transit.mjs ../../Saved/transport.geojson`
+and `node make_tram_lines.mjs` (tram services over the whole county). The first and last take `--check`.
 Append `--check` to either command to compare against committed data without writing.
 The overlay selects explicit left/right lanes by OSM way and cell, checks direction
 and allows 75 cm positional drift. It skips bridge and tunnel roads. Platform rings

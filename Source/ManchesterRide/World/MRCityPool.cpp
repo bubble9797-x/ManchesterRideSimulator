@@ -247,10 +247,8 @@ struct FMRCityPool
 		{
 			const auto& Route=Services[Line];
 			const auto& Schedule=Route.Schedule;
-			// Anchor the first service at Piccadilly even when an earlier stop is added.
-			const float Arrival=Schedule.Duration(Schedule.Stop)+
-				(Line==0 && Schedule.Second>Schedule.Stop ? Schedule.Dwell+Schedule.Duration(Schedule.Second-Schedule.Stop) : 0.f);
-			const float Start=FMath::Fmod(ServiceSeconds+Arrival-14+Line*38, float(Period));
+			// The central lines are set by when they reach Piccadilly.
+			const float Start=FMath::Fmod(ServiceSeconds+Route.Anchor-14+Line*38, float(Period));
 			for (float Clock=Start; Clock<Schedule.TripTime(); Clock+=Period)
 			{
 				const float Centre=Schedule.Position(Clock);
@@ -264,7 +262,9 @@ struct FMRCityPool
 					const FVector2D XY=(A+B)*.5;
 					float Ground=0;
 					if (!World->GetGroundHeight(XY.X,XY.Y,Ground)) continue;
-					const FVector P(XY,Ground+13);
+					float Rail=0;
+					if (!Route.Height(D,Ground,Rail)) continue;
+					const FVector P(XY,Rail+13);
 					if (!World->IsGroundReadyAt(P)) continue;
 					TramSections.Add(P);
 					const auto Q=FVector(B-A,0).Rotation().Quaternion();

@@ -1907,7 +1907,7 @@ namespace GeoBuild
 		// First pass: where every carriageway is, so kerbs can drop at junctions and nothing solid
 		// (bridge piers, lamp posts, street furniture) is ever built in a road.
 		FSegGrid Carriage;
-		struct FLot { FVector2D Edge, Along, Out; bool bHomes; }; // a point on the kerb line, and the way a house there would face
+		struct FLot { FVector2D Edge, Along, Out; bool bHomes, bMain; }; // a point on the kerb line, and the way a house there would face
 		TArray<FLot> Lots;
 		TArray<FBox2D> Occupied;
 		TArray<FVector2D> ThroughSamples; // every 3 m along public streets (not service roads): buildings on these get a passage
@@ -1931,7 +1931,10 @@ namespace GeoBuild
 				const TArray<TSharedPtr<FJsonValue>>& PtsJson = R->GetArrayField(TEXT("pts"));
 				if (ReadDeckZ(PtsJson).Num() > 0) continue; // bridge decks are above all this
 				const TArray<FVector2D> Pts = ReadPts(PtsJson);
-				if (Kind == TEXT("residential") || Kind == TEXT("minor"))
+				FString Limit;
+				R->TryGetStringField(TEXT("maxspeed"), Limit);
+				// Main roads through a town are built up too; dual carriageways between towns are not.
+				if (Kind == TEXT("residential") || Kind == TEXT("minor") || (Kind == TEXT("major") && (Limit == TEXT("20 mph") || Limit == TEXT("30 mph"))))
 				{
 					// Every 1.5 m along the whole street, bends included. The builder below picks the spacing.
 					double Left = 600.0;
@@ -1941,7 +1944,7 @@ namespace GeoBuild
 						const FVector2D Axis = (Pts[i + 1] - Pts[i]).GetSafeNormal(), Side(-Axis.Y, Axis.X);
 						for (; Left < Length; Left += 150.0)
 							for (const double Sign : { -1.0, 1.0 })
-								Lots.Add({ Pts[i] + Axis * Left + Side * (Sign * Width * 50.0), Axis, Side * Sign, Kind == TEXT("residential") });
+								Lots.Add({ Pts[i] + Axis * Left + Side * (Sign * Width * 50.0), Axis, Side * Sign, Kind == TEXT("residential"), Kind == TEXT("major") });
 						Left -= Length;
 					}
 				}
@@ -2376,7 +2379,8 @@ namespace GeoBuild
 				const double Bx = FMath::FloorToDouble(Lot.Edge.X / 12000.0), By = FMath::FloorToDouble(Lot.Edge.Y / 12000.0);
 				const float Pick = Hash01(Bx, By, 81), Far = FMath::Clamp(float(Lot.Edge.Size() / 1200000.0), 0.f, 1.f);
 				const int32 Type = Pick < 0.42f - 0.3f * Far ? 0 : Pick < 0.82f - 0.12f * Far ? 1 : Pick < 0.95f ? 2 : 3; // terrace, semi, detached, bungalow
-				if (!Lot.bHomes && Pick > 0.6f) continue; // through roads are built up only in part
+				if (!Lot.bHomes && !Lot.bMain && Pick > 0.7f) continue; // through roads are built up only in part
+				const bool bShops = Lot.bMain && Type == 0 && Hash01(Bx, By, 82) < 0.45f; // a parade of shops
 				static const double HalfX[4] = { 1080.0, 640.0, 470.0, 560.0 }, HalfY[4] = { 420.0, 440.0, 450.0, 430.0 }, Set[4] = { 430.0, 760.0, 900.0, 820.0 }, Gap[4] = { 60.0, 190.0, 260.0, 300.0 }, High[4] = { 580.0, 560.0, 570.0, 290.0 };
 				const double Hx = HalfX[Type], Hy = HalfY[Type];
 				const FVector2D C = Lot.Edge + Lot.Out * (Set[Type] + Hy), Local = C - Corner;
@@ -2403,7 +2407,7 @@ namespace GeoBuild
 				PitchedRoof(Secs[Brick], Outline, Top, Type != 0 && Hash01(Bx, By, 24) < 0.45f);
 				PaintNewVerts(Secs[Brick], BuildingColour(Brick, Style, Shade), Hash01(Bx, By, 25) < (Type ? 0.5f : 0.2f));
 				if (Type != 3 && FrontBoxes < MaxFrontBoxes)
-					FrontBoxes += StreetFront(Secs, T, Outline, Type == 0 ? EFront::Terrace : EFront::Semi, Top, Carriage, MaxFrontBoxes - FrontBoxes, FMath::Min(Rich, 0.6f), FloorHeight(Brick));
+					FrontBoxes += StreetFront(Secs, T, Outline, bShops ? EFront::Shop : Type == 0 ? EFront::Terrace : EFront::Semi, Top, Carriage, MaxFrontBoxes - FrontBoxes, FMath::Min(Rich, 0.6f), FloorHeight(Brick));
 				// A drive or front path, and a fence round the back garden where nothing is in its way.
 				const double PathAt = Type == 0 ? 0.0 : Hx + (Type == 1 ? 20.0 : 90.0);
 				const FVector2D FrontP = C - B + Lot.Along * PathAt, Kerb = Lot.Edge + Lot.Along * PathAt + Lot.Out * 40.0;
@@ -2424,7 +2428,30 @@ namespace GeoBuild
 				AddMapLine(MapLines, Outline, AMRGeoWorld::EMapLine::Building);
 				++Homes;
 			}
-			if (Homes) UE_LOG(LogManchesterRide, Log, TEXT("Filled cell %d,%d: %d homes beside %d mapped buildings"), Cell.X, Cell.Y, Homes, Mapped.Num());
+			// Unmapped land behind the houses: back gardens and small greens have trees in them, and a shed here and there.
+			int32 Garden = 0;
+			if (Lots.Num() > 0 && FVector2D(Corner + FVector2D(CellSizeCm * 0.5)).SizeSquared() > FMath::Square(200000.0))
+				for (double Y = Corner.Y + 700.0; Y < Corner.Y + CellSizeCm - 500.0 && Garden < 170; Y += 1450.0)
+					for (double X = Corner.X + 700.0; X < Corner.X + CellSizeCm - 500.0 && Garden < 170; X += 1450.0)
+					{
+						const float Chance = Hash01(X, Y, 91);
+						if (Chance > 0.5f) continue;
+						const FVector2D P(X + (Hash01(X, Y, 92) - 0.5) * 1000.0, Y + (Hash01(X, Y, 93) - 0.5) * 1000.0);
+						if (Carriage.Clearance(P) < 390.0 || !Open(P)) continue;
+						const FBox2D Room(P - FVector2D(330.0), P + FVector2D(330.0));
+						if (Occupied.ContainsByPredicate([&](const FBox2D& O) { return Room.Intersect(O); })) continue;
+						FVector2D D, On; const FRoadSeg* Path = nullptr;
+						if (NearestRoad(RoadSegs, P, 1200.0, D, On, Path) && FVector2D::Distance(P, On) < Path->HalfW + 250.0) continue;
+						if (Chance < 0.43f) Tree(Secs, T, P, 0.55f + 0.5f * Hash01(X, Y, 94));
+						else
+						{
+							const FQuat Turn(FVector::UpVector, Hash01(X, Y, 95) * PI);
+							MRMeshKit::Box(Secs[Bark], At3(T, P, 95.f), Turn, FVector(120, 90, 115));
+							MRMeshKit::Box(Secs[PropMetal], At3(T, P, 214.f), Turn, FVector(132, 102, 5));
+						}
+						++Garden;
+					}
+			if (Homes) UE_LOG(LogManchesterRide, Log, TEXT("Filled cell %d,%d: %d homes beside %d mapped buildings, %d garden trees and sheds"), Cell.X, Cell.Y, Homes, Mapped.Num(), Garden);
 		}
 		const bool Race = Cell==FIntPoint(-120,-11);
 		if (Race || Cell==FIntPoint(84,-30))
