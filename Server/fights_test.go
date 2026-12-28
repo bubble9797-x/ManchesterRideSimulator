@@ -48,7 +48,7 @@ func ofKind(msgs [][]byte, kind uint8) [][]byte {
 
 func TestFights(t *testing.T) {
 	s := socialServer(t, t.TempDir(), "Anna", "Ben", "Cat", "Dan")
-	a, b, c, d := s.join("Anna", 16), s.join("Ben", 16), s.join("Cat", 16), s.join("Dan", 16)
+	a, b, c, d := s.join("Anna", 17), s.join("Ben", 17), s.join("Cat", 17), s.join("Dan", 17)
 	s.fight(a, fightEnter, func(w *W) { w.U8(0) })
 	if a.fighting {
 		t.Fatal("a fight started on the main server")

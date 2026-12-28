@@ -39,7 +39,7 @@ func took(p *Player, kind uint8) [][]byte {
 
 func TestPlayerServers(t *testing.T) {
 	s := socialServer(t, t.TempDir(), "Anna", "Ben", "Cat", "Old")
-	a, b, c, old := s.join("Anna", 16), s.join("Ben", 16), s.join("Cat", 16), s.join("Old", 15)
+	a, b, c, old := s.join("Anna", 17), s.join("Ben", 17), s.join("Cat", 17), s.join("Old", 16)
 	all := []*Player{a, b, c, old}
 	clear := func() {
 		for _, p := range all {
@@ -169,7 +169,7 @@ func TestPlayerServers(t *testing.T) {
 
 func TestPlayerServerLimits(t *testing.T) {
 	s := socialServer(t, t.TempDir(), "Anna", "Ben", "Cat")
-	a, b, c := s.join("Anna", 16), s.join("Ben", 16), s.join("Cat", 16)
+	a, b, c := s.join("Anna", 17), s.join("Ben", 17), s.join("Cat", 17)
 	s.host(a, "x", "", 8)
 	s.host(a, "this name is far too long to be the name of a server", "", 8)
 	if len(s.rooms) != 0 {
