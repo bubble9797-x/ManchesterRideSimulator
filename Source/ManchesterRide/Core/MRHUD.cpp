@@ -224,7 +224,7 @@ void AMRHUD::DrawServerPlayerList()
 	const int32 Start = RiderPage*PerPage, End = FMath::Min(Start+PerPage, N-1);
 	Panel(X, Y, W, (110.f * S) + (1+End-Start) * RowH, UI::PanelBg);
 	if (Pages > 1) Text(FString::Printf(TEXT("Scroll   %d / %d"), RiderPage+1, Pages), X+W-20*S, Y+14*S, UI::White, .85f, true);
-	Text(FString::Printf(TEXT("%s   %s riders"), *SC->GetServerName(), *SC->RiderCount()), X + 20.f * S, Y + 14.f * S, UI::Accent, 1.f);
+	Text(FString::Printf(TEXT("%s   %s riders"), *SC->GetPlaceName(), *SC->RiderCount()), X + 20.f * S, Y + 14.f * S, UI::Accent, 1.f);
 	Text(TEXT("Rider"), X + 20.f * S, Y + 54.f * S, UI::Dim, 0.85f);
 	Text(TEXT("Vehicle"), X + 340.f * S, Y + 54.f * S, UI::Dim, 0.85f);
 	Text(TEXT("Ping"), X + W - 20.f * S, Y + 54.f * S, UI::Dim, 0.85f, true);

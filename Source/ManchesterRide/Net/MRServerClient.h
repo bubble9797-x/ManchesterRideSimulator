@@ -5,6 +5,7 @@
 #include "Containers/Ticker.h"
 #include "Net/MRNetTypes.h"
 #include "Net/MRServerLink.h"
+#include "World/MRWorldEnvironment.h"
 #include "MRServerClient.generated.h"
 
 class AMRRideVehicle;
@@ -78,6 +79,16 @@ struct FMRRideOut
 	FString Host, Label;
 	FVector2D Point = FVector2D::ZeroVector;
 	TArray<TPair<FString, uint8>> Riders; // 0 invited, 1 coming, 2 lost connection
+};
+
+/** A server another rider hosts from their game. It runs inside the Manchester server. Id 0 is the main server. */
+struct FMRRoom
+{
+	uint32 Id = 0;
+	FString Name, Host;
+	int32 Riders = 0, Max = 0;
+	uint8 Mode = 0; // 0 free roam, 1 Heroes & Villains
+	bool bLocked = false, bMine = false;
 };
 
 /**
@@ -157,6 +168,24 @@ public:
 	/** Set once, when you have just accepted an invitation. */
 	bool TakeMeetingPoint(FVector2D& Out);
 
+	// Player servers (MRRooms.cpp)
+	bool HasRooms() const { return IsOnline() && bRoomsReady; }
+	bool LacksRooms() const { return IsOnline() && !bRoomsReady && FPlatformTime::Seconds() - OnlineSince > 6.0; }
+	const TArray<FMRRoom>& GetRooms() const { return Rooms; }
+	/** Where you are riding now. */
+	const FMRRoom& GetRoom() const { return Room; }
+	FString GetPlaceName() const { return Room.Id ? Room.Name : ServerName; }
+	void AskForRooms();
+	/** Opens your server, or changes it. Signs in first when that is still needed. */
+	void HostRoom(const FString& Name, const FString& Password, int32 Most, uint8 Mode);
+	void JoinRoom(uint32 Id, const FString& Password);
+	void LeaveRoom();
+	void CloseRoom();
+	void KickFromRoom(const FString& Name);
+	void SetRoomSky(int32 Weather, float Hours);
+	bool ConsumeJustMoved() { const bool b = bJustMoved; bJustMoved = false; return b; }
+	bool WasRefused() const { return bRoomSaidNo; }
+
 	// Update download
 	int64 GetUpdateReceived() const { return UpdReceivedBytes; }
 	int64 GetUpdateSize() const { return UpdSize; }
@@ -175,6 +204,9 @@ private:
 	AMRRideVehicle* LocalVehicle() const;
 	void SendLook();
 	void HandleSocial(MRNet::FReader& R);
+	void HandleRoom(MRNet::FReader& R);
+	void ForgetRooms();
+	void RestoreSky();
 	void SetRelation(const FString& Name, EMRRelation Relation, bool bOnline);
 	void UpdateRiders();
 	void DestroyRider(FMRServerRider& R);
@@ -229,6 +261,16 @@ private:
 	TArray<FString> Notices;
 	TOptional<FVector2D> NewMeetingPoint;
 	bool bSocialReady = false;
+
+	// player servers
+	struct FWantedRoom { FString Name, Password; int32 Most = 0; uint8 Mode = 0; };
+	struct FSky { EMRWeather Weather; float Hours; bool bLocked; };
+	TArray<FMRRoom> Rooms, IncomingRooms;
+	FMRRoom Room;
+	TOptional<FWantedRoom> WantedRoom; // open this one once signed in
+	TOptional<FSky> SkyBefore;         // your own weather, for when you come back
+	bool bRoomsReady = false, bJustMoved = false, bRoomSaidNo = false;
+	double RoomsAsked = 0.0;
 	double OnlineSince = 0.0;
 
 	// voice

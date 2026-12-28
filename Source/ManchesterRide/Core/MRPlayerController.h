@@ -43,6 +43,7 @@ enum class EMRMenuScreen : uint8
 	Heroes,         // Heroes & Villains: choose who to be
 	GunBench,       // parts for the Drive By guns
 	MyGarage,       // what stands in the garage on Faraday Street
+	HostRoom, RoomPassword, // player servers
 };
 
 /** One row in the canvas menu (drawn by AMRHUD). Left/Right adjust, Confirm activates. */
@@ -367,6 +368,11 @@ private:
 	void TickMenu(float DeltaTime);
 	void LeaveRider(bool bKeep);
 	void BuildFriendsMenu();
+	void BuildRooms();
+	FString MyRoomName() const;
+	void CheckRooms();
+	struct FMRRoomPick { uint32 Id = 0; FString Name, Host; } RoomTarget;
+	FString RoomPassDraft;
 	void OpenPerson(const FString& Name);
 	void BeginRebind(FName Action);
 	bool FinishRebind(const FKey& Key);

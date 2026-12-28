@@ -46,7 +46,7 @@ var commandHelp = map[string]cmdInfo{
 	"version":   {"version", "server and game versions", false},
 }
 
-const serverVersion = "1.3.0"
+const serverVersion = "1.4.0"
 
 func (s *Server) reply(p *Player, text string) {
 	if p == nil {
@@ -132,6 +132,9 @@ func (s *Server) runCommand(p *Player, line string) {
 		return
 	}
 	isOp := p == nil || p.op
+	if !isOp && s.roomCommand(p, cmd, args, rest) {
+		return
+	}
 	if known && info.op && !isOp {
 		s.fail(p, "You need to be an operator to use "+slash(p)+cmd+".")
 		return
@@ -154,6 +157,9 @@ func (s *Server) runCommand(p *Player, line string) {
 	case "list":
 		names := make([]string, 0, len(s.players))
 		for _, o := range s.players {
+			if p != nil && o.room != p.room {
+				continue
+			}
 			n := o.name
 			if o.op {
 				n += " (op)"
@@ -161,7 +167,11 @@ func (s *Server) runCommand(p *Player, line string) {
 			names = append(names, n)
 		}
 		sort.Strings(names)
-		s.reply(p, s.population()+" online")
+		if p != nil && p.room != nil {
+			s.reply(p, fmt.Sprintf("%d/%d riders on %s", len(names), p.room.max, p.room.name))
+		} else {
+			s.reply(p, s.population()+" online")
+		}
 		for len(names) > 0 {
 			n := min(20, len(names))
 			s.reply(p, strings.Join(names[:n], ", "))
@@ -387,7 +397,7 @@ func (s *Server) runCommand(p *Player, line string) {
 			return
 		}
 		s.weather = v
-		s.broadcastReliable(s.envMsg(), nil)
+		s.broadcastEnv()
 		s.reply(p, "Weather set to "+strings.ToLower(args[0])+".")
 
 	case "time":
@@ -418,7 +428,7 @@ func (s *Server) runCommand(p *Player, line string) {
 			return
 		}
 		s.hours = float32(math.Mod(float64(h), 24))
-		s.broadcastReliable(s.envMsg(), nil)
+		s.broadcastEnv()
 		s.reply(p, fmt.Sprintf("Time set to %02d:%02d.", int(s.hours), int((s.hours-float32(int(s.hours)))*60)))
 
 	case "motd":
@@ -455,6 +465,9 @@ func (s *Server) runCommand(p *Player, line string) {
 	case "status":
 		up := time.Since(s.started).Round(time.Second)
 		s.reply(p, fmt.Sprintf("Up %s. %s online, %d connections, %d accounts.", up, s.population(), len(s.sessions), len(s.store.Accounts)))
+		for _, r := range s.rooms {
+			s.reply(p, fmt.Sprintf("  Player server %q by %s: %d/%d riders", r.name, r.hostTag, s.roomCount(r), r.max))
+		}
 		s.reply(p, fmt.Sprintf("Traffic: %.1f MB in, %.1f MB out. UDP port %d.", float64(s.bytesIn)/1e6, float64(s.bytesOut)/1e6, s.port))
 		if s.update != nil {
 			s.reply(p, fmt.Sprintf("Game update offered: %s (build %d), %s, %.0f MB.", s.update.Version, s.update.Build, s.update.Name, float64(s.update.Size)/1048576))
@@ -556,6 +569,10 @@ func (s *Server) cmdTeleport(p *Player, args []string, isOp bool, usage func()) 
 		}
 		if to == who {
 			s.fail(p, "That's you.")
+			return
+		}
+		if to.room != who.room {
+			s.fail(p, to.name+" is on another server.")
 			return
 		}
 		x, y, z, yaw := stateOf(to)

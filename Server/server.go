@@ -25,20 +25,24 @@ type Player struct {
 	name     string
 	op       bool
 	stuntState
-	vehicle string
-	paint   uint32
-	jacket  uint32
-	helmet  uint32
-	look    string
-	state   [StateSize]byte
-	hasPos  bool
-	dirty   bool
-	poseSeq uint32
-	chatLog []time.Time
-	voiceN  int
-	voiceAt time.Time
-	replyTo string
-	joined  time.Time
+	vehicle  string
+	paint    uint32
+	jacket   uint32
+	helmet   uint32
+	look     string
+	state    [StateSize]byte
+	hasPos   bool
+	dirty    bool
+	poseSeq  uint32
+	chatLog  []time.Time
+	voiceN   int
+	voiceAt  time.Time
+	replyTo  string
+	joined   time.Time
+	room     *Room // nil: the main server
+	roomLog  []time.Time
+	roomSeen time.Time
+	fightState
 }
 
 type Session struct {
@@ -88,6 +92,8 @@ type Server struct {
 	chunkBuf  []byte
 	lastPings time.Time
 	port      int
+	rooms     map[uint32]*Room
+	nextRoom  uint32
 }
 
 func (s *Server) post(f func()) { s.events <- f }
@@ -338,7 +344,7 @@ func (s *Server) handleMsg(sess *Session, m []byte) {
 			s.setStunt(p, 0, time.Now())
 		}
 		p.vehicle, p.paint, p.jacket, p.helmet, p.look = veh, paint, jacket, helmet, look
-		s.broadcastReliable(s.playerMsg(p), nil)
+		s.broadcastRoom(p.room, s.playerMsg(p), nil)
 	case CChat:
 		if p == nil {
 			return
@@ -392,13 +398,21 @@ func (s *Server) handleMsg(sess *Session, m []byte) {
 		w.U16(p.id)
 		w.Bytes(m[1:])
 		for _, o := range s.players {
-			if o != p && !s.muted(p, o) {
+			if o != p && o.room == p.room && !s.muted(p, o) {
 				s.sendPlain(o.sess, o.sess.ch.Immediate(w.b))
 			}
 		}
 	case CSocial:
 		if p != nil {
 			s.handleSocial(p, r, time.Now())
+		}
+	case CRoom:
+		if p != nil {
+			s.handleRoom(p, r, time.Now())
+		}
+	case CFight:
+		if p != nil {
+			s.handleFight(p, r, time.Now())
 		}
 	case CPing:
 		t := r.U32()
@@ -655,16 +669,17 @@ func (s *Server) finishLogin(sess *Session, a *Account, issueToken bool) {
 	w.U8(0) // reserved legacy capabilities
 	sess.ch.Reliable(w.b)
 	for _, o := range s.players {
-		if o != p {
+		if o != p && o.room == nil {
 			sess.ch.Reliable(s.playerMsg(o))
 		}
 	}
 	if s.weather >= 0 || s.hours >= 0 {
 		sess.ch.Reliable(s.envMsg())
 	}
-	s.broadcastReliable(s.playerMsg(p), p)
+	s.broadcastRoom(nil, s.playerMsg(p), p)
 	Info("%s joined the game (%s, game %s)", p.name, s.addrOf(sess), sess.version)
-	s.broadcastChat(ChatSystem, "", p.name+" joined the game")
+	s.broadcastRoom(nil, chatMsg(ChatSystem, "", p.name+" joined the game"), nil)
+	s.tellRoom(p)
 	s.socialJoin(p)
 }
 
@@ -732,7 +747,7 @@ func (s *Server) broadcastChat(kind uint8, from, text string) {
 func (s *Server) chatFrom(p *Player, kind uint8, text string) {
 	msg := chatMsg(kind, senderName(p), text)
 	for _, o := range s.players {
-		if !s.muted(p, o) {
+		if (p == nil || o.room == p.room) && !s.muted(p, o) {
 			o.sess.ch.Reliable(msg)
 		}
 	}
@@ -755,9 +770,12 @@ func (s *Server) removePlayer(p *Player, why string) {
 	w := &W{}
 	w.U8(SPlayerLeave)
 	w.U16(p.id)
-	s.broadcastReliable(w.b, nil)
+	s.broadcastRoom(p.room, w.b, nil)
 	Info("%s left the game (%s)", p.name, why)
-	s.broadcastChat(ChatSystem, "", p.name+" left the game")
+	s.broadcastRoom(p.room, chatMsg(ChatSystem, "", p.name+" left the game"), nil)
+	if p.room != nil && s.roomCount(p.room) == 0 {
+		p.room.empty = time.Now()
+	}
 	s.socialLeave(p)
 }
 
@@ -807,6 +825,7 @@ func (s *Server) tick() {
 	}
 
 	s.socialTick(now)
+	s.roomTick(now)
 
 	// Ride states: everyone who moved since the last tick, to everyone else.
 	var dirty []*Player
@@ -829,7 +848,7 @@ func (s *Server) tick() {
 				w, n = nil, 0
 			}
 			for _, p := range dirty {
-				if p == to {
+				if p == to || p.room != to.room {
 					continue
 				}
 				// Keep map pins current at ~2 Hz outside the visible area. Spread the
@@ -855,27 +874,25 @@ func (s *Server) tick() {
 
 	if now.Sub(s.lastPings) > time.Second && len(s.players) > 0 {
 		s.lastPings = now
-		w := &W{b: []byte{SPings, 0}}
-		flush := func() {
-			if w.b[1] == 0 {
-				return
-			}
-			for _, p := range s.players {
-				p.sess.ch.Unreliable(w.b)
-			}
-			w = &W{b: []byte{SPings, 0}}
-		}
+		// Everyone's ping, to the riders on the same server.
+		pages := map[*Room][]*W{}
 		for _, p := range s.players {
+			list := pages[p.room]
+			if len(list) == 0 || list[len(list)-1].b[1] == 255 {
+				list = append(list, &W{b: []byte{SPings, 0}})
+				pages[p.room] = list
+			}
+			w := list[len(list)-1]
 			w.U16(p.id)
 			w.U16(uint16(min(p.sess.ch.srtt, 9999)))
 			w.b[1]++
-			if w.b[1] == 255 {
-				flush()
+		}
+		for _, p := range s.players {
+			for _, w := range pages[p.room] {
+				p.sess.ch.Unreliable(w.b)
 			}
 		}
-		flush()
 	}
-
 	for _, sess := range s.sessions {
 		s.flush(sess, now)
 	}

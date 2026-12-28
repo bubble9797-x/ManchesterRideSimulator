@@ -205,7 +205,7 @@ void AMRPlayerController::CheckMenus()
 	case 32: Selected = 0; P->PlayerName.Reset(); Type(TEXT("Test Rider")); Report(P->PlayerName == TEXT("Test Rider") && Screen == EMRMenuScreen::Settings, TEXT("player name takes typing with spaces")); break;
 	case 33: CloseMenu(); OpenMenu(EMRMenuScreen::Main); Selected = 3; OnMenuConfirm(FInputActionValue()); break;
 	case 34:
-		for (const TCHAR* Label : { TEXT("Manchester server"), TEXT("Friends"), TEXT("Host a session"), TEXT("Join by address"), TEXT("Server browser"), TEXT("Voice chat") })
+		for (const TCHAR* Label : { TEXT("Manchester server"), TEXT("Friends"), TEXT("Host a server"), TEXT("Join by address"), TEXT("Server browser"), TEXT("Voice chat") })
 		{
 			Selected = RowOf(Label);
 			const bool bThere = Selected != INDEX_NONE;

@@ -1,6 +1,7 @@
-﻿# Friends and ride-outs with three real game clients on a throwaway loopback relay. Uses the menus themselves.
+# Friends and ride-outs with three real game clients on a throwaway loopback relay. Uses the menus themselves.
+# -Check Rooms runs player servers instead: Anna hosts, Ben joins, Cat stays on the main server.
 # Anna and Ben become friends, ride out and fall out. Cat is a stranger who must learn nothing about it.
-param([ValidateRange(1024,65535)][int]$Port=19483,[string]$Pictures='')
+param([ValidateRange(1024,65535)][int]$Port=19483,[string]$Pictures='',[ValidateSet('Friends','Rooms')][string]$Check='Friends')
 $ErrorActionPreference='Stop'
 $root=(Resolve-Path "$PSScriptRoot\..\..").Path
 $ue=if($env:MR_UE_ROOT){$env:MR_UE_ROOT}else{'C:\Program Files\Epic Games\UE_5.5'}
@@ -31,7 +32,7 @@ try {
     foreach($role in 'Cat','Anna','Ben') {
         # Only Ben draws, for the pictures. The others run the same menus without a screen.
         $screen=if($role -eq 'Ben'){@('-RenderOffscreen','-ForceRes','-windowed','-ResX=1920','-ResY=1080')}else{@('-nullrhi')}
-        $options=@("`"$project`"",'-game','-NoMenu',"-MRFriendsCheck=$role","-Server=127.0.0.1:$Port","`"-UserDir=$dir\$role`"","`"-abslog=$dir\$role.log`"",
+        $options=@("`"$project`"",'-game','-NoMenu',"-MR${Check}Check=$role","-Server=127.0.0.1:$Port","`"-UserDir=$dir\$role`"","`"-abslog=$dir\$role.log`"",
             '-nosound','-unattended','-nosplash','"-ExecCmds=t.MaxFPS 20"')+$screen
         $process=Start-Process -FilePath $editor -ArgumentList $options -PassThru -WindowStyle Hidden
         $null=$process.Handle
@@ -48,11 +49,11 @@ try {
     }
     $stdout.Result | Set-Content "$dir\relay.log"
 }
-$checks=@(Select-String -Path "$dir\Anna.log","$dir\Ben.log","$dir\Cat.log" -Pattern 'FriendsCheck (PASS|FAIL).*' | ForEach-Object {$_.Matches[0].Value})
+$checks=@(Select-String -Path "$dir\Anna.log","$dir\Ben.log","$dir\Cat.log" -Pattern "${Check}Check (PASS|FAIL).*" | ForEach-Object {$_.Matches[0].Value})
 $checks | ForEach-Object {Write-Host $_}
-if($Pictures){ New-Item -ItemType Directory -Force $Pictures | Out-Null; Get-ChildItem "$dir\Ben\Saved\Friends-*.png" | Copy-Item -Destination $Pictures }
-$saved=Get-Content -Raw "$data\friends.json"
+if($Pictures){ New-Item -ItemType Directory -Force $Pictures | Out-Null; Get-ChildItem "$dir\Ben\Saved\$Check-*.png" | Copy-Item -Destination $Pictures }
+$saved=if(Test-Path "$data\friends.json"){Get-Content -Raw "$data\friends.json"}
 if($saved -match 'hash|salt|token|127\.0\.0\.1'){throw 'friends.json holds more than names'}
 if(Select-String -Path "$dir\*.log" -Quiet -Pattern 'Fatal error|Ensure condition failed'){throw "A client reported an engine failure. See $dir"}
-if(@($checks | Where-Object {$_ -match 'FAIL'}).Count -or $checks.Count -ne 19){throw "Friends checks incomplete or failed ($($checks.Count) reported). See $dir"}
-Write-Host "PASS friends, ride-outs, blocking and privacy with three clients ($($checks.Count) checks)"
+if(@($checks | Where-Object {$_ -match 'FAIL'}).Count -or $checks.Count -ne $(if($Check -eq 'Rooms'){16}else{19})){throw "$Check checks incomplete or failed ($($checks.Count) reported). See $dir"}
+Write-Host "PASS $Check with three clients ($($checks.Count) checks)"

@@ -165,7 +165,7 @@ void AMRHUD::DrawSessionInfo(AMRPlayerController* PC)
 	FString Title, Detail;
 	if (SC && SC->IsOnline())
 	{
-		Title = SC->GetServerName();
+		Title = SC->GetPlaceName();
 		Detail = FString::Printf(TEXT("%s riders   %d ms   T chat   V talk   Tab riders"), *SC->RiderCount(), SC->GetPingMs());
 	}
 	else if (GI && GI->IsInMultiplayer())

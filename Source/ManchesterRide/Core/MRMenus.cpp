@@ -91,6 +91,7 @@ bool AMRPlayerController::IsPreviewScreen(EMRMenuScreen S)
 	case EMRMenuScreen::ServerRegister: case EMRMenuScreen::Voice: case EMRMenuScreen::More: case EMRMenuScreen::Condition:
 	case EMRMenuScreen::Host: case EMRMenuScreen::Join: case EMRMenuScreen::Browser: case EMRMenuScreen::Mods:
 	case EMRMenuScreen::Friends: case EMRMenuScreen::AddFriend: case EMRMenuScreen::Riders: case EMRMenuScreen::Person: case EMRMenuScreen::RideOuts:
+	case EMRMenuScreen::HostRoom: case EMRMenuScreen::RoomPassword:
 		return true;
 	default: return false;
 	}
@@ -103,6 +104,7 @@ bool AMRPlayerController::IsNetworkScreen(EMRMenuScreen S)
 	case EMRMenuScreen::Multiplayer: case EMRMenuScreen::Server: case EMRMenuScreen::Host: case EMRMenuScreen::Join:
 	case EMRMenuScreen::Browser: case EMRMenuScreen::ServerLogin: case EMRMenuScreen::ServerRegister: case EMRMenuScreen::Voice:
 	case EMRMenuScreen::Friends: case EMRMenuScreen::AddFriend: case EMRMenuScreen::Riders: case EMRMenuScreen::Person:
+	case EMRMenuScreen::HostRoom: case EMRMenuScreen::RoomPassword:
 		return true;
 	default: return false;
 	}
@@ -227,6 +229,11 @@ void AMRPlayerController::RebuildMenu()
 	case EMRMenuScreen::Person:
 	case EMRMenuScreen::RideOuts:
 		BuildFriendsMenu();
+		break;
+
+	case EMRMenuScreen::HostRoom:
+	case EMRMenuScreen::RoomPassword:
+		BuildRooms();
 		break;
 
 	case EMRMenuScreen::Main:
@@ -522,19 +529,19 @@ void AMRPlayerController::RebuildMenu()
 		{
 			Open(TEXT("globe"), TEXT("Manchester server"), EMRMenuScreen::Server, bOnline ? TEXT("You are connected. Chat, voice and leaving are in here.")
 				: SC && SC->HasSavedLogin() ? TEXT("Join with your saved login.") : TEXT("Log in or create an account to ride together."));
+			FMRMenuItem& Browse = Open(TEXT("list"), TEXT("Server browser"), EMRMenuScreen::Browser, TEXT("Servers other riders are hosting, your favourites and recent ones."));
+			if (bOnline && SC->GetRoom().Id) Browse.Extra = SC->GetRoom().Name;
+			Open(TEXT("server"), bOnline && SC->GetRoom().bMine ? TEXT("Your server") : TEXT("Host a server"), EMRMenuScreen::HostRoom, TEXT("Open your own server from here. It shows in everyone's server browser."));
 			Social();
 			const bool bRelay = bOnline || (SC && SC->IsBusy());
 			if (!bRelay)
 			{
-				Open(TEXT("server"), TEXT("Host a session"), EMRMenuScreen::Host, TEXT("Run a session on this PC and share its address."));
 				Open(TEXT("link"), TEXT("Join by address"), EMRMenuScreen::Join, TEXT("Enter an address a friend gave you."));
-				Open(TEXT("list"), TEXT("Server browser"), EMRMenuScreen::Browser, TEXT("Your favourite and recent sessions."));
 				const EMRConnectError E = GI->GetLastError();
 				if (E == EMRConnectError::Timeout || E == EMRConnectError::Disconnected || E == EMRConnectError::ServerUnavailable)
 					Add(TEXT("play"), TEXT("Reconnect"), FString(), [GI]() { GI->Reconnect(); }).Help = GI->GetLastJoinAddress();
 			}
 			Open(TEXT("mic"), TEXT("Voice chat"), EMRMenuScreen::Voice, TEXT("Microphone, range and volume."));
-			if (bRelay) Info(TEXT("Leave the Manchester server to host or join another session."));
 		}
 		if (!GI->GetStatusText().IsEmpty()) Info(GI->GetStatusText().ToString());
 		break;
@@ -589,9 +596,11 @@ void AMRPlayerController::RebuildMenu()
 	case EMRMenuScreen::Browser:
 	{
 		Title = FText::FromString(TEXT("Server browser"));
-		const bool bFavourites = Tab == 0;
-		TabNames = { TEXT("Favourites"), TEXT("Recent") };
+		const bool bFavourites = Tab == 1;
+		TabNames = { TEXT("Player servers"), TEXT("Favourites"), TEXT("Recent") };
 		TabHint();
+		if (Tab == 0) { BuildRooms(); break; }
+		if (bOnline || (SC && SC->IsBusy())) { Info(TEXT("Leave the Manchester server to join one of these.")); break; }
 		if (bFavourites)
 		{
 			for (const FMRServerEntry& E : P->Favourites)

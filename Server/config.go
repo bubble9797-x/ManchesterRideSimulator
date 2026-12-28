@@ -36,6 +36,8 @@ var configDefaults = []struct{ key, val, help string }{
 	{"white-list", "false", "Only accounts on whitelist.json can join"},
 	{"allow-player-teleport", "true", "Let everyone use /tp to riders (ops can always)"},
 	{"voice-chat", "true", "Relay voice chat"},
+	{"player-servers", "true", "Let players host their own servers from the game (they run inside this one)"},
+	{"player-servers-max", "40", "Most player servers open at once"},
 	{"update-rate-kbps", "3000", "Fastest a player downloads a game update from this server (KB/s per player)"},
 	{"login-timeout-days", "60", "How long the game stays logged in without typing the password"},
 }

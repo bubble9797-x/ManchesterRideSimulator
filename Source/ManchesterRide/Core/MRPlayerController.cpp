@@ -527,6 +527,9 @@ void AMRPlayerController::PlayerTick(float DeltaTime)
 	else if (FCString::Strifind(FCommandLine::Get(),TEXT("-MRFriendsCheck=")) && FParse::Param(FCommandLine::Get(),TEXT("NoMenu")) &&
 		FString(FCommandLine::Get()).Contains(TEXT("-UserDir=")) && V && GetWorld()->GetTimeSeconds()>3.f)
 		CheckFriends();
+	else if (FCString::Strifind(FCommandLine::Get(),TEXT("-MRRoomsCheck=")) && FParse::Param(FCommandLine::Get(),TEXT("NoMenu")) &&
+		FString(FCommandLine::Get()).Contains(TEXT("-UserDir=")) && V && GetWorld()->GetTimeSeconds()>3.f)
+		CheckRooms();
 #endif
 
 	if (UMRServerClient* SC = GetServer())
@@ -535,6 +538,11 @@ void AMRPlayerController::PlayerTick(float DeltaTime)
 		{
 			LoginPassword.Reset(); RegPassword.Reset(); RegPassword2.Reset();
 			CloseMenu(); // on the server: ride
+		}
+		if (SC->ConsumeJustMoved() && (Screen == EMRMenuScreen::Browser || Screen == EMRMenuScreen::RoomPassword))
+		{
+			RoomPassDraft.Reset();
+			CloseMenu(); // on another server: ride
 		}
 		if (bChatOpen && !SC->IsOnline()) CloseChat();
 		if (FVector2D Meet; SC->TakeMeetingPoint(Meet)) SetWaypoint(Meet);

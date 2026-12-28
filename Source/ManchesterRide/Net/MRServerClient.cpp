@@ -200,6 +200,7 @@ void UMRServerClient::Disconnect()
 	if (Link) Link->Close(true);
 	ResetSession();
 	CloseDownload(false);
+	WantedRoom.Reset();
 	State = EMRServerState::Offline;
 	StatusText = LOCTEXT("Left", "You left the server.");
 	UE_LOG(LogManchesterRide, Log, TEXT("Server: disconnected"));
@@ -220,6 +221,7 @@ void UMRServerClient::Fail(const FText& Why)
 	if (Link) Link->Close(false);
 	ResetSession();
 	CloseDownload(false);
+	WantedRoom.Reset();
 	State = EMRServerState::Failed;
 }
 
@@ -238,6 +240,7 @@ void UMRServerClient::ResetSession()
 	Friends.Reset(); Invites.Reset(); Notices.Reset(); NewMeetingPoint.Reset();
 	RideOut = FMRRideOut();
 	bSocialReady = false;
+	ForgetRooms();
 	StopVoice();
 	MyId = 0;
 	bOp = false;
@@ -484,6 +487,9 @@ void UMRServerClient::HandleMessage(const std::vector<uint8_t>& M)
 	}
 	case SSocial:
 		if (IsOnline()) HandleSocial(R);
+		break;
+	case SRoom:
+		if (IsOnline()) HandleRoom(R);
 		break;
 	case SKick:
 		Fail(FText::Format(LOCTEXT("Kicked", "Disconnected by the server: {0}"), T(R.Str())));

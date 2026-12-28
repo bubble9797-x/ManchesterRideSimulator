@@ -112,6 +112,9 @@ public:
 	UPROPERTY() int32 CustomScale=85;
 
 	// Multiplayer
+	UPROPERTY() FString RoomName;                          // your player server; empty is "<name>'s server"
+	UPROPERTY() int32 RoomMax = 16;
+	UPROPERTY() uint8 RoomMode = 0;
 	UPROPERTY() FString SessionName = TEXT("Manchester Freeride");
 	UPROPERTY() int32 HostPort = 7777;
 	UPROPERTY() int32 HostMaxPlayers = 8;

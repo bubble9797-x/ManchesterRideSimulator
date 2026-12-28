@@ -43,6 +43,9 @@ const (
 	CLogout  = 0x09 // forget the remembered-login token
 	CSocial  = 0x10 // u8 action ...  friends and ride-outs, see social.go
 
+	CRoom  = 0x11 // u8 action ...  player servers, see rooms.go
+	CFight = 0x12 // u8 action ...  Heroes & Villains on a player server, see fights.go
+
 	// server -> client
 	SLoginResult = 0x81
 	SPlayer      = 0x82 // u16 id str name u8 op str vehicle u32 paint u32 jacket u32 helmet str look
@@ -60,6 +63,9 @@ const (
 	SFocus       = 0x8F
 	SPings       = 0x8D // u8 n  n x (u16 id, u16 ms)
 	SSocial      = 0x91 // u8 kind ...  only sent to game build 15 and later, see social.go (0x90 is stunts.go)
+
+	SRoom  = 0x92 // u8 kind ...  only sent to game build 16 and later, see rooms.go
+	SFight = 0x93 // u8 kind ...  see fights.go
 
 	StateSize = 35
 	ChunkSize = 1024
