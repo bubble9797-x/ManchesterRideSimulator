@@ -1790,7 +1790,7 @@ namespace GeoBuild
 		}
 
 		// Painted areas (clipped to this cell by the pipeline). Higher priority wins where they overlap.
-		struct FArea { TArray<FVector2D> Ring; FBox2D Bounds; int32 Group; int32 Priority; };
+		struct FArea { TArray<FVector2D> Ring; FBox2D Bounds; int32 Group; int32 Priority; bool bScrub = false; };
 		TArray<FArea> AreaList;
 		const TArray<TSharedPtr<FJsonValue>>* Areas;
 		if (Root->TryGetArrayField(TEXT("areas"), Areas))
@@ -1805,7 +1805,7 @@ namespace GeoBuild
 				else if (Kind == TEXT("car_park")) { Ar.Group = MinorRoad; Ar.Priority = 5; }
 				else if (Kind == TEXT("woodland")) { Ar.Group = Woodland; Ar.Priority = 4; }
 				else if (Kind == TEXT("green")) { Ar.Group = Grass; Ar.Priority = 3; }
-				else if (Kind == TEXT("scrub")) { Ar.Group = DirtPath; Ar.Priority = 3; }
+				else if (Kind == TEXT("scrub")) { Ar.Group = Grass; Ar.Priority = 3; Ar.bScrub = true; } // heath and moor: rough grass, bushes, rocks
 				else if (Kind == TEXT("quarry")) { Ar.Group = Gravel; Ar.Priority = 3; }
 				else if (Kind == TEXT("farmland")) { Ar.Group = Grass; Ar.Priority = 2; }
 				else if (Kind == TEXT("industrial") || Kind == TEXT("retail")) { Ar.Group = Paving; Ar.Priority = 1; }
@@ -2766,7 +2766,7 @@ namespace GeoBuild
 			for (const FArea& Ar : AreaList)
 			{
 				const bool bWood = Ar.Group == Woodland;
-				const bool bPark = Ar.Group == Grass && Ar.Priority == 3;
+				const bool bPark = Ar.Group == Grass && Ar.Priority == 3 && !Ar.bScrub;
 				if (!bWood && !bPark) continue;
 				const double Step = bWood ? 900.0 : 1700.0;
 				const float Chance = bWood ? 0.85f : 0.35f;
@@ -2783,6 +2783,63 @@ namespace GeoBuild
 						if (NearestRoad(RoadSegs, P, 2000.0, D, C, S) && FVector2D::Distance(P, C) < S->HalfW + 250.0) continue;
 						Tree(Secs, T, P, bWood ? 1.f : 1.15f);
 						++Trees;
+					}
+			}
+		}
+
+		// Countryside: hedges round the fields, with a tree here and there; scrub and boulders on open land nobody mapped.
+		{
+			const double X0 = Cell.X * static_cast<double>(CellSizeCm), Y0 = Cell.Y * static_cast<double>(CellSizeCm);
+			// The dirt park's trails reach 800 m from its hub and plant their own trees; the race loop is 100 m across.
+			const FVector2D Mid(X0 + CellSizeCm * 0.5, Y0 + CellSizeCm * 0.5), Park(84.5 * CellSizeCm, -29.5 * CellSizeCm), RaceHub(-119.5 * CellSizeCm, -10.5 * CellSizeCm);
+			const bool bTrails = FVector2D::Distance(Mid, Park) < 100000.0 || FVector2D::Distance(Mid, RaceHub) < 20000.0;
+			auto OffRoad = [&](const FVector2D& P, double Room)
+			{
+				if (bTrails && (FVector2D::Distance(P, Park) < 82000.0 || FVector2D::Distance(P, RaceHub) < 12500.0)) return false;
+				FVector2D D, C; const FRoadSeg* S = nullptr;
+				return !NearestRoad(RoadSegs, P, 2000.0, D, C, S) || FVector2D::Distance(P, C) > S->HalfW + Room;
+			};
+			int32 Hedges = 0;
+			for (const FArea& Ar : AreaList)
+			{
+				if (Ar.Group != Grass || Ar.Priority != 2) continue;
+				for (int32 i = 0; i < Ar.Ring.Num(); ++i)
+				{
+					const FVector2D A = Ar.Ring[i], B = Ar.Ring[(i + 1) % Ar.Ring.Num()];
+					// Outlines are clipped at the cell edge; that side is not the edge of a field.
+					auto OnRim = [&](double U, double V, double From) { return FMath::Abs(U - V) < 2.0 && (FMath::Abs(U - From) < 2.0 || FMath::Abs(U - From - CellSizeCm) < 2.0); };
+					if (OnRim(A.X, B.X, X0) || OnRim(A.Y, B.Y, Y0)) continue;
+					const double Len = FVector2D::Distance(A, B);
+					const int32 N = FMath::Max(1, FMath::RoundToInt32(Len / 900.0));
+					for (int32 k = 0; k < N && Hedges < 420; ++k)
+					{
+						const FVector2D P = FMath::Lerp(A, B, double(k) / N), Q = FMath::Lerp(A, B, double(k + 1) / N), M = (P + Q) * 0.5;
+						if (Hash01(M.X, M.Y, 61) < 0.07f || !OffRoad(P, 170.0) || !OffRoad(M, 170.0) || !OffRoad(Q, 170.0)) continue; // a gap or a gate
+						const float High = 115.f + 55.f * Hash01(M.X, M.Y, 62);
+						MRMeshKit::Bar(Secs[Foliage], At3(T, P, High * 0.5f - 12.f), At3(T, Q, High * 0.5f - 12.f), 95.f + 40.f * Hash01(M.X, M.Y, 63), High);
+						if (Hash01(M.X, M.Y, 64) < 0.09f && OffRoad(M, 400.0)) Tree(Secs, T, M, 1.05f);
+						++Hedges;
+					}
+				}
+			}
+			{
+				const bool bFar = FVector2D(X0, Y0).SizeSquared() > FMath::Square(300000.0);
+				int32 Wild = 0;
+				for (double Y = Y0 + 600.0; Y < Y0 + CellSizeCm && Wild < 260; Y += 1250.0)
+					for (double X = X0 + 600.0; X < X0 + CellSizeCm && Wild < 260; X += 1250.0)
+					{
+						const FVector2D P(X + (Hash01(X, Y, 65) - 0.5) * 900.0, Y + (Hash01(X, Y, 66) - 0.5) * 900.0);
+						const float Pick = Hash01(X, Y, 67);
+						if (Pick > 0.62f || Carriage.Clearance(P) < 390.0 || !OffRoad(P, 300.0) || InStadium(P)) continue;
+						const FArea* On = AreaList.FindByPredicate([&](const FArea& Ar) { return InRing(Ar.Ring, Ar.Bounds, P); });
+						if (On ? !On->bScrub : !bFar || Hash01(X, Y, 69) > 0.35f) continue; // thick on the heath, thin on plain grass
+						const FBox2D Room(P - FVector2D(900.0), P + FVector2D(900.0));
+						if (Footprints.ContainsByPredicate([&](const TPair<FBox2D, TArray<FVector2D>>& F) { return Room.Intersect(F.Key); })) continue;
+						const float Size = Hash01(X, Y, 68);
+						if (Pick < 0.14f) Tree(Secs, T, P, 0.75f + 0.4f * Size);
+						else if (Pick < 0.4f) MRMeshKit::Ellipsoid(Secs[Foliage], At3(T, P, 20.f), FVector(90 + 90 * Size, 80 + 70 * Size, 55 + 60 * Size), FQuat(FVector::UpVector, Size * PI), 8, 5);
+						else MRMeshKit::Ellipsoid(Secs[PropConcrete], At3(T, P, 5.f), FVector(45 + 75 * Size, 40 + 50 * Size, 30 + 45 * Size), FQuat(FVector::UpVector, Size * PI), 6, 4);
+						++Wild;
 					}
 			}
 		}
