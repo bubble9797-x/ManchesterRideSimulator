@@ -1,4 +1,4 @@
-# Build 17 candidate, 28 December 2026, not released
+# Build 17, released 28 December 2026
 
 Game source `fdb59c73`, which contains the released Build 16. Files and hashes are in `HANDOVER.md`.
 
@@ -11,7 +11,16 @@ Game source `fdb59c73`, which contains the released Build 16. Files and hashes a
 | Relay 1.4.0 on a copy of the live data | Offers Build 17 to builds 1 to 16. Full download with the Build 3 protocol matched. Accounts, identity and existing settings kept. Relay 1.3.0 reads the data afterwards |
 | Phone browser | `-MRWebCheck` 5, and a picture of the real browser on the phone over the game. Run before the merge |
 
-Not tested: the live server, a physical controller, sound by ear, two PCs over the internet, installers 7 and 8 (not on this PC).
+Live checks after the release at 10:23:
+
+| Check | Result |
+|---|---|
+| Checksum on `main` and `ride/windows-update` | both match the installer |
+| Live relay | offers Build 17 to builds 1 to 16; full Build 3 protocol download matched |
+| Public Playit address, from the hosting PC | right offer for builds 3, 4, 9, 15 and 16 |
+| Accounts, identity, operators, bans, whitelist | unchanged, 8 accounts. Existing settings kept, two added. About 3 seconds of downtime |
+
+Not tested: a signed-in rider on the live server, the historical Build 3 game itself, a physical controller, sound by ear, two PCs over the internet, installers 7 and 8 (not on this PC).
 
 # Build 16, released 27 December 2026
 

@@ -1,6 +1,8 @@
 # Manchester Riding Simulator
 
-## Build 17, not released
+## Build 17
+
+Released 28 December 2026 (0.17.0, relay 1.4.0).
 
 New vehicles, countryside, trams, a personal garage, Heroes & Villains and servers hosted from the game. See `CHANGELOG.md`.
 

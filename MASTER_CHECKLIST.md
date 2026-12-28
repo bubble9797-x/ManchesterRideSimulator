@@ -212,7 +212,7 @@ The mode is fictional: energy tools against drones. No people are targets and no
 ## Build 17 request (27 December 2026)
 
 - [V] Candidate packaged, upgraded from 11 older installers, relay swap and rollback rehearsed: `PROGRESS.md`
-- [ ] Owner's approval to release
+- [V] Released 28 December 2026 with the owner's approval; live offers checked from Build 3 up
 
 Extra evidence words: **heroes**, **garage**, **models**, **park** = headless checks in `Tools/Test-OfflineOverhaul.ps1` or the
 `-RideCheck` park run; **three clients** = `Tools/server/test_friends.ps1` on a throwaway relay.

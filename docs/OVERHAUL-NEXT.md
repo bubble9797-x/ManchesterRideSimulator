@@ -7,7 +7,7 @@ Updated 28 December 2026. `MASTER_CHECKLIST.md` lists every requirement and its 
 1. **Apple Music**: sign in on the phone's web page with your own account, then check playback with the phone closed.
 2. **A real controller, headphones and a person riding**: sound balance, vibration and feel have not been judged by anyone.
 3. **Target PC**: run `Tools/Measure-Performance.ps1` on the Ryzen 5 5600G / RTX 3060.
-4. **Release**: Build 17 needs your approval before it goes live. See `HANDOVER.md`.
+4. **Release**: Build 17 is live since 28 December 2026. The next one needs your approval. See `HANDOVER.md`.
 
 ## Known issues
 
@@ -30,7 +30,7 @@ A corner shop on a terrace, the Tyres row in the condition menu, and the Drive B
 
 ## Next engineering steps
 
-1. After approval, the release steps in `HANDOVER.md`.
+1. For the next release, the steps in `docs/DEDICATED_SERVER.md`, after approval.
 2. A Linux build of relay 1.4.0, if anyone hosts on Linux.
 3. Long ride for memory growth, and measurements in rain and at night.
 4. Cooperative use of the bus bays, if wanted.

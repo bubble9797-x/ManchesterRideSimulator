@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.17.0, Build 17 (not released)
+## 0.17.0, Build 17 (28 December 2026)
 
 - New MR// logo in the game, splash screen, icons and installer.
 - Every vehicle has its own model. Dirt bikes, scooters and road motorbikes have shaped frames, tanks, seats, fairings and mudguards.
