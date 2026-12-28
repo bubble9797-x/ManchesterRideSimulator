@@ -1,3 +1,20 @@
+# Build 18, not released
+
+Drive By between riders. Game source `d943cee6`. Files and hashes are in `HANDOVER.md`.
+
+| Test | Observed result |
+|---|---|
+| `Tools/Test-OfflineOverhaul.ps1` | All pass: 26,800 and 26,804 simulation checks, Heroes 23, Garage 13, City 8, Phone 82 rendered. Run just before the last small change; Phone was repeated after it |
+| Three game clients on a throwaway relay | Drive By 13 on the final source. Full match to ten and into the next one 16, player servers 16, online fights 14, friends 19, just before the last small change |
+| Menu check | 44 pass |
+| Go tests and vet, Windows relay test | pass |
+| Packaged game | Map cells and files matched, responsive for 30 samples, exit 0, real profile unchanged |
+| Upgrade | Installers 4, 5, 6 and 9 to 17 each become Build 18 with matching files and player files kept |
+| Relay 1.5.0 on a copy of the live data | Offers Build 18 to builds 1 to 17. Full download with the Build 3 protocol matched. All 8 accounts, identity and settings kept; adds only `game-modes`. Relay 1.4.0 reads the data afterwards |
+
+The packaged game and the relay rehearsal failed once while both upgrade runs were using the disk, and passed when run alone.
+
+Not tested: Drive By over a real internet connection or at speed between people, a physical controller, sound by ear, a signed-in rider on the live server, installers 7 and 8 (not on this PC).
 # Build 17, released 28 December 2026
 
 Game source `fdb59c73`, which contains the released Build 16. Files and hashes are in `HANDOVER.md`.

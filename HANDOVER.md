@@ -8,6 +8,14 @@ Drive By between riders. Version 18 / 0.18.0, relay 1.5.0, not released. The rul
 `Core/MRDriveOnline.cpp` and `Net/MRDuels.cpp`. Swap the relay before offering the installer: Build 17 works with relay 1.5.0
 and is not shown Drive By servers. The relay adds `game-modes` to `server.properties`; false closes its own two places.
 
+Frozen candidate in `Saved/Deploy18` (not in Git), built from `d943cee6`. Do not rebuild it:
+
+- `ManchesterRide-Setup-18.exe`, 489,571,725 bytes, SHA-256 `3664F3C98E4CFF2EABFA5DAE607950692B33CEF56D3BEB62E54DC6D8105532AB`
+- `ManchesterServer.exe` 1.5.0, 4,213,760 bytes, SHA-256 `4E490AA1294409FE1A0C27B380F54289492219E896D3AA71214FD21B9EBF194D`
+- `rehearse.ps1` repeats the relay swap and rollback on a copy of the live data
+
+Its checksum is not published yet, and the live relay is still 1.4.0.
+
 ## Build 17 is live on Windows
 
 Released 28 December 2026 at 10:23 with the owner's approval. Use Build 18 or later for any changed installer.
