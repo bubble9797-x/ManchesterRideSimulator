@@ -9,6 +9,7 @@
 #include "Net/MRNetTypes.h"
 #include "RideSim.h"
 #include "TrickTracker.h"
+#include "Vehicles/MRBodyRig.h"
 #include "MRRideVehicle.generated.h"
 
 class UBoxComponent;
@@ -124,10 +125,22 @@ public:
 	const MRSim::FRiderInput& GetRiderInput() const { return Input; }
 	void ClearPulse();
 	void FocusPulse(FRotator View, bool bLaunch);
+	/** Which Drive By gun is in the hand (MRDrive::ToolCount is the NPC gun) and the parts on it. */
+	void SetBlaster(int32 Tool, int32 Code) { BlasterTool = FMath::Clamp(Tool, 0, 6); BlasterCode = Code & 63; }
+	FVector GetMuzzle() const { return BlasterMuzzle; }
+	/** Unseen and untouchable while the player is somebody else (Heroes & Villains). */
+	void SetGhost(bool bOn);
+	void FollowGhost(const FVector& At, float YawDeg);
+	bool IsGhost() const { return bGhost; }
 	bool IsFocusingPulse() const { return PulseHold > 0.f; }
 private:
-	UPROPERTY(Transient) TObjectPtr<UStaticMeshComponent> PulseCore;
-	UPROPERTY(Transient) TObjectPtr<UStaticMeshComponent> PulseShell;
+	UPROPERTY(Transient) TObjectPtr<UProceduralMeshComponent> Blaster;
+	int32 BlasterTool = 0, BlasterCode = 0, BlasterKey = -1;
+	float BlasterLength = 30.f;
+	FVector BlasterMuzzle = FVector::ZeroVector;
+	void BuildBlaster();
+	bool bGhost = false;
+	FTransform GhostFrom;
 	UPROPERTY(Transient) TObjectPtr<UStaticMeshComponent> PulseTrail;
 	FRotator PulseView = FRotator::ZeroRotator, PulseFollow = FRotator::ZeroRotator;
 	float PulseHold = 0, PulseBlend = 0, PulseFlash = 0;
@@ -138,6 +151,12 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Vehicle") void RequestRespawn();
 	/** Toggles low-speed on-foot mode; G by default. */
 	void ToggleOnFoot();
+	void SelfDestruct();
+	bool IsBlown() const { return bBlown; }
+#if WITH_DEV_AUTOMATION_TESTS
+	const FMRBodyRig& GetRig() const { return Rig; }
+	int32 GetWreckPieces() const { return WreckPieces; }
+#endif
 	/** Why the rider cannot get on or off now. Empty: they can. */
 	FString FootProblem() const;
 	/** The bike left standing while the rider walks. */
@@ -241,10 +260,12 @@ protected:
 	// Body movement (see UpdateRiderPose): weight shifts, foot down, standing, crash ragdoll.
 	FMRRiderPose LastRiderPose;           // body space, last IK pose
 	FMRRiderRagdoll Ragdoll;
-	UPROPERTY(Transient) TArray<TObjectPtr<UCapsuleComponent>> CrashBodies;
-	UPROPERTY(Transient) TArray<TObjectPtr<UPhysicsConstraintComponent>> CrashJoints;
+	UPROPERTY(Transient) FMRBodyRig Rig;
+	bool bBlown = false;     // blown up: no bike and no riding until the respawn
+	int32 WreckPieces = 0;
+	void BlowRiderApart(const FVector& From);
+	void ThrowWreck(const FVector& From);
 	UPROPERTY(Transient) TArray<TObjectPtr<UStaticMeshComponent>> CrashMarks;
-	TArray<FTransform> SegmentOffsets;
 	TSet<int32> MarkedParts;
 	FVector CrashEye;
 	void BeginCrashRig(const FMRRiderPose& Pose, FVector Velocity, FVector Spin);

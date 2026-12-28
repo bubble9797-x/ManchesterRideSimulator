@@ -14,6 +14,7 @@
 #include "RadioSynth.h"
 #include "DriveBy.h"
 #include "PlayMode.h"
+#include "Heroes.h"
 #include "Tuning.h"
 
 #include <algorithm>
@@ -710,9 +711,13 @@ static void TestPlayModes()
 {
 	using namespace MRSim;
 	int Combat=0;
-	for (const EPlayMode M : { EPlayMode::FreeRoam, EPlayMode::TimedRoute, EPlayMode::DriveBy, EPlayMode::Online })
+	for (const EPlayMode M : { EPlayMode::FreeRoam, EPlayMode::TimedRoute, EPlayMode::DriveBy, EPlayMode::Online, EPlayMode::Heroes })
 	{
 		const FPlayRules R=RulesFor(M);
+		CHECK(R.Powers==(M==EPlayMode::Heroes), "powers in mode %d", int(M));
+		CHECK(R.Crowd==(M==EPlayMode::Heroes || M==EPlayMode::DriveBy), "NPC gun in mode %d", int(M));
+		CHECK(!R.Crowd || !R.Dismount, "getting off in mode %d", int(M));
+		CHECK(!R.Powers || (!R.Records && !R.Condition && !R.Trainer), "powers must not touch riding progress");
 		Combat+=R.Combat;
 		CHECK(R.Combat==(M==EPlayMode::DriveBy), "combat in mode %d", int(M));
 		CHECK(!R.Combat || !R.Records, "combat must not write riding records");
@@ -721,6 +726,88 @@ static void TestPlayModes()
 	CHECK(Combat==1, "combat modes %d", Combat);
 	CHECK(!Online.Trainer && !Online.Travel && !Online.FreeCamera && !Online.Condition, "online allows solo systems");
 	CHECK(!Timed.Trainer && !Timed.Travel && !Timed.FreeCamera, "timed route allows shortcuts");
+}
+
+static void TestHeroes()
+{
+	using namespace MRHero;
+	std::printf("[heroes] an even cast, fair fights and a match that ends\n");
+	std::set<std::string> Names, Moves;
+	int Villains = 0;
+	for (int I = 0; I < Count; ++I)
+	{
+		const FHero& H = Hero(I);
+		Villains += H.Villain;
+		CHECK(Names.insert(H.Name).second, "%s twice", H.Name);
+		CHECK(H.Health >= 100 && H.Speed >= 5 && H.Jump >= 2, "%s has no chance", H.Name);
+		CHECK(H.Powers[0].Damage > 0 && H.Powers[0].Wait < 1, "%s has no quick attack", H.Name);
+		for (const FPower& P : H.Powers) CHECK(Moves.insert(P.Name).second && P.Cost <= 100 && P.Wait > 0, "%s: %s", H.Name, P.Name);
+	}
+	CHECK(Villains == PerSide && Count == 2 * PerSide, "%d villains of %d", Villains, Count);
+
+	// Everyone against everyone, standing in reach: no fight is instant or endless, nobody always wins.
+	int Wins[Count] = {}, Fights = 0;
+	float Quickest = 1e9f, Longest = 0;
+	for (int A = 0; A < Count; ++A) for (int B = 0; B < Count; ++B)
+	{
+		if (Hero(A).Villain == Hero(B).Villain) continue;
+		const FHero* Who[2] = { &Hero(A), &Hero(B) };
+		FState S[2]; S[0].Reset(*Who[0]); S[1].Reset(*Who[1]);
+		float T = 0;
+		for (; T < 120 && S[0].Alive() && S[1].Alive(); T += .05f)
+			for (int N = 0; N < 2; ++N)
+			{
+				S[N].Tick(*Who[N], .05f);
+				const int P = Choose(*Who[N], S[N], 2.5f, 1);
+				if (S[N].Use(*Who[N], P)) S[1 - N].Hurt(Who[N]->Powers[P].Damage);
+				CHECK(S[N].Energy >= 0 && S[N].Energy <= 100 && S[N].Health <= Who[N]->Health, "%s broke a limit", Who[N]->Name);
+			}
+		CHECK(T > 2.f && T < 60.f, "%s against %s took %.1f s", Who[0]->Name, Who[1]->Name, T);
+		Quickest = std::min(Quickest, T); Longest = std::max(Longest, T);
+		++Fights; ++Wins[S[0].Alive() ? A : B];
+	}
+	for (int I = 0; I < Count; ++I) CHECK(Wins[I] > 0 && Wins[I] < 2 * PerSide, "%s won %d of %d", Hero(I).Name, Wins[I], 2 * PerSide);
+	std::printf("    %d duels, %.1f to %.1f s\n", Fights, Quickest, Longest);
+
+	const FHero& H = Hero(0);
+	FState S; S.Reset(H);
+	CHECK(S.Use(H, 0) && !S.Use(H, 0), "a power ignored its wait");
+	CHECK(!S.Use(H, 7) && !S.Use(H, -1), "no such power");
+	S.Hurt(1e6f);
+	CHECK(!S.Alive() && !S.Use(H, 1) && !S.Hurt(5), "the fallen keep fighting");
+	FMatch M;
+	for (int I = 0; I < WinScore + 5; ++I) M.Down(true);
+	CHECK(M.Over() && M.HeroesWon() && M.Score[0] == WinScore, "a match must stop at its score");
+}
+
+static void TestGunMods()
+{
+	using namespace MRDrive;
+	std::printf("[gun parts] every part changes the gun and none is simply better\n");
+	for (int T = 0; T < ToolCount; ++T)
+	{
+		const FTool& Base = Tool(T);
+		const FTool Same = Fit(Base, 0);
+		CHECK(Same.Damage == Base.Damage && Same.Wait == Base.Wait && Same.Cost == Base.Cost && Same.Cone == Base.Cone && Same.Range == Base.Range, "%s changed with no parts", Base.Name);
+		for (int Slot = 0; Slot < GunSlots; ++Slot) for (int P = 1; P < GunParts; ++P)
+		{
+			const FTool F = Fit(Base, WithPart(0, Slot, P));
+			const bool Better = F.Damage > Base.Damage || F.Wait < Base.Wait || F.Cost < Base.Cost || F.Cone > Base.Cone || F.Range > Base.Range || F.Targets > Base.Targets || F.Slow > Base.Slow;
+			const bool Worse = F.Damage < Base.Damage || F.Wait > Base.Wait || F.Cost > Base.Cost || F.Cone < Base.Cone || F.Range < Base.Range;
+			CHECK(Better && Worse, "%s %s has no trade-off", Base.Name, PartName(Slot, P));
+		}
+		for (int Code = 0; Code < 64; ++Code)
+		{
+			const FTool F = Fit(Base, Code);
+			CHECK(F.Damage > 0 && F.Wait > .05f && F.Cost > 0 && F.Cost <= 100 && F.Range > 5 && F.Targets >= Base.Targets, "%s parts %d", Base.Name, Code);
+			CHECK(F.Damage / F.Wait < 2.6f * Base.Damage / Base.Wait, "%s parts %d is far too strong", Base.Name, Code);
+		}
+	}
+	FArena A; A.Mods[0] = WithPart(0, 0, 1);
+	FDrone D; D.Type = EDrone::Guard; D.Health = 4; D.Pos = { Tool(0).Range * 1.1, 0, 1 };
+	A.Drones.push_back(D);
+	CHECK(A.Fire(0, { 0, 0, 1 }, { 1, 0, 0 }) == 1, "a long barrel must reach further");
+	CHECK(PartOf(WithPart(WithPart(0, 2, 3), 0, 1), 2) == 3, "parts share a slot");
 }
 
 static void TestDriveBy()
@@ -1154,6 +1241,8 @@ int main(int Argc, char** Argv)
 	TestPlayModes();
 	TestTuning();
 	TestDriveBy();
+	TestGunMods();
+	TestHeroes();
 	std::printf("\n%d checks, %d failures\n", GChecks, GFailures);
 	return GFailures == 0 ? 0 : 1;
 }

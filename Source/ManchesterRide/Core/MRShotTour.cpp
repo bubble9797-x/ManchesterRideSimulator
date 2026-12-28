@@ -17,7 +17,7 @@
 bool AMRPlayerController::TickShotTour()
 {
 	static TArray<FString> Stops;
-	static int32 At = -1, Wait = 0;
+	static int32 At = -1, Wait = 0, BlastAt = -1;
 	static bool bTour = [&]()
 	{
 		FString File;
@@ -29,7 +29,8 @@ bool AMRPlayerController::TickShotTour()
 	if (!V || !Geo || GetWorld()->GetTimeSeconds() < 3.f) return true;
 	if (Wait > 0)
 	{
-		if (--Wait == 4)
+		if (--Wait == BlastAt) V->SelfDestruct();
+		if (Wait == 4)
 		{
 			TArray<FString> W; Stops[At].ParseIntoArray(W, TEXT(","));
 			FScreenshotRequest::RequestScreenshot(FPaths::Combine(FPaths::ProjectSavedDir(), W[0] + TEXT(".png")), false, false);
@@ -49,6 +50,7 @@ bool AMRPlayerController::TickShotTour()
 	MRGeo::LocalToUnreal(MRGeo::ToLocal(MRGeo::FLatLon{ FCString::Atod(*W[1]), FCString::Atod(*W[2]) }), X, Y);
 	const FRotator Aim(FCString::Atof(*W[5]), FCString::Atof(*W[4]) - 90.f, 0);
 	const bool bRide = W[3] == TEXT("ride");
+	if (V->IsBlown()) V->RequestRespawn();
 	float Ground = 0;
 	AMRGeoWorld::GetGroundHeight(X, Y, Ground);
 	V->SetActorLocationAndRotation(FVector(X, Y, Ground + (bRide ? 120.f : 60.f)), FRotator(0, Aim.Yaw, 0), false, nullptr, ETeleportType::TeleportPhysics);
@@ -69,6 +71,7 @@ bool AMRPlayerController::TickShotTour()
 	if (bRide && W.Num() > 7 && W[7] == TEXT("foot") && !V->IsOnFoot()) V->ToggleOnFoot();
 	UE_LOG(LogTemp, Display, TEXT("Tour stop %d %s"), At, *W[0]);
 	Wait = At == 0 ? 240 : 90; // let exposure and shaders settle
+	BlastAt = W.Num() > 7 && W[7].StartsWith(TEXT("blast")) ? 4 + FCString::Atoi(*W[7].Mid(5)) : -1; // "blast20": blown up 20 frames before the picture
 	return true;
 }
 #endif

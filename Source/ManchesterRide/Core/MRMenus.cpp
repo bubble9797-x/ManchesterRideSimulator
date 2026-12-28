@@ -10,12 +10,15 @@
 #include "Core/MRSaveGame.h"
 #include "Input/MRInputConfig.h"
 #include "Net/MRNetworkSettings.h"
+#include "Sim/Heroes.h"
 #include "Sim/Tuning.h"
 #include "Net/MRServerClient.h"
 #include "Vehicles/MRRideVehicle.h"
 #include "Vehicles/MRStunts.h"
 #include "Vehicles/MRVehicleLibrary.h"
+#include "World/MRDriveByArena.h"
 #include "World/MRGeoWorld.h"
+#include "World/MRHeroMatch.h"
 #include "World/MRMapData.h"
 #include "World/MRPhotoLayer.h"
 #include "World/MRRouter.h"
@@ -23,6 +26,7 @@
 #include "World/MRWorldEnvironment.h"
 #include "HAL/PlatformApplicationMisc.h"
 #include "InputActionValue.h"
+#include "Kismet/GameplayStatics.h"
 #include "Kismet/KismetSystemLibrary.h"
 
 namespace
@@ -82,6 +86,7 @@ bool AMRPlayerController::IsPreviewScreen(EMRMenuScreen S)
 	switch (S)
 	{
 	case EMRMenuScreen::Main: case EMRMenuScreen::Garage: case EMRMenuScreen::Rider: case EMRMenuScreen::Customise:
+	case EMRMenuScreen::Heroes: case EMRMenuScreen::GunBench:
 	case EMRMenuScreen::Designs: case EMRMenuScreen::Workshop: case EMRMenuScreen::Multiplayer: case EMRMenuScreen::Server: case EMRMenuScreen::ServerLogin:
 	case EMRMenuScreen::ServerRegister: case EMRMenuScreen::Voice: case EMRMenuScreen::More: case EMRMenuScreen::Condition:
 	case EMRMenuScreen::Host: case EMRMenuScreen::Join: case EMRMenuScreen::Browser: case EMRMenuScreen::Mods:
@@ -233,12 +238,13 @@ void AMRPlayerController::RebuildMenu()
 			StatusText = FString::Printf(TEXT("%s  /  %02d:%02d"), GI->IsTestDistrictSelected() ? TEXT("Test district") : TEXT("Manchester"), Minutes / 60, Minutes % 60);
 			StatusIcon = TEXT("cloud");
 		}
-		Add(TEXT("play"), TEXT("Free roam"), FString(), [this]() { SetSoloDrive(false); CloseMenu(); });
+		Add(TEXT("play"), TEXT("Free roam"), FString(), [this]() { SetSoloDrive(false); SetHeroes(-1); CloseMenu(); });
 		{
 			FMRMenuItem& D = Add(TEXT("road"), bSoloDrive ? TEXT("Leave Drive By") : TEXT("Drive By"), FString(), [this]()
 			{
 				AMRRideVehicle* Ride = GetVehicle();
 				if (!Ride || !IsOfflineSession()) { LocalNotice(TEXT("Leave the server first. Drive By is solo")); return; }
+				SetHeroes(-1);
 				if (!bSoloDrive)
 				{
 					bActivityActive = false;
@@ -249,7 +255,14 @@ void AMRPlayerController::RebuildMenu()
 				CloseMenu();
 			});
 			D.Extra = IsOfflineSession() ? FString(TEXT("Solo")) : FString(TEXT("Offline only"));
-			D.Help = TEXT("Clear waves of drones from your bike.");
+			D.Help = TEXT("Clear waves of drones from your bike, with guns you build yourself.");
+			if (bSoloDrive) Open(TEXT("wrench"), TEXT("Gun bench"), EMRMenuScreen::GunBench, TEXT("Barrels, power cells and cores for each gun."));
+			if (HeroMatch) Add(TEXT("star"), TEXT("Leave Heroes & Villains"), FString(), [this]() { SetHeroes(-1); CloseMenu(); }).Extra = TEXT("Solo");
+			else
+			{
+				FMRMenuItem& H = Open(TEXT("star"), TEXT("Heroes & Villains"), EMRMenuScreen::Heroes, TEXT("Fight three against three in the streets."));
+				H.Extra = IsOfflineSession() ? FString(TEXT("Solo")) : FString(TEXT("Offline only"));
+			}
 		}
 		FMRMenuItem& Net = Open(TEXT("users"), TEXT("Multiplayer"), EMRMenuScreen::Multiplayer);
 		const int32 Asks = bOnline ? SC->WaitingRequests() + SC->GetInvites().Num() : 0;
@@ -348,6 +361,7 @@ void AMRPlayerController::RebuildMenu()
 		}
 		Open(TEXT("map"), TEXT("Mods & custom maps"), EMRMenuScreen::Mods);
 		Open(TEXT("star"), TEXT("Credits"), EMRMenuScreen::Credits).bRule = true;
+		Add(TEXT("close"), TEXT("Self-destruct"), FString(), [this]() { CloseMenu(); SelfDestruct(); }).Help = TEXT("Blows you up, bike and all. You are back a few seconds later. Or hold K while playing.");
 		Add(TEXT("exit"), TEXT("Exit game"), FString(), [this]() { SaveProfile(); UKismetSystemLibrary::QuitGame(this, this, EQuitPreference::Quit, false); });
 		break;
 	}
@@ -701,6 +715,56 @@ void AMRPlayerController::RebuildMenu()
 		break;
 	}
 
+	case EMRMenuScreen::Heroes:
+	{
+		Title = FText::FromString(TEXT("Heroes & Villains"));
+		StatusText = FString::Printf(TEXT("Three against three  /  first to %d"), MRHero::WinScore);
+		ConfirmHint = TEXT("Fight");
+		for (int32 I = 0; I < MRHero::Count; ++I)
+		{
+			const MRHero::FHero& H = MRHero::Hero(I);
+			FMRMenuItem& Row = Add(H.Villain ? TEXT("block") : TEXT("star"), UTF8_TO_TCHAR(H.Name), UTF8_TO_TCHAR(H.Title), [this, I]() { if (SetHeroes(I)) CloseMenu(); });
+			Row.bRule = I == MRHero::PerSide;
+			Row.Help = FString::Printf(TEXT("%s: %s Powers: %s, %s and %s."), H.Villain ? TEXT("Villain") : TEXT("Hero"), UTF8_TO_TCHAR(H.About), UTF8_TO_TCHAR(H.Powers[0].Name), UTF8_TO_TCHAR(H.Powers[1].Name), UTF8_TO_TCHAR(H.Powers[2].Name));
+		}
+		break;
+	}
+
+	case EMRMenuScreen::GunBench:
+	{
+		Title = FText::FromString(TEXT("Gun bench"));
+		if (!Arena || !DriveSave) { Info(TEXT("Start Drive By to work on its guns.")); break; }
+		if (DriveTool >= MRDrive::ToolCount) DriveTool = 0; // the NPC gun has no parts
+		const int32 Gun = DriveTool, Code = Arena->Sim.Mods[Gun];
+		StatusText = UTF8_TO_TCHAR(MRDrive::Tool(Gun).Hint);
+		Add(FString(), TEXT("Gun"), UTF8_TO_TCHAR(MRDrive::Tool(Gun).Name), nullptr, [this](int32 D) { DriveTool = Arena->Sim.Cycle(DriveTool, D, DriveSave->Career); }).Help = TEXT("Guns unlock with points from Drive By runs.");
+		auto Set = [this, Gun](int32 New)
+		{
+			DriveSave->GunParts.SetNumZeroed(MRDrive::ToolCount);
+			Arena->Sim.Mods[Gun] = DriveSave->GunParts[Gun] = New;
+			UGameplayStatics::SaveGameToSlot(DriveSave, UMRDriveBySave::SlotName, 0);
+		};
+		for (int32 Slot = 0; Slot < MRDrive::GunSlots; ++Slot)
+		{
+			const int32 Part = MRDrive::PartOf(Code, Slot);
+			FMRMenuItem& Row = Add(FString(), UTF8_TO_TCHAR(MRDrive::SlotName(Slot)), UTF8_TO_TCHAR(MRDrive::PartName(Slot, Part)), nullptr,
+				[Set, Slot, Part, Code](int32 D) { Set(MRDrive::WithPart(Code, Slot, (Part + D + MRDrive::GunParts) % MRDrive::GunParts)); });
+			Row.Help = Part ? UTF8_TO_TCHAR(MRDrive::PartHint(Slot, Part)) : TEXT("Three parts to choose from. Each gives something and costs something.");
+		}
+		if (Code) Add(TEXT("tune"), TEXT("Back to standard"), FString(), [Set]() { Set(0); });
+		const MRDrive::FTool Stock = MRDrive::Tool(Gun), Now = MRDrive::Fit(Stock, Code);
+		auto Compare = [&](const TCHAR* Label, float New, float Old, const TCHAR* Unit)
+		{
+			return Info(Label, FMath::IsNearlyEqual(New, Old, .005f) ? FString::Printf(TEXT("%.1f%s"), New, Unit) : FString::Printf(TEXT("%.1f%s, was %.1f"), New, Unit, Old));
+		};
+		Compare(TEXT("Damage"), Now.Damage, Stock.Damage, TEXT(""));
+		Items.Last().bRule = true;
+		Compare(TEXT("Shots a second"), 1.f / Now.Wait, 1.f / Stock.Wait, TEXT(""));
+		Compare(TEXT("Charge for each"), Now.Cost, Stock.Cost, TEXT("%"));
+		Compare(TEXT("Range"), Now.Range, Stock.Range, TEXT(" m"));
+		break;
+	}
+
 	case EMRMenuScreen::Workshop:
 	{
 		Title = FText::FromString(TEXT("Workshop"));
@@ -973,6 +1037,7 @@ void AMRPlayerController::RebuildMenu()
 			Choice(TEXT("Lightning flashes"), P->LightningFlash, { TEXT("Off"), TEXT("Soft"), TEXT("Bright") }, TEXT("Off keeps the thunder."));
 			Choice(TEXT("Camera effects"), P->CameraEffects, { TEXT("Off"), TEXT("Reduced"), TEXT("Full") }, TEXT("Motion blur, grain and vignette."));
 			Flag(TEXT("Blur behind the phone"), P->bPhoneBlur);
+			Choice(TEXT("Injuries"), P->Injuries, { TEXT("Off"), TEXT("Blood"), TEXT("Full") }, TEXT("Full shows broken bones and lost limbs after hard crashes."));
 			break;
 		}
 		default:

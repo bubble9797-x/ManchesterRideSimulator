@@ -295,7 +295,9 @@ UStaticMeshComponent* AMRRideVehicle::AddPart(USceneComponent* Parent, UStaticMe
 void AMRRideVehicle::ClearVisuals()
 {
 	ImpactDots.Reset();
-	PulseCore = PulseShell = PulseTrail = nullptr;
+	PulseTrail = nullptr;
+	if (Blaster) Blaster->DestroyComponent();
+	Blaster = nullptr;
 	ClearCrashRig();
 	CrashMarks.Reset();
 	MarkedParts.Reset();
@@ -813,8 +815,8 @@ int32 AMRRideVehicle::RadioAdvances() const { return Radio?Radio->Advances():0; 
 void AMRRideVehicle::ClearPulse()
 {
 	PulseHold=PulseBlend=PulseFlash=0;
-	for (auto* Part : {PulseCore.Get(), PulseShell.Get(), PulseTrail.Get()})
-		if (Part) Part->SetVisibility(false);
+	if (Blaster) Blaster->SetVisibility(false);
+	if (PulseTrail) PulseTrail->SetVisibility(false);
 }
 
 void AMRRideVehicle::FocusPulse(FRotator View, bool bLaunch)
@@ -861,10 +863,9 @@ void AMRRideVehicle::UpdateRiderPose(float DeltaSeconds)
 	PulseHold = FMath::Max(0.f, PulseHold - Dt);
 	PulseFlash = FMath::Max(0.f, PulseFlash - Dt * 6.f);
 	PulseBlend = FMath::FInterpConstantTo(PulseBlend, PulseHold > 0.f ? 1.f : 0.f, Dt, 5.f);
-	if (PulseCore && PulseBlend <= 0.f)
+	if (PulseTrail && PulseBlend <= 0.f)
 	{
-		PulseCore->SetVisibility(false);
-		PulseShell->SetVisibility(false);
+		if (Blaster) Blaster->SetVisibility(false);
 		PulseTrail->SetVisibility(false);
 	}
 	const bool bAir = bLocal ? Sim.bAirborne : (NetFlags & EMRNetFlags::Airborne) != 0;
@@ -942,7 +943,7 @@ void AMRRideVehicle::UpdateRiderPose(float DeltaSeconds)
 	// ---- Crash: the rider is thrown off and tumbles (world-space ragdoll) ----
 	static bool bCrashTestDone = false;
 	const bool bForceCrash = bCrashTest && !bCrashTestDone && GetWorld()->GetTimeSeconds() > CrashTestAt;
-	if (!LocalRide.NoFall && (bCrashedNow || bForceCrash) && !bRagdoll && BodyPivot)
+	if ((!LocalRide.NoFall || bBlown) && (bCrashedNow || bForceCrash) && !bRagdoll && BodyPivot)
 	{
 		const FTransform BodyXf = BodyPivot->GetComponentTransform();
 		FMRRiderPose W;
@@ -958,6 +959,7 @@ void AMRRideVehicle::UpdateRiderPose(float DeltaSeconds)
 		const FVector Spin = Lat * FMath::Min(6.f, 0.35f * Sp) + Fwd * (FMath::FRand() - 0.5f) * 1.5f;
 		Ragdoll.Init(W, RiderDims, Vel, Spin);
 		BeginCrashRig(W, Vel, Spin);
+		if (bBlown) BlowRiderApart(GetActorLocation() - FVector(0, 0, 60));
 		bRagdoll = true;
 		bCrashTestDone = bCrashTestDone || bForceCrash;
 	}
@@ -1232,21 +1234,19 @@ void AMRRideVehicle::UpdateRiderPose(float DeltaSeconds)
 	LastRiderPose = Pose;
 	if (Raise > 0.f)
 	{
-		if (!PulseCore)
+		if (!PulseTrail)
 		{
-			PulseShell = AddPart(BodyPivot, SphereMesh, {}, {}, FVector(1), FLinearColor(0.04f,0.06f,0.18f), -1);
-			PulseCore = AddPart(BodyPivot, SphereMesh, {}, {}, FVector(1), FLinearColor(0.01f,3.f,4.f), -1);
 			PulseTrail = AddPart(BodyPivot, SphereMesh, {}, {}, FVector(1), FLinearColor(0.2f,4.f,5.f), -1);
 			PulseTrail->SetCastShadow(false);
 		}
 		const FVector Hand = BodyPivot->GetComponentTransform().TransformPosition(Pose.Joint[int32(EMRRiderJoint::HandR)]);
 		const FVector Dir = PulseFollow.Vector();
-		PulseCore->SetVisibility(true);
-		PulseShell->SetVisibility(true);
-		PulseShell->SetWorldLocationAndRotation(Hand + Dir * 5.f, PulseFollow);
-		PulseShell->SetWorldScale3D(FVector(.24,.145,.145)*Raise);
-		PulseCore->SetWorldLocationAndRotation(Hand + Dir * 14.f, PulseFollow);
-		PulseCore->SetWorldScale3D(FVector(.14,.115,.115)*Raise*(1.f+PulseFlash));
+		BuildBlaster();
+		Blaster->SetVisibility(true);
+		const FRotator Kick = PulseFollow + FRotator(PulseFlash * 5.f, 0.f, 0.f);
+		Blaster->SetWorldLocationAndRotation(Hand + Kick.RotateVector(FVector(0, 0, 3.f)), Kick);
+		Blaster->SetWorldScale3D(FVector(FMath::Max(.02f, Raise)));
+		BlasterMuzzle = Hand + Dir * BlasterLength + FVector(0, 0, 8);
 		PulseTrail->SetVisibility(PulseFlash > 0.f);
 		if (PulseFlash > 0.f)
 		{
@@ -1267,14 +1267,10 @@ void AMRRideVehicle::UpdateRiderPose(float DeltaSeconds)
 
 void AMRRideVehicle::UpdateRagdoll(float DeltaSeconds)
 {
-	if (CrashBodies.Num())
+	if (Rig.IsActive())
 	{
-		const float Previous = Ragdoll.Time;
 		Ragdoll.Time += DeltaSeconds;
-		if (Previous < .32f && Ragdoll.Time >= .32f)
-			for (UPhysicsConstraintComponent* Joint : CrashJoints) Joint->SetAngularDriveParams(0.f, 6.f, 200.f);
-		for (int32 I=0; I<CrashBodies.Num(); ++I)
-			RiderSegs[I]->SetWorldTransform(SegmentOffsets[I] * CrashBodies[I]->GetComponentTransform());
+		Rig.Tick(DeltaSeconds, RiderSegs);
 		USceneComponent* Head = RiderSegs[int32(EMRRiderSeg::Head)];
 		Head->SetVisibility(true, true);
 		FirstPersonCamera->SetWorldLocation(Head->GetComponentTransform().TransformPosition(CrashEye));
@@ -1422,8 +1418,11 @@ void AMRRideVehicle::Tick(float DeltaSeconds)
 			HandleWallHit(Wall);
 		}
 #endif
-		SimulateLocal(DeltaSeconds);
-		KeepAboveGround();
+		if (!bGhost)
+		{
+			SimulateLocal(DeltaSeconds);
+			KeepAboveGround();
+		}
 		// Capture at a fixed rate independent of render FPS. Never shift the entire history.
 		const FReplayFrame Current{GetActorTransform(), DisplayPitch, DisplayLean};
 		if (!bReplayHasPrevious)
@@ -1654,6 +1653,14 @@ bool AMRRideVehicle::CheckWalking()
 
 void AMRRideVehicle::SimulateLocal(float DeltaSeconds)
 {
+	if (bBlown)
+	{
+		// Nothing left to ride: wait for the respawn.
+		Sim.Speed = 0.f;
+		CrashRespawnTimer += DeltaSeconds;
+		if (CrashRespawnTimer > CrashRespawnDelay) RequestRespawn();
+		return;
+	}
 	if (bOnFoot)
 	{
 		// The bike stays parked while the rider uses this pawn for local walking.
@@ -2026,6 +2033,11 @@ void AMRRideVehicle::DoRespawn(const FVector& Location, float YawDeg)
 {
 	bReplayPlaying = false;
 	bReplayHasPrevious = false;
+	if (bBlown)
+	{
+		bBlown = false;
+		ShowBike(true);
+	}
 	if (bOnFoot)
 	{
 		ClearParkedBike();
@@ -2391,13 +2403,13 @@ void AMRRideVehicle::UpdateCamera(float DeltaSeconds)
 {
 	const float Speed = FMath::Abs(GetSpeedMps());
 	LookIdleTime += DeltaSeconds;
-	const bool FollowFall = bRagdoll && !CrashBodies.IsEmpty() && CameraMode != EMRCameraMode::GaragePreview;
+	const bool FollowFall = bRagdoll && Rig.IsActive() && CameraMode != EMRCameraMode::GaragePreview;
 	const bool First = !FollowFall && CameraMode == EMRCameraMode::FirstPerson;
 	if (FirstPersonCamera->IsActive()!=First) FirstPersonCamera->SetActive(First);
 	if (ThirdPersonCamera->IsActive()==First) ThirdPersonCamera->SetActive(!First);
 	if (FollowFall)
 	{
-		const FVector Centre = CrashBodies[0]->GetComponentLocation();
+		const FVector Centre = Rig.Bodies[0]->GetComponentLocation();
 		CameraBoom->SetWorldLocation(Centre + FVector(0,0,65));
 		CameraBoom->SetRelativeRotation(FRotator(-16, LookOffset.Yaw, 0));
 		CameraBoom->SocketOffset = FVector::ZeroVector;
@@ -2466,8 +2478,34 @@ void AMRRideVehicle::UpdateCamera(float DeltaSeconds)
 	FirstPersonCamera->SetRelativeRotation(FRotator(LookOffset.Pitch, LookOffset.Yaw, -FMath::RadiansToDegrees(DisplayLean) * 0.4f));
 }
 
+void AMRRideVehicle::SetGhost(bool bOn)
+{
+	if (bGhost == bOn) return;
+	if (bOn) GhostFrom = GetActorTransform();
+	bGhost = bOn;
+	SetActorHiddenInGame(bOn);
+	SetActorEnableCollision(!bOn);
+	ClearPulse();
+	Sim.Speed = 0.f;
+	ReplayFrames.Reset();
+	ReplayHead = 0;
+	bReplayHasPrevious = false;
+	if (!bOn) TeleportRider(FVector2D(GhostFrom.GetLocation()), GhostFrom.Rotator().Yaw);
+}
+
+void AMRRideVehicle::FollowGhost(const FVector& At, float YawDeg)
+{
+	if (bGhost) SetActorLocationAndRotation(At, FRotator(0.f, YawDeg, 0.f), false, nullptr, ETeleportType::TeleportPhysics);
+}
+
 void AMRRideVehicle::UpdateAudio()
 {
+	if (bGhost)
+	{
+		Audio->SetDriveState(0.f, 0.f, 0.f, 0.f);
+		Audio->SetTyreState(0.f, 0.f, false);
+		return;
+	}
 	const bool bRemote = IsRemoteProxy();
 	const float Rpm = bRemote ? LatestRemote.RpmDiv64 * 64.f : Sim.EngineRpm;
 	const float Speed = FMath::Abs(GetSpeedMps());

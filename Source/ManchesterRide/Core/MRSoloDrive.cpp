@@ -6,6 +6,7 @@
 #include "Net/MRServerClient.h"
 #include "Vehicles/MRRideVehicle.h"
 #include "World/MRDriveByArena.h"
+#include "World/MRFighter.h"
 #include "EnhancedPlayerInput.h"
 #include "Kismet/GameplayStatics.h"
 
@@ -22,6 +23,7 @@ MRSim::EPlayMode AMRPlayerController::GetPlayMode() const
 {
 	using MRSim::EPlayMode;
 	if (!IsOfflineSession()) return EPlayMode::Online;
+	if (HeroMatch) return EPlayMode::Heroes;
 	return bActivityActive?EPlayMode::TimedRoute:bSoloDrive?EPlayMode::DriveBy:EPlayMode::FreeRoam;
 }
 
@@ -48,19 +50,36 @@ void AMRPlayerController::SetSoloDrive(bool Enable)
 	{
 		DriveSave=Cast<UMRDriveBySave>(UGameplayStatics::LoadGameFromSlot(UMRDriveBySave::SlotName,0));
 		if (!DriveSave) DriveSave=NewObject<UMRDriveBySave>(this);
-		DriveTool=FMath::Clamp(DriveSave->Tool,0,MRDrive::ToolCount-1);
+		DriveTool=FMath::Clamp(DriveSave->Tool,0,MRDrive::ToolCount);
 		FActorSpawnParameters Spawn;
 		Spawn.ObjectFlags|=RF_Transient;
 		Arena=GetWorld()->SpawnActor<AMRDriveByArena>(Spawn);
-		if (Arena && !Arena->Sim.Unlocked(DriveTool,DriveSave->Career)) DriveTool=0;
+		if (Arena)
+		{
+			DriveSave->GunParts.SetNumZeroed(MRDrive::ToolCount);
+			for (int32 I=0;I<MRDrive::ToolCount;++I) Arena->Sim.Mods[I]=DriveSave->GunParts[I]&=63;
+			if (DriveTool<MRDrive::ToolCount && !Arena->Sim.Unlocked(DriveTool,DriveSave->Career)) DriveTool=0;
+		}
 	}
 	else
 	{
-		if (Arena) Arena->Destroy();
+		if (Arena) { Arena->Destroy(); AMRFighter::ClearCivilians(GetWorld()); }
 		Arena=nullptr;
 		DriveSave=nullptr;
 	}
 	ApplyInputContexts();
+}
+
+// The six guns that are unlocked, then the NPC gun.
+void AMRPlayerController::StepDriveTool(int32 Dir)
+{
+	if (!Arena || !DriveSave) return;
+	constexpr int32 Slots=MRDrive::ToolCount+1;
+	for (int32 N=1;N<=Slots;++N)
+	{
+		const int32 I=((DriveTool+Dir*N)%Slots+Slots)%Slots;
+		if (I==MRDrive::ToolCount || Arena->Sim.Unlocked(I,DriveSave->Career)) { DriveTool=I; return; }
+	}
 }
 
 // Slow motion while focusing. The trainer's own time scale wins if it is in use.
@@ -101,6 +120,9 @@ void AMRPlayerController::TickSoloDrive(float Dt)
 	const double Demo=bDriveDemo?GetWorld()->GetTimeSeconds():0; // scripted pictures: aim and fire, then the wheel
 	const bool Aim=Held(C->DriveAim) || (Demo>5 && Demo<20), Trigger=Held(C->DriveFire) || (Demo>11.9 && Demo<20), Pressed=Trigger && !bFireHeld;
 	bFireHeld=Trigger; bAimHeld=Aim;
+	const bool bNpc=DriveTool==MRDrive::ToolCount;
+	V->SetBlaster(DriveTool,bNpc?0:Run.Mods[DriveTool]);
+	if (Screen==EMRMenuScreen::GunBench) { bSelector=false; SetDriveSlow(false); V->FocusPulse(V->GetActorRotation(),false); return; }
 	if (!Playing) { bSelector=false; SetDriveSlow(false); V->ClearPulse(); return; }
 
 	if (Run.Over)
@@ -122,8 +144,8 @@ void AMRPlayerController::TickSoloDrive(float Dt)
 		if (Pad.Size()>.35) ToolCursor=Pad;
 		if (ToolCursor.Size()>.35)
 		{
-			const int32 Pick=(FMath::RoundToInt(FMath::Atan2(ToolCursor.X,ToolCursor.Y)*MRDrive::ToolCount/(2*PI))+MRDrive::ToolCount)%MRDrive::ToolCount;
-			if (Run.Unlocked(Pick,DriveSave->Career)) DriveTool=Pick;
+			const int32 Pick=(FMath::RoundToInt(FMath::Atan2(ToolCursor.X,ToolCursor.Y)*(MRDrive::ToolCount+1)/(2*PI))+MRDrive::ToolCount+1)%(MRDrive::ToolCount+1);
+			if (Pick==MRDrive::ToolCount || Run.Unlocked(Pick,DriveSave->Career)) DriveTool=Pick;
 		}
 	}
 	else ToolCursor=FVector2D::ZeroVector;
@@ -140,7 +162,26 @@ void AMRPlayerController::TickSoloDrive(float Dt)
 		View=(FVector(D.X,D.Y,D.Z)*100-PlayerCameraManager->GetCameraLocation()).Rotation();
 	}
 #endif
-	const int32 Hits=Trigger?Arena->Fire(DriveTool,PlayerCameraManager->GetCameraLocation(),View.Vector()):-1;
+	const FVector Eye=PlayerCameraManager->GetCameraLocation();
+	NpcWait-=Dt;
+	if (bNpc)
+	{
+		const bool Shoot=Trigger && NpcWait<=0;
+		if (Shoot) { NpcWait=.35f; ShootNpc(Eye,View.Vector(),V->GetMuzzle(),900.f); }
+		V->FocusPulse(View,Shoot);
+		return;
+	}
+	int32 Hits=Trigger?Arena->Fire(DriveTool,PlayerCameraManager->GetCameraLocation(),View.Vector()):-1;
 	V->FocusPulse(View,Hits>=0);
+	if (Hits>=0)
+	{
+		// The same shot reaches anyone the NPC gun has put in the way.
+		const auto T=Run.Fitted(DriveTool);
+		FMRStrike Shot;
+		Shot.From=Eye; Shot.Way=View.Vector(); Shot.By=V;
+		Shot.Range=T.Range*100; Shot.Cone=FMath::Min(180.f,T.Cone*Run.Assist.Assist);
+		Shot.Damage=T.Damage; Shot.Force=300+T.Damage*170; Shot.Most=T.Targets;
+		Hits+=AMRFighter::Strike(GetWorld(),Shot);
+	}
 	if (Hits>0) DriveHitFlash=FPlatformTime::Seconds()+.15;
 }

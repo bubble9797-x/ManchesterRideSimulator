@@ -12,6 +12,8 @@
 #include "Net/MRNetworkSettings.h"
 #include "Net/MRServerClient.h"
 #include "Vehicles/MRRideVehicle.h"
+#include "World/MRFighter.h"
+#include "World/MRHeroMatch.h"
 #include "Core/MRDriveBySave.h"
 #include "World/MRDriveByArena.h"
 #include "Vehicles/MRStunts.h"
@@ -209,6 +211,7 @@ void AMRPlayerController::BindAllActions()
 	EIC->BindAction(C->Respawn, ETriggerEvent::Started, this, &AMRPlayerController::OnRespawn);
 	EIC->BindAction(C->OpenMenu, ETriggerEvent::Started, this, &AMRPlayerController::OnOpenMenu);
 	EIC->BindAction(C->Dismount, ETriggerEvent::Triggered, this, &AMRPlayerController::OnDismount);
+	EIC->BindAction(C->SelfDestruct, ETriggerEvent::Triggered, this, &AMRPlayerController::OnSelfDestruct);
 	EIC->BindAction(C->OpenMap, ETriggerEvent::Started, this, &AMRPlayerController::OnOpenMap);
 	EIC->BindAction(C->Replay, ETriggerEvent::Started, this, &AMRPlayerController::OnReplay);
 	EIC->BindAction(C->MenuUp, ETriggerEvent::Started, this, &AMRPlayerController::OnMenuUp);
@@ -229,7 +232,7 @@ void AMRPlayerController::ApplyInputContexts()
 	// The full map takes the menu context too, so riding keys (W/S/Esc...) don't fire underneath it.
 	Sub->AddMappingContext((IsMenuOpen() || bMapOpen) ? C->MenuContext.Get() : C->RidingContext.Get(), 0);
 	// Only Drive By has combat keys. They sit above the riding keys and go when the mode ends.
-	if (IsSoloDrive() && !IsMenuOpen() && !bMapOpen) Sub->AddMappingContext(C->CombatContext.Get(), 1);
+	if ((IsSoloDrive() || HeroMatch) && !IsMenuOpen() && !bMapOpen) Sub->AddMappingContext(C->CombatContext.Get(), 1);
 }
 
 // ---------------------------------------------------------------------------
@@ -496,6 +499,7 @@ void AMRPlayerController::PlayerTick(float DeltaTime)
 	TickFreeCamera(DeltaTime);
 	UpdateRidingInput(DeltaTime);
 	TickSoloDrive(DeltaTime);
+	TickHeroes(DeltaTime);
 	TickMenu(DeltaTime);
 #if WITH_EDITOR && SINGLE_PLAYER_OFFLINE
 	if (FParse::Param(FCommandLine::Get(),TEXT("MROfflineCheck")) && FParse::Param(FCommandLine::Get(),TEXT("NoMenu")) &&
@@ -511,6 +515,9 @@ void AMRPlayerController::PlayerTick(float DeltaTime)
 	else if (FParse::Param(FCommandLine::Get(),TEXT("MRCityCheck")) && FParse::Param(FCommandLine::Get(),TEXT("NoMenu")) &&
 		FString(FCommandLine::Get()).Contains(TEXT("-UserDir=")) && V && GetWorld()->GetTimeSeconds()>3.f)
 		CheckCityTraffic();
+	else if (FParse::Param(FCommandLine::Get(),TEXT("MRHeroCheck")) && FParse::Param(FCommandLine::Get(),TEXT("NoMenu")) &&
+		FString(FCommandLine::Get()).Contains(TEXT("-UserDir=")) && V && GetWorld()->GetTimeSeconds()>3.f)
+		CheckHeroes();
 	else if ((FParse::Param(FCommandLine::Get(),TEXT("MRMenuShot")) || FParse::Param(FCommandLine::Get(),TEXT("MRMenuCheck"))) &&
 		FParse::Param(FCommandLine::Get(),TEXT("NoMenu")) && FString(FCommandLine::Get()).Contains(TEXT("-UserDir=")) && V && GetWorld()->GetTimeSeconds()>3.f)
 		CheckMenus();
@@ -595,7 +602,8 @@ void AMRPlayerController::ApplyProfileToVehicle()
 	V->PreviewBikeColours(P->FrameColor, P->RimColor, P->PlasticColor);
 	V->SetCameraSensitivity(P->CameraSensitivity);
 	V->SetCameraMode((IsMenuOpen() && Screen != EMRMenuScreen::Phone) ? EMRCameraMode::GaragePreview : (P->bFirstPerson ? EMRCameraMode::FirstPerson : EMRCameraMode::ThirdPerson));
-	SetViewTarget(V);
+	if (HeroMatch) SetViewTarget(HeroMatch->GetCamera());
+	else SetViewTarget(V);
 }
 
 void AMRPlayerController::UpdateRidingInput(float DeltaTime)
@@ -604,6 +612,7 @@ void AMRPlayerController::UpdateRidingInput(float DeltaTime)
 	UEnhancedPlayerInput* EIn = Cast<UEnhancedPlayerInput>(PlayerInput);
 	const UMRSaveGame* P = GetProfile();
 	if (!V || !EIn || !P) return;
+	if (HeroMatch) { V->SetRiderInput(MRSim::FRiderInput()); bWheelVisible=false; return; } // somebody else is walking
 
 	MRSim::FRiderInput In;
 	if (!IsMenuOpen() && !bChatOpen && !bMapOpen && !IsFreeCamera())
@@ -742,9 +751,23 @@ void AMRPlayerController::OnGearUp(const FInputActionValue&) { if (AMRRideVehicl
 void AMRPlayerController::OnGearDown(const FInputActionValue&) { if (AMRRideVehicle* V = GetVehicle()) V->RequestGearChange(-1); }
 void AMRPlayerController::OnAssistUp(const FInputActionValue&) { if (UMRSaveGame* P = GetProfile()) P->AssistLevel = FMath::Min(3, P->AssistLevel + 1); }
 void AMRPlayerController::OnAssistDown(const FInputActionValue&) { if (UMRSaveGame* P = GetProfile()) P->AssistLevel = FMath::Max(0, P->AssistLevel - 1); }
-void AMRPlayerController::OnRespawn(const FInputActionValue&) { if (AMRRideVehicle* V = GetVehicle()) V->RequestRespawn(); }
-void AMRPlayerController::OnReplay(const FInputActionValue&) { if (!IsMenuOpen() && !bMapOpen && !IsSoloDrive()) if (AMRRideVehicle* V = GetVehicle()) V->ToggleReplay(); }
+void AMRPlayerController::OnRespawn(const FInputActionValue&) { if (AMRRideVehicle* V = GetVehicle(); V && !HeroMatch) V->RequestRespawn(); }
+void AMRPlayerController::OnReplay(const FInputActionValue&) { if (!IsMenuOpen() && !bMapOpen && !IsSoloDrive() && !HeroMatch) if (AMRRideVehicle* V = GetVehicle()) V->ToggleReplay(); }
 void AMRPlayerController::OnOpenMenu(const FInputActionValue&) { if (!IsMenuOpen()) OpenMenu(EMRMenuScreen::Main); }
+void AMRPlayerController::OnSelfDestruct(const FInputActionValue&) { if (!IsMenuOpen() && !bChatOpen) SelfDestruct(); }
+void AMRPlayerController::SelfDestruct()
+{
+	AMRFighter* F = HeroMatch ? HeroMatch->GetPlayer() : nullptr;
+	if (!F) { if (AMRRideVehicle* V = GetVehicle(); V && !HeroMatch) V->SelfDestruct(); return; }
+	if (F->IsDown() || HeroMatch->Match.Over()) return;
+	FMRStrike Bang;
+	Bang.From = F->GetChest(); Bang.By = F; Bang.Side = F->GetSide(); Bang.bRound = true;
+	Bang.Range = 900.f; Bang.Damage = 70.f; Bang.Force = 1500.f; Bang.Most = 20;
+	AMRFighter::Strike(GetWorld(), Bang);
+	if (AMREffects* Fx = AMREffects::Get(this)) Fx->Blast(Bang.From, 1.f);
+	F->LastHitBy = nullptr;
+	F->Fall(FVector(0, 0, 900), 3.f, Bang.From);
+}
 void AMRPlayerController::OnDismount(const FInputActionValue&)
 {
 	AMRRideVehicle* V = GetVehicle();
@@ -813,7 +836,7 @@ bool AMRPlayerController::InputKey(const FInputKeyParams& Params)
 	if (IsSoloDrive() && !IsMenuOpen() && !bMapOpen && !bChatOpen && !bWheelVisible && !bPlayerListHeld && Params.Event == IE_Pressed &&
 		(K == EKeys::MouseScrollUp || K == EKeys::MouseScrollDown))
 	{
-		if (Arena && DriveSave) DriveTool=Arena->Sim.Cycle(DriveTool,K == EKeys::MouseScrollUp ? 1 : -1,DriveSave->Career);
+		StepDriveTool(K == EKeys::MouseScrollUp ? 1 : -1);
 		return true;
 	}
 	// The captured mouse controls a virtual pointer. Commit the displayed sector once.
@@ -945,8 +968,12 @@ void AMRPlayerController::OpenMenu(EMRMenuScreen NewScreen)
 	if (IsNetworkScreen(NewScreen))
 	{
 		SetSoloDrive(false);
+		SetHeroes(-1);
 		ResetTrainer();
 	}
+	// These pages show your own rider and bike, so the match ends first.
+	if (NewScreen==EMRMenuScreen::Garage || NewScreen==EMRMenuScreen::Rider || NewScreen==EMRMenuScreen::Customise ||
+		NewScreen==EMRMenuScreen::Workshop || NewScreen==EMRMenuScreen::Designs) SetHeroes(-1);
 	Typed.Reset(); ShortcutDue=0; PendingShortcut=NAME_None;
 	if (NewScreen == EMRMenuScreen::None) { CloseMenu(); return; }
 	if(Screen==EMRMenuScreen::Phone && NewScreen!=Screen && GetVehicle()) GetVehicle()->EndHandsetView();
@@ -994,7 +1021,7 @@ void AMRPlayerController::OpenMenu(EMRMenuScreen NewScreen)
 			// Where the camera stands: the home view, garage side view, rider close-up, from behind, or the other side.
 			int32 Style = 0;
 			if (Screen == EMRMenuScreen::Garage || Screen == EMRMenuScreen::Customise || Screen == EMRMenuScreen::Workshop || Screen == EMRMenuScreen::Designs || Screen == EMRMenuScreen::Settings) Style = 1;
-			else if (Screen == EMRMenuScreen::Rider) Style = 2;
+			else if (Screen == EMRMenuScreen::Rider || Screen == EMRMenuScreen::GunBench) Style = 2;
 			else if (IsNetworkScreen(Screen)) Style = 3;
 			else if (Screen != EMRMenuScreen::Main) Style = 4;
 			V->SetPreview(Style);

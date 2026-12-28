@@ -25,7 +25,7 @@ namespace
 		{ EMRMenuScreen::Map, 0, 1, TEXT("04-Map") }, { EMRMenuScreen::Settings, 2, 0, TEXT("05-Settings") }, { EMRMenuScreen::Controls, 0, 0, TEXT("06-Controls") },
 		{ EMRMenuScreen::Multiplayer, 0, 0, TEXT("07-Multiplayer") }, { EMRMenuScreen::More, 0, 0, TEXT("08-More") },
 		{ EMRMenuScreen::Rider, 0, 2, TEXT("Rider-Body") }, { EMRMenuScreen::Rider, 2, 0, TEXT("Rider-Colours") }, { EMRMenuScreen::Customise, 0, 0, TEXT("Customise") },
-		{ EMRMenuScreen::Designs, 0, 0, TEXT("Designs") }, { EMRMenuScreen::Workshop, 0, 0, TEXT("Workshop") }, { EMRMenuScreen::Settings, 0, 1, TEXT("Settings-Controls") }, { EMRMenuScreen::Settings, 1, 0, TEXT("Settings-Riding") },
+		{ EMRMenuScreen::Designs, 0, 0, TEXT("Designs") }, { EMRMenuScreen::Workshop, 0, 0, TEXT("Workshop") }, { EMRMenuScreen::Heroes, 0, 1, TEXT("Heroes") }, { EMRMenuScreen::Settings, 0, 1, TEXT("Settings-Controls") }, { EMRMenuScreen::Settings, 1, 0, TEXT("Settings-Riding") },
 		{ EMRMenuScreen::Settings, 3, 0, TEXT("Settings-Audio") }, { EMRMenuScreen::Settings, 4, 0, TEXT("Settings-World") }, { EMRMenuScreen::Settings, 5, 0, TEXT("Settings-Access") },
 		{ EMRMenuScreen::Settings, 6, 0, TEXT("Settings-Profile") }, { EMRMenuScreen::Controls, 1, 9, TEXT("Controls-Tricks") }, { EMRMenuScreen::Controls, 5, 0, TEXT("Controls-Wheel") },
 		{ EMRMenuScreen::Server, 0, 0, TEXT("Server") }, { EMRMenuScreen::ServerLogin, 0, 0, TEXT("Login") }, { EMRMenuScreen::ServerRegister, 0, 1, TEXT("Register") },
@@ -125,11 +125,11 @@ void AMRPlayerController::CheckMenus()
 		OpenMenu(EMRMenuScreen::Main);
 		TArray<FString> Labels;
 		for (const FMRMenuItem& I : Items) Labels.Add(I.Label.ToString());
-		Report(FString::Join(Labels, TEXT("|")) == TEXT("Free roam|Drive By|Multiplayer|Map & activities|Garage|Rider|Settings|More"), TEXT("home has the seven designed rows and Drive By"));
+		Report(FString::Join(Labels, TEXT("|")) == TEXT("Free roam|Drive By|Heroes & Villains|Multiplayer|Map & activities|Garage|Rider|Settings|More"), TEXT("home has the seven designed rows, Drive By and Heroes & Villains"));
 		break;
 	}
-	case 11: OnMenuUp(FInputActionValue()); Report(Selected == 7, TEXT("up from the first row wraps to the last")); OnMenuDown(FInputActionValue()); Report(Selected == 0, TEXT("down wraps to the first")); break;
-	case 12: Report(Click(EMRMenuPart::Row, 4) && Screen == EMRMenuScreen::Garage && Selected == 3, TEXT("mouse click opens the garage on Ride this vehicle")); break;
+	case 11: OnMenuUp(FInputActionValue()); Report(Selected == 8, TEXT("up from the first row wraps to the last")); OnMenuDown(FInputActionValue()); Report(Selected == 0, TEXT("down wraps to the first")); break;
+	case 12: Report(Click(EMRMenuPart::Row, 5) && Screen == EMRMenuScreen::Garage && Selected == 3, TEXT("mouse click opens the garage on Ride this vehicle")); break;
 	case 13: Key(EKeys::Gamepad_FaceButton_Bottom); break;
 	case 14:
 		if (!IsMenuOpen()) OpenMenu(EMRMenuScreen::Garage);
@@ -145,7 +145,7 @@ void AMRPlayerController::CheckMenus()
 		break;
 	}
 	case 17: Selected = 1; RebuildMenu(); { const FName Before = GarageVehicle; Report(Click(EMRMenuPart::More, 1) && GarageVehicle != Before, TEXT("value arrows work with the mouse")); } break;
-	case 18: OnMenuBack(FInputActionValue()); CloseMenu(); OpenMenu(EMRMenuScreen::Main); Selected = 5; OnMenuConfirm(FInputActionValue()); Report(Screen == EMRMenuScreen::Rider && bRiderOpen, TEXT("rider editor opens")); break;
+	case 18: OnMenuBack(FInputActionValue()); CloseMenu(); OpenMenu(EMRMenuScreen::Main); Selected = 6; OnMenuConfirm(FInputActionValue()); Report(Screen == EMRMenuScreen::Rider && bRiderOpen, TEXT("rider editor opens")); break;
 	case 19: Report(Click(EMRMenuPart::Tab, 1) && GetMenuTab() == 1, TEXT("mouse picks a section")); break;
 	case 20: Key(EKeys::Gamepad_RightShoulder); Report(GetMenuTab() == 2, TEXT("right bumper moves to the next section")); Key(EKeys::Gamepad_LeftShoulder); Key(EKeys::Gamepad_LeftShoulder); Report(GetMenuTab() == 0, TEXT("left bumper moves back")); break;
 	case 21:
@@ -154,7 +154,7 @@ void AMRPlayerController::CheckMenus()
 		Key(EKeys::R);
 		const FString Changed = P->RiderLook.Encode();
 		OnMenuBack(FInputActionValue());
-		Report(Changed != Before && P->RiderLook.Encode() == Before && Screen == EMRMenuScreen::Main && Selected == 5, TEXT("leaving the rider editor without saving restores the look and the row"));
+		Report(Changed != Before && P->RiderLook.Encode() == Before && Screen == EMRMenuScreen::Main && Selected == 6, TEXT("leaving the rider editor without saving restores the look and the row"));
 		break;
 	}
 	case 22:
@@ -203,7 +203,7 @@ void AMRPlayerController::CheckMenus()
 	case 30: OnMenuBack(FInputActionValue()); Report(Screen == EMRMenuScreen::Settings && Selected == 0, TEXT("back returns to settings")); SelectTab(5); break;
 	case 31: { const int32 R = RowOf(TEXT("Menu text size")); Selected = R; OnMenuRight(FInputActionValue()); Report(P->MenuTextSize == 110, TEXT("menu text size changes")); OnMenuLeft(FInputActionValue()); SelectTab(6); break; }
 	case 32: Selected = 0; P->PlayerName.Reset(); Type(TEXT("Test Rider")); Report(P->PlayerName == TEXT("Test Rider") && Screen == EMRMenuScreen::Settings, TEXT("player name takes typing with spaces")); break;
-	case 33: CloseMenu(); OpenMenu(EMRMenuScreen::Main); Selected = 2; OnMenuConfirm(FInputActionValue()); break;
+	case 33: CloseMenu(); OpenMenu(EMRMenuScreen::Main); Selected = 3; OnMenuConfirm(FInputActionValue()); break;
 	case 34:
 		for (const TCHAR* Label : { TEXT("Manchester server"), TEXT("Friends"), TEXT("Host a session"), TEXT("Join by address"), TEXT("Server browser"), TEXT("Voice chat") })
 		{

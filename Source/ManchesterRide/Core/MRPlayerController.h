@@ -40,6 +40,8 @@ enum class EMRMenuScreen : uint8
 	Map, More, Customise, Designs, Voice, RideOuts,
 	Friends, AddFriend, Riders, Person, // friends on the Manchester server
 	Workshop,       // performance parts and conversion kits
+	Heroes,         // Heroes & Villains: choose who to be
+	GunBench,       // parts for the Drive By guns
 };
 
 /** One row in the canvas menu (drawn by AMRHUD). Left/Right adjust, Confirm activates. */
@@ -217,6 +219,7 @@ private:
 	void OnRespawn(const FInputActionValue& V);
 	void OnOpenMenu(const FInputActionValue& V);
 	void OnDismount(const FInputActionValue& V);
+	void OnSelfDestruct(const FInputActionValue& V);
 	void OnOpenMap(const FInputActionValue& V);
 	void OnReplay(const FInputActionValue& V);
 	void UpdateMapInput(float DeltaTime);
@@ -308,6 +311,19 @@ private:
 	// Drive By (MRSoloDrive.cpp). Arena and DriveSave exist only while the mode is on.
 	void BankDriveRun();
 	void SetDriveSlow(bool Slow);
+	void StepDriveTool(int32 Dir);
+	float NpcWait=0;
+	// Heroes & Villains (MRHeroMode.cpp). HeroMatch exists only while the mode is on.
+	bool SetHeroes(int32 HeroId); // -1 leaves the mode
+	void TickHeroes(float Dt);
+	void SelfDestruct();
+	int32 HeroHits() const;
+	bool ShootNpc(const FVector& Eye,const FVector& Way,const FVector& Muzzle,float Least);
+	void CheckHeroes();
+	UPROPERTY(Transient) TObjectPtr<class AMRHeroMatch> HeroMatch;
+	FRotator HeroLook=FRotator::ZeroRotator;
+	float HeroOverAt=0;
+	bool bHeroFire=false, bHeroJump=false, bHeroSpawn=false;
 	void RunPerfCapture();
 	void OpenPhone();
 	float TreadUsed=0;

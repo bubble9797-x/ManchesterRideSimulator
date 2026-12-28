@@ -6,9 +6,9 @@
 #include <vector>
 
 /**
- * Rules of the solo Drive By mode: a rider with a glove-mounted light emitter against flying
- * training drones. Everything here is invented, there are no people to aim at, and drone hits only
- * drain a shield. Engine-free and tested by SimTests. Distances are metres, z up.
+ * Rules of the solo Drive By mode: a rider with invented light guns against flying drones, whose
+ * hits only drain a shield. People appear only if the player spawns them with the NPC gun
+ * (World/MRFighter.h). Engine-free and tested by SimTests. Distances are metres, z up.
  */
 namespace MRDrive
 {
@@ -52,6 +52,51 @@ namespace MRDrive
 		return List[I<0||I>=ToolCount?0:I];
 	}
 
+	// ---- Gun parts: three places on every gun, three parts for each, 0 is the standard one. ----
+	constexpr int GunSlots=3, GunParts=4;
+	inline int PartOf(int Code,int Slot) { return Code>>(Slot*2)&3; }
+	inline int WithPart(int Code,int Slot,int Part) { return (Code&~(3<<(Slot*2)))|((Part&3)<<(Slot*2)); }
+	inline const char* SlotName(int Slot) { static const char* const N[GunSlots]={"Barrel","Power cell","Core"}; return N[Slot<0||Slot>=GunSlots?0:Slot]; }
+	inline const char* PartName(int Slot,int Part)
+	{
+		static const char* const N[GunSlots][GunParts]={
+			{"Standard","Long barrel","Bell barrel","Heavy barrel"},
+			{"Standard","Light cell","Overcharge cell","Rapid cell"},
+			{"Standard","Splitter core","Hunter core","Cryo core"}};
+		return N[Slot<0||Slot>=GunSlots?0:Slot][Part&3];
+	}
+	inline const char* PartHint(int Slot,int Part)
+	{
+		static const char* const N[GunSlots][GunParts]={
+			{"","Reaches further, needs a steadier hand","Hits a wider area, close up","Hits harder, fires slower"},
+			{"","Uses less charge, hits softer","Hits harder, drains fast","Fires quicker, uses more charge"},
+			{"","Hits one more target, each a little softer","More damage and range, narrower","Slows what it hits, fires slower"}};
+		return N[Slot<0||Slot>=GunSlots?0:Slot][Part&3];
+	}
+	inline FTool Fit(FTool T,int Code)
+	{
+		switch(PartOf(Code,0))
+		{
+		case 1: T.Range*=1.3f; T.Cone*=.8f; break;
+		case 2: T.Cone*=1.45f; T.Range*=.78f; break;
+		case 3: T.Damage*=1.4f; T.Wait*=1.3f; break;
+		}
+		switch(PartOf(Code,1))
+		{
+		case 1: T.Cost*=.7f; T.Damage*=.88f; break;
+		case 2: T.Damage*=1.3f; T.Cost*=1.4f; break;
+		case 3: T.Wait*=.72f; T.Cost*=1.2f; break;
+		}
+		switch(PartOf(Code,2))
+		{
+		case 1: ++T.Targets; T.Damage*=.85f; break;
+		case 2: T.Damage*=1.15f; T.Range*=1.1f; T.Cone*=.7f; break;
+		case 3: T.Slow+=2.f; T.Wait*=1.15f; break;
+		}
+		T.Cost=std::min(T.Cost,100.f);
+		return T;
+	}
+
 	enum class EDrone { Scout, Guard, Hunter };
 	inline float DroneHealth(EDrone T) { return T==EDrone::Guard?4.f:T==EDrone::Hunter?2.f:1.f; }
 	inline int DronePoints(EDrone T) { return T==EDrone::Guard?60:T==EDrone::Hunter?45:20; }
@@ -83,6 +128,8 @@ struct FDrone
 		float Charge=100, Shield=100, Focus=1, Cooldown=0, ComboLeft=0, Rest=3;
 		bool Over=false;
 		FSettings Assist;
+		int Mods[ToolCount]={}; // gun parts, one code for each gun
+		FTool Fitted(int I) const { return Fit(Tool(I),I<0||I>=ToolCount?0:Mods[I]); }
 
 		explicit FArena(uint32_t Seed=583) : State(Seed?Seed:1) {}
 
@@ -130,7 +177,7 @@ struct FDrone
 		/** Uses a tool. Returns how many drones it hit, or -1 if it could not be used. */
 		int Fire(int Slot,const FVec& Eye,const FVec& Aim)
 		{
-			const FTool& T=Tool(Slot);
+			const FTool T=Fitted(Slot);
 			if(Over || Cooldown>0 || (!Assist.FullCharge && Charge<T.Cost)) return -1;
 			Cooldown=T.Wait;
 			if(!Assist.FullCharge) Charge-=T.Cost;

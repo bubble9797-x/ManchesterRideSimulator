@@ -66,6 +66,7 @@ void UMRInputConfig::CreateActions()
 	LookPad      = MakeAction(this, TEXT("IA_LookPad"), EInputActionValueType::Axis2D);
 	CameraToggle = MakeAction(this, TEXT("IA_Camera"), EInputActionValueType::Boolean);
 	Respawn      = MakeAction(this, TEXT("IA_Respawn"), EInputActionValueType::Boolean);
+	SelfDestruct = MakeAction(this, TEXT("IA_SelfDestruct"), EInputActionValueType::Boolean);
 	OpenMenu     = MakeAction(this, TEXT("IA_Menu"), EInputActionValueType::Boolean);
 	PlayerList   = MakeAction(this, TEXT("IA_PlayerList"), EInputActionValueType::Boolean);
 	Replay       = MakeAction(this, TEXT("IA_Replay"), EInputActionValueType::Boolean);
@@ -108,6 +109,7 @@ void UMRInputConfig::CreateActions()
 		{ TEXT("AssistDown"), NSLOCTEXT("MR", "BAssistDown", "E-bike assist down"), AssistDown,   EKeys::PageDown,    EKeys::Gamepad_DPad_Down },
 		{ TEXT("Camera"),     NSLOCTEXT("MR", "BCamera", "Camera (1st / 3rd)"),     CameraToggle, EKeys::C,           FKey() },
 		{ TEXT("Respawn"),    NSLOCTEXT("MR", "BRespawn", "Respawn"),               Respawn,      EKeys::R,           EKeys::Gamepad_DPad_Left },
+		{ TEXT("SelfDestruct"), NSLOCTEXT("MR", "BSelfDestruct", "Self-destruct (hold)"), SelfDestruct, EKeys::K, FKey() },
 		{ TEXT("PlayerList"), NSLOCTEXT("MR", "BPlayers", "Player list"),           PlayerList,   EKeys::Tab,         EKeys::Gamepad_DPad_Right },
 		{ TEXT("Map"),        NSLOCTEXT("MR", "BMap", "Map (full screen)"),           OpenMap,      EKeys::M,           EKeys::Gamepad_RightThumbstick },
 		{ TEXT("Replay"),     NSLOCTEXT("MR", "BReplay", "Replay last 30 seconds"),   Replay,       EKeys::F9,          FKey() },
@@ -170,6 +172,13 @@ void UMRInputConfig::Rebuild(const TArray<FMRKeyBinding>& Overrides, bool bInver
 		FEnhancedActionKeyMapping& KeyMap = R->MapKey(B.Action, Kb);
 		const bool bFoot = B.Action == Dismount;
 		if (bFoot) KeyMap.Triggers.Add(NewObject<UInputTriggerPressed>(R));
+		if (B.Action == SelfDestruct) // held on purpose, never a slip
+		{
+			UInputTriggerHold* Hold = NewObject<UInputTriggerHold>(R);
+			Hold->HoldTimeThreshold = 0.9f;
+			Hold->bIsOneShot = true;
+			KeyMap.Triggers.Add(Hold);
+		}
 		if (!Pad.IsValid()) continue;
 		FEnhancedActionKeyMapping& PadMap = R->MapKey(B.Action, Pad);
 		if (bFoot) // a tap on the same button still does its riding job

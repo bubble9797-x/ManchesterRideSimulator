@@ -73,6 +73,7 @@ private:
 	void DrawChat(AMRPlayerController* PC);
 	void DrawVoice();
 	void DrawDriveBy(class AMRPlayerController* PC);
+	void DrawHeroes(class AMRPlayerController* PC);
 	int32 RiderPage = 0;
 	void DrawServerPlayerList();
 	void DrawUpdate();

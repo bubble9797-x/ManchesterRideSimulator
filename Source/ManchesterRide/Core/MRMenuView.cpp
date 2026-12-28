@@ -31,9 +31,10 @@ namespace
 		switch (S)
 		{
 		case EMRMenuScreen::Main: return { ELayout::Home, 610.f, 84.f, 92.f, 45.f, 0.f };
+		case EMRMenuScreen::Heroes: return { ELayout::Column, 760.f, 66.f, 70.f, 35.f, 400.f };
 		case EMRMenuScreen::Multiplayer: return { ELayout::Big, 660.f, 84.f, 92.f, 42.f, 0.f };
 		case EMRMenuScreen::Garage: return { ELayout::Column, 662.f, 70.f, 75.f, 36.f, 393.f, true };
-		case EMRMenuScreen::Customise: case EMRMenuScreen::Workshop: case EMRMenuScreen::Designs: return { ELayout::Column, 662.f, 70.f, 75.f, 36.f, 330.f, true };
+		case EMRMenuScreen::Customise: case EMRMenuScreen::GunBench: case EMRMenuScreen::Workshop: case EMRMenuScreen::Designs: return { ELayout::Column, 662.f, 70.f, 75.f, 36.f, 330.f, true };
 		case EMRMenuScreen::Rider: return { ELayout::Column, 638.f, 65.f, 70.f, 36.f, 296.f };
 		case EMRMenuScreen::More: return { ELayout::Column, 722.f, 69.f, 74.f, 37.f, 266.f };
 		case EMRMenuScreen::Map: return { ELayout::Map, 613.f, 70.f, 75.f, 36.f, 245.f };

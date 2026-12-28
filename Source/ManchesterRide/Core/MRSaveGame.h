@@ -194,6 +194,7 @@ public:
 	UPROPERTY() float LastImpactVertical=0;
 	UPROPERTY() int32 LastRegion=0;
 	UPROPERTY() float DamageEffects=1;
+	UPROPERTY() int32 Injuries=2;          // 0 none, 1 blood, 2 blood, broken bones and lost limbs
 	UPROPERTY() bool bWearEnabled=true;
 	UPROPERTY() bool bTraffic=true;
 	UPROPERTY() int32 TrafficPercent=45;

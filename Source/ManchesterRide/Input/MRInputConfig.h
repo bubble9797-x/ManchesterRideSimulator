@@ -45,6 +45,7 @@ public:
 	UPROPERTY() TObjectPtr<UInputAction> Hop;
 	UPROPERTY() TObjectPtr<UInputAction> Stand;
 	UPROPERTY() TObjectPtr<UInputAction> Dismount;
+	UPROPERTY() TObjectPtr<UInputAction> SelfDestruct;
 	UPROPERTY() TObjectPtr<UInputAction> Clutch;
 	UPROPERTY() TObjectPtr<UInputAction> GearUp;
 	UPROPERTY() TObjectPtr<UInputAction> GearDown;

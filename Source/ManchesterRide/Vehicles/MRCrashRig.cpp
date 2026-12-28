@@ -3,95 +3,128 @@
 #include "Components/StaticMeshComponent.h"
 #include "PhysicsEngine/PhysicsConstraintComponent.h"
 #include "ProceduralMeshComponent.h"
+#include "ManchesterRide.h"
+#include "World/MREffects.h"
 
 void AMRRideVehicle::ClearCrashRig()
 {
-	for (UPhysicsConstraintComponent* Joint : CrashJoints) Joint->DestroyComponent();
-	for (UCapsuleComponent* Part : CrashBodies) Part->DestroyComponent();
-	CrashJoints.Reset();
-	CrashBodies.Reset();
-	SegmentOffsets.Reset();
+	Rig.Clear();
 }
 
 void AMRRideVehicle::BeginCrashRig(const FMRRiderPose& Pose, FVector Velocity, FVector Spin)
 {
-	ClearCrashRig();
-	using J = EMRRiderJoint;
-	// In EMRRiderSeg order. Dimensions are scaled with the live character.
-	struct FLink { J A,B; int Parent; float Radius,Mass,Swing,Side,Twist; };
-	const FLink Links[] = {
-		{J::Pelvis,J::Chest,-1,15,32,0,0,0},
-		{J::Neck,J::Head,0,5,2,24,20,24},
-		{J::Head,J::HeadTop,1,11,5,28,20,32},
-		{J::ShL,J::ElbowL,0,5,2.4f,85,75,50},{J::ShR,J::ElbowR,0,5,2.4f,85,75,50},
-		{J::ElbowL,J::WristL,3,4,1.6f,65,5,10},{J::ElbowR,J::WristR,4,4,1.6f,65,5,10},
-		{J::WristL,J::HandL,5,4,0.7f,28,25,20},{J::WristR,J::HandR,6,4,0.7f,28,25,20},
-		{J::HipL,J::KneeL,0,8,8,62,38,28},{J::HipR,J::KneeR,0,8,8,62,38,28},
-		{J::KneeL,J::AnkleL,9,6,4,65,5,7},{J::KneeR,J::AnkleR,10,6,4,65,5,7},
-		{J::AnkleL,J::ToeL,11,5,1,26,14,12},{J::AnkleR,J::ToeR,12,5,1,26,14,12}
-	};
-	static_assert(UE_ARRAY_COUNT(Links)==int32(EMRRiderSeg::Count));
 	CrashEye = Pose.Seg[2].InverseTransformPosition(Pose.Eye);
-	const float Scale = RiderDims.Height / 178.f;
-	for (const FLink& L : Links)
-	{
-		const int32 I = CrashBodies.Num();
-		const FVector A = Pose.Joint[int32(L.A)], B = Pose.Joint[int32(L.B)];
-		const FVector Axis = (B-A).GetSafeNormal(), Centre = (A+B)*.5;
-		auto* Part = NewObject<UCapsuleComponent>(this);
-		Part->InitCapsuleSize(L.Radius*Scale, FMath::Max(double(L.Radius*Scale), (B-A).Size()*.5));
-		Part->SetWorldLocationAndRotation(Centre, FRotationMatrix::MakeFromZ(Axis).ToQuat());
-		Part->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
-		Part->SetCollisionObjectType(ECC_PhysicsBody);
-		Part->SetCollisionResponseToAllChannels(ECR_Ignore);
-		Part->SetCollisionResponseToChannel(ECC_WorldStatic,ECR_Block);
-		Part->SetCollisionResponseToChannel(ECC_WorldDynamic,ECR_Block);
-		Part->SetCollisionResponseToChannel(ECC_PhysicsBody,ECR_Block);
-		Part->SetLinearDamping(.12f);
-		Part->SetAngularDamping(1.8f);
-		Part->SetNotifyRigidBodyCollision(true);
-		Part->OnComponentHit.AddDynamic(this,&AMRRideVehicle::CrashContact);
-		Part->RegisterComponent();
-		CrashBodies.Add(Part);
-		Part->SetMassOverrideInKg(NAME_None,L.Mass,true);
-		Part->SetUseCCD(true);
-		Part->SetSimulatePhysics(true);
-		if (!Part->IsSimulatingPhysics()) { ClearCrashRig(); return; }
-		SegmentOffsets.Add(Pose.Seg[I].GetRelativeTransform(Part->GetComponentTransform()));
-		Part->SetPhysicsLinearVelocity(Velocity + FVector::CrossProduct(Spin,Centre-Pose.Joint[0]));
-		Part->SetPhysicsAngularVelocityInRadians(Spin);
-		if (L.Parent<0) continue;
-		auto* Joint = NewObject<UPhysicsConstraintComponent>(this);
-		// Swing 1 follows the current bend plane on elbows and knees.
-		const FVector ParentAxis = CrashBodies[L.Parent]->GetUpVector();
-		Joint->SetWorldLocationAndRotation(A, FRotationMatrix::MakeFromXY(Axis,ParentAxis).ToQuat());
-		Joint->SetDisableCollision(true);
-		Joint->SetLinearXLimit(LCM_Locked,0);
-		Joint->SetLinearYLimit(LCM_Locked,0);
-		Joint->SetLinearZLimit(LCM_Locked,0);
-		Joint->SetAngularSwing1Limit(ACM_Limited,L.Swing);
-		Joint->SetAngularSwing2Limit(ACM_Limited,L.Side);
-		Joint->SetAngularTwistLimit(ACM_Limited,L.Twist);
-		Joint->SetAngularDriveMode(EAngularDriveMode::SLERP);
-		Joint->SetOrientationDriveSLERP(true);
-		Joint->SetAngularVelocityDriveSLERP(true);
-		Joint->SetAngularDriveParams(160.f,18.f,1200.f);
-		Joint->RegisterComponent();
-		Joint->SetConstrainedComponents(CrashBodies[L.Parent],NAME_None,Part,NAME_None);
-		CrashJoints.Add(Joint);
-	}
-	UE_LOG(LogTemp,Display,TEXT("Ride crash: Chaos bodies %d, joints %d"),CrashBodies.Num(),CrashJoints.Num());
+	if (!Rig.Begin(this, Pose, RiderDims.Height / 178.f, Velocity, Spin)) return;
+	for (UCapsuleComponent* Part : Rig.Bodies) Part->OnComponentHit.AddDynamic(this, &AMRRideVehicle::CrashContact);
+	UE_LOG(LogTemp,Display,TEXT("Ride crash: Chaos bodies %d, joints %d"),Rig.Bodies.Num(),Rig.Joints.Num());
 }
 
+/** Blows up the rider and whatever they are riding. Back on the bike after the usual wait. */
+void AMRRideVehicle::SelfDestruct()
+{
+	if (!IsLocallyControlled() || bBlown || bRagdoll || Sim.bCrashed || bReplayPlaying || !BodyPivot) return;
+	const FVector At = GetActorLocation();
+	bBlown = Sim.bCrashed = true;
+	Sim.Speed = Sim.LateralSpeed = 0.f;
+	CrashRespawnTimer = 0.f;
+	RiderVel = FMath::VRand() * 260.f + FVector(0, 0, 780.f);
+	if (AMREffects* Fx = AMREffects::Get(this)) Fx->Blast(At, 1.f);
+	ThrowWreck(At);
+	UE_LOG(LogManchesterRide, Display, TEXT("Self-destruct"));
+}
+
+void AMRRideVehicle::BlowRiderApart(const FVector& From)
+{
+	Rig.Push(From, 900.f);
+	const int32 Level = AMREffects::InjuryLevel(this);
+	if (Level < 2) return;
+	// Always at least an arm and a leg; the rest is luck.
+	const int32 Sure[] = { FMath::RandRange(3, 6), FMath::RandRange(9, 12) };
+	for (int32 I = 1; I < Rig.Bodies.Num(); ++I)
+		if (I == Sure[0] || I == Sure[1] || FMath::FRand() < .42f)
+			Rig.Sever(I, RiderSegs, (Rig.Bodies[I]->GetComponentLocation() - From).GetSafeNormal() * 420.f + FMath::VRand() * 260.f);
+	for (int32 I = 3; I < Rig.Bodies.Num(); ++I)
+		if (!Rig.Lost.Contains(I) && FMath::FRand() < .35f) Rig.Fracture(I, RiderSegs, Rig.Bodies[I]->GetComponentLocation() + FMath::VRand().GetSafeNormal2D() * 3.f, FMath::VRand().GetSafeNormal2D());
+}
+
+/** The bike in pieces: every separate part of its model flies off as a solid object. */
+void AMRRideVehicle::ThrowWreck(const FVector& From)
+{
+	TSet<const USceneComponent*> Person;
+	for (USceneComponent* Seg : RiderSegs) if (Seg) Person.Add(Seg);
+	int32 Thrown = 0;
+	auto Copy = [&](const UProceduralMeshComponent* C, const FTransform& At)
+	{
+		if (Thrown >= 14 || !C->GetNumSections()) return;
+		FBox Bounds(ForceInit);
+		for (int32 I = 0; I < C->GetNumSections(); ++I)
+			if (const FProcMeshSection* Section = const_cast<UProceduralMeshComponent*>(C)->GetProcMeshSection(I)) Bounds += Section->SectionLocalBox;
+		if (!Bounds.IsValid || Bounds.GetSize().GetMax() < 6.) return;
+		FActorSpawnParameters Spawn;
+		Spawn.ObjectFlags |= RF_Transient;
+		Spawn.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+		AActor* Piece = GetWorld()->SpawnActor<AActor>(Spawn);
+		if (!Piece) return;
+		auto* New = NewObject<UProceduralMeshComponent>(Piece);
+		New->bUseComplexAsSimpleCollision = false;
+		Piece->SetRootComponent(New);
+		New->RegisterComponent();
+		for (int32 I = 0; I < C->GetNumSections(); ++I)
+			if (const FProcMeshSection* Section = const_cast<UProceduralMeshComponent*>(C)->GetProcMeshSection(I))
+			{
+				New->SetProcMeshSection(I, *Section);
+				New->SetMaterial(I, C->GetMaterial(I));
+			}
+		TArray<FVector> Corners;
+		const FVector Mid = Bounds.GetCenter(), Half = Bounds.GetExtent() * .82;
+		for (int32 I = 0; I < 8; ++I) Corners.Add(Mid + FVector(I & 1 ? Half.X : -Half.X, I & 2 ? Half.Y : -Half.Y, I & 4 ? Half.Z : -Half.Z));
+		New->AddCollisionConvexMesh(Corners);
+		New->SetWorldTransform(At, false, nullptr, ETeleportType::TeleportPhysics);
+		New->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
+		New->SetCollisionObjectType(ECC_PhysicsBody);
+		New->SetCollisionResponseToAllChannels(ECR_Block);
+		for (const ECollisionChannel Channel : { ECC_Pawn, ECC_Vehicle, ECC_Camera, ECC_Visibility }) New->SetCollisionResponseToChannel(Channel, ECR_Ignore);
+		New->SetMassOverrideInKg(NAME_None, FMath::Clamp(float(Bounds.GetVolume()) / 9000.f, 2.f, 60.f), true);
+		New->SetSimulatePhysics(true);
+		const FVector Way = (At.TransformPosition(Mid) - From).GetSafeNormal();
+		New->SetPhysicsLinearVelocity(Way * FMath::FRandRange(250.f, 700.f) + FVector(0, 0, FMath::FRandRange(350.f, 850.f)));
+		New->SetPhysicsAngularVelocityInDegrees(FMath::VRand() * FMath::FRandRange(180.f, 620.f));
+		Piece->SetLifeSpan(14.f);
+		++Thrown;
+	};
+	if (ParkedParts.Num())
+	{
+		for (USceneComponent* C : ParkedParts) if (const auto* Mesh = Cast<UProceduralMeshComponent>(C)) Copy(Mesh, Mesh->GetComponentTransform());
+		ClearParkedBike();
+	}
+	else for (UProceduralMeshComponent* C : VehicleMeshes)
+	{
+		if (!C || !C->IsVisible()) continue;
+		bool bWorn = false;
+		for (const USceneComponent* Up = C; Up; Up = Up->GetAttachParent()) bWorn |= Person.Contains(Up);
+		if (!bWorn) Copy(C, C->GetComponentTransform());
+	}
+	ShowBike(false);
+	WreckPieces = Thrown;
+}
 void AMRRideVehicle::CrashContact(UPrimitiveComponent* Part,AActor* Other,UPrimitiveComponent* OtherComp,FVector Impulse,const FHitResult& Hit)
 {
-	if (!bRagdoll || Other==this || CrashMarks.Num()>=18 || !SphereMesh) return;
-	const int32 I=CrashBodies.IndexOfByPredicate([Part](const auto& B){return B.Get()==Part;});
-	if (I<0 || MarkedParts.Contains(I)) return;
+	if (!bRagdoll || Other==this || !SphereMesh) return;
+	const int32 I=Rig.Bodies.IndexOfByPredicate([Part](const auto& B){return B.Get()==Part;});
+	if (I<0) return;
 	const float Severity = Impulse.Size()/FMath::Max(.5f,Part->GetMass());
 	if (Severity<100.f) return;
+	const int32 Injuries = AMREffects::InjuryLevel(this);
+	if (Injuries > 0 && Severity > 420.f)
+		if (AMREffects* Fx = AMREffects::Get(this)) Fx->Bleed(Hit.ImpactPoint, Hit.ImpactNormal * 130.f, FMath::Min(10, int32(Severity / 160.f)));
+	if (Injuries > 1 && Rig.Lost.Num() < 4)
+	{
+		if (Severity > FMRBodyRig::TearSpeed(I) && Rig.Sever(I, RiderSegs, Hit.ImpactNormal * 160.f)) return;
+		if (Severity > 1250.f) Rig.Fracture(I, RiderSegs, Part->GetComponentLocation() + Hit.ImpactNormal * Rig.Bodies[I]->GetScaledCapsuleRadius() * .8f, (Hit.ImpactNormal + FMath::VRand() * .5f).GetSafeNormal());
+	}
+	if (CrashMarks.Num()>=18 || MarkedParts.Contains(I)) return;
 	// Place surface marks on the nearest mesh vertex, keeping them on that limb after recovery.
-	const FTransform Xf=SegmentOffsets[I]*Part->GetComponentTransform();
+	const FTransform Xf=Rig.Offsets[I]*Part->GetComponentTransform();
 	const FVector Local=Xf.InverseTransformPosition(Hit.ImpactPoint);
 	double Best=400.;
 	FVector Point=Local, Normal=FVector::UpVector;

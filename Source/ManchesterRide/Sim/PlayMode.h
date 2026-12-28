@@ -7,7 +7,7 @@
  */
 namespace MRSim
 {
-	enum class EPlayMode { FreeRoam, TimedRoute, DriveBy, Online };
+	enum class EPlayMode { FreeRoam, TimedRoute, DriveBy, Online, Heroes };
 
 	struct FPlayRules
 	{
@@ -19,6 +19,8 @@ namespace MRSim
 		bool Dismount;
 		bool Records;     // personal bests may be saved
 		bool Condition;   // rider condition and vehicle wear are recorded
+		bool Powers = false; // Heroes & Villains: on foot, with powers instead of a bike
+		bool Crowd = false;  // the NPC gun
 	};
 
 	inline FPlayRules RulesFor(EPlayMode Mode)
@@ -26,7 +28,8 @@ namespace MRSim
 		switch (Mode)
 		{
 		case EPlayMode::FreeRoam:   return { false, true,  true,  true,  true,  true,  true,  true };
-		case EPlayMode::DriveBy:    return { true,  true,  false, false, false, false, false, true };
+		case EPlayMode::DriveBy:    return { true,  true,  false, false, false, false, false, true, false, true };
+		case EPlayMode::Heroes:     return { false, false, false, false, false, false, false, false, true, true };
 		case EPlayMode::TimedRoute: return { false, false, false, false, true,  true,  true,  false };
 		case EPlayMode::Online:     break;
 		}

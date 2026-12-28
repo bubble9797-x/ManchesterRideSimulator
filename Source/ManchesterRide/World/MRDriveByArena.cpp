@@ -86,9 +86,10 @@ void AMRDriveByArena::EndPlay(const EEndPlayReason::Type Reason)
 
 void AMRDriveByArena::Restart()
 {
-	const auto Settings=Sim.Assist;
+	const auto Kept=Sim;
 	Sim=MRDrive::FArena(uint32(FMath::Rand())+1);
-	Sim.Assist=Settings;
+	Sim.Assist=Kept.Assist;
+	FMemory::Memcpy(Sim.Mods,Kept.Mods,sizeof(Sim.Mods));
 	Bits.Reset();
 	HeardWave=0; HeardShield=100;
 }

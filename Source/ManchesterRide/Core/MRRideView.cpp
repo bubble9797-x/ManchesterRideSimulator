@@ -172,7 +172,7 @@ void AMRHUD::DrawSessionInfo(AMRPlayerController* PC)
 	else
 	{
 		const auto Mode = PC->GetPlayMode();
-		Title = Mode == MRSim::EPlayMode::DriveBy ? TEXT("Drive By") : Mode == MRSim::EPlayMode::TimedRoute ? TEXT("Timed route") : TEXT("Free roam");
+		Title = Mode == MRSim::EPlayMode::Heroes ? TEXT("Heroes & Villains") : Mode == MRSim::EPlayMode::DriveBy ? TEXT("Drive By") : Mode == MRSim::EPlayMode::TimedRoute ? TEXT("Timed route") : TEXT("Free roam");
 		Detail = TEXT("Esc menu");
 	}
 	if (const AMRWorldEnvironment* Env = AMRWorldEnvironment::Get(this))

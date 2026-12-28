@@ -916,7 +916,7 @@ void AMRPlayerController::CheckOfflineSystems()
 {
 	auto* P=GetProfile();
 	auto* V=GetVehicle();
-	if(!P || !V || CheckPhase>=822) return;
+	if(!P || !V || CheckPhase>=850) return;
 	auto Check=[](bool Passed,const TCHAR* Test)
 	{
 		if(Passed) { UE_LOG(LogTemp,Display,TEXT("OfflineCheck PASS %s"),Test); }
@@ -930,6 +930,28 @@ void AMRPlayerController::CheckOfflineSystems()
 #if WITH_DEV_AUTOMATION_TESTS
 		if(Phase==815) Check(V->CheckPanelRepair(),TEXT("motorcycle deformation, mist and complete repair"));
 		if(Phase==818) Check(V->CheckWalking(),TEXT("get off, walk, turn and remount"));
+		if(Phase==824)
+		{
+			P->Injuries=2;
+			V->SelfDestruct();
+			Check(V->IsBlown() && V->GetWreckPieces()>=4,TEXT("self-destruct throws the bike apart"));
+		}
+		if(Phase==836)
+		{
+			const FMRBodyRig& Rig=V->GetRig();
+			Check(Rig.Bodies.Num()==15 && Rig.Lost.Num()>=2 && Rig.Wounds.Num()>=2*Rig.Lost.Num(),TEXT("the rider comes apart at the joints, with a wound on both ends"));
+			UE_LOG(LogTemp,Display,TEXT("Self-destruct check: %d pieces lost, %d broken bones, %d wounds"),Rig.Lost.Num(),Rig.Broken.Num(),Rig.Wounds.Num());
+			V->RequestRespawn();
+			P->Injuries=0;
+		}
+		if(Phase==839) Check(!V->IsBlown() && !V->GetRig().IsActive() && V->GetRig().Wounds.IsEmpty() && !V->GetSimState().bCrashed,TEXT("whole again after the respawn"));
+		if(Phase==841) V->SelfDestruct();
+		if(Phase==846)
+		{
+			Check(V->GetRig().IsActive() && V->GetRig().Lost.IsEmpty() && V->GetRig().Wounds.IsEmpty(),TEXT("injuries can be switched off"));
+			P->Injuries=2;
+			V->RequestRespawn();
+		}
 #endif
 		if (Phase==687) Env->SetWeather(EMRWeather::Storm,true);
 		if (Phase==796)
