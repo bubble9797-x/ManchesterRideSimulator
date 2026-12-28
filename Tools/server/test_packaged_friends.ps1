@@ -1,5 +1,5 @@
 # Two copies of the packaged game on a throwaway loopback relay. Key presses go only to those two windows:
-# Anna asks Ben to be friends through the menus and Ben accepts. The relay's own file is the evidence.
+# Both join Drive By and leave it again, then Anna asks Ben to be friends through the menus and Ben accepts. The relay's own file is the evidence.
 param([string]$Game='Saved\Package\Windows',[string]$Relay='Saved\Server\windows\ManchesterServer.exe',
     [ValidateRange(1024,65535)][int]$Port=19484,[string]$Pictures='')
 $ErrorActionPreference='Stop'
@@ -59,14 +59,27 @@ try{
     if($names -notmatch 'Anna' -or $names -notmatch 'Ben'){throw "Packaged clients did not log in. See $dir"}
     Write-Host 'PASS two packaged clients registered and joined'
     Start-Sleep 12
+    # Home, Drive By, Play online. The relay says who is where.
+    function Get-Riders { $server.StandardInput.WriteLine('status'); Start-Sleep 2
+        $line=Select-String -LiteralPath "$data\logs\latest.log" -Pattern '"Drive By".*: (\d+)/' | Select-Object -Last 1; if($line){[int]$line.Matches[0].Groups[1].Value}else{-1} }
+    foreach($who in 'Anna','Ben'){ Send $who @($escape,$down,$enter,$enter) }
+    Start-Sleep 6
+    Save-Picture 'Anna' 'Packaged-0-DriveBy'
+    if(($n=Get-Riders) -ne 2){throw "Expected both riders in Drive By, found $n. See $dir"}
+    Write-Host 'PASS both packaged games joined the Drive By match'
+    # Home, Drive By, Leave the match
+    foreach($who in 'Anna','Ben'){ Send $who @($escape,$down,$enter,$down,$enter) }
+    Start-Sleep 4
+    if(($n=Get-Riders) -ne 0){throw "Expected Drive By to be empty, found $n. See $dir"}
+    Write-Host 'PASS both went back to free roam'
     # Home, Multiplayer, Friends, Add a friend, "Ben"
-    Send 'Anna' @($escape,$down,$enter,$down,$enter,$enter,0x42,0x45,0x4E)
+    Send 'Anna' @($escape,$down,$down,$down,$enter,$down,$down,$down,$enter,$enter,0x42,0x45,0x4E)
     Save-Picture 'Anna' 'Packaged-1-AddFriend'
     Send 'Anna' @($enter); Start-Sleep 1
     if((Get-Social) -notmatch 'Anna'){throw "The request did not reach the relay. See $dir"}
     Write-Host 'PASS packaged menu sent a friend request'
     # Home, Multiplayer, Friends, Requests, Anna, Accept
-    Send 'Ben' @($escape,$down,$enter,$down,$enter,$tab)
+    Send 'Ben' @($escape,$down,$down,$down,$enter,$down,$down,$down,$enter,$tab)
     Save-Picture 'Ben' 'Packaged-2-Request'
     Send 'Ben' @($enter,$enter); Start-Sleep 1
     Save-Picture 'Ben' 'Packaged-3-Accepted'
