@@ -85,7 +85,7 @@ type Server struct {
 	started   time.Time
 	weather   int
 	hours     float32
-	fails     map[string][]time.Time
+	guard     guard
 	stopping  bool
 	bytesIn   uint64
 	bytesOut  uint64
@@ -95,6 +95,8 @@ type Server struct {
 	port      int
 	rooms     map[uint32]*Room
 	nextRoom  uint32
+	hashing   int // password checks running now
+	backedUp  time.Time
 }
 
 func (s *Server) post(f func()) { s.events <- f }
@@ -286,6 +288,24 @@ func (s *Server) handleHello(d []byte, addr *net.UDPAddr, real string) {
 	s.conn.WriteToUDP(w.b, addr)
 }
 
+// hostOf is where a rider connects from, without the port, for limits on guessing. Riders all come from this PC when the
+// tunnel does not pass on their address; then the port tells them apart.
+func (s *Server) hostOf(sess *Session) string {
+	if sess.realAddr != "" {
+		if host, _, err := net.SplitHostPort(sess.realAddr); err == nil {
+			return host
+		}
+		return sess.realAddr
+	}
+	if sess.addr == nil {
+		return ""
+	}
+	if sess.addr.IP.IsLoopback() {
+		return sess.addr.String()
+	}
+	return sess.addr.IP.String()
+}
+
 func (s *Server) addrOf(sess *Session) string {
 	if sess.realAddr != "" {
 		return sess.realAddr
@@ -298,6 +318,9 @@ func (s *Server) addrOf(sess *Session) string {
 // ---------------------------------------------------------------------------
 
 func (s *Server) handleMsg(sess *Session, m []byte) {
+	if sess.closing {
+		return // kicked: the connection only stays long enough to say why
+	}
 	r := &R{b: m, p: 1}
 	p := sess.player
 	switch m[0] {
@@ -377,7 +400,7 @@ func (s *Server) handleMsg(sess *Session, m []byte) {
 		}
 		p.chatLog = append(p.chatLog, now)
 		if strings.HasPrefix(text, "/") {
-			Info("%s issued server command: %s", p.name, text)
+			Info("%s issued server command: %s", p.name, loggable(text))
 			s.runCommand(p, text[1:])
 			return
 		}
@@ -528,16 +551,13 @@ func (s *Server) handleLogin(sess *Session, mode uint8, user, secret string, bui
 	}
 	k := key(user)
 	acc := s.store.Accounts[k]
-	// Lock an account for 10 minutes after 8 wrong passwords (stops guessing).
-	fl := s.fails[k][:0]
-	for _, t := range s.fails[k] {
-		if now.Sub(t) < 10*time.Minute {
-			fl = append(fl, t)
-		}
-	}
-	s.fails[k] = fl
-	if len(fl) >= 8 && mode != 2 {
+	from := s.hostOf(sess)
+	if mode == 0 && !s.guard.mayTry(k, from, now) {
 		s.loginResult(sess, LoginSlowDown, "Too many wrong passwords for this account. Wait 10 minutes.")
+		return
+	}
+	if mode != 2 && s.hashing >= 4 { // checking a password is slow on purpose
+		s.loginResult(sess, LoginSlowDown, "The server is busy. Try again in a moment.")
 		return
 	}
 	switch mode {
@@ -554,10 +574,16 @@ func (s *Server) handleLogin(sess *Session, mode uint8, user, secret string, bui
 			s.loginResult(sess, LoginBadPassword, "Passwords need 6 to 64 characters.")
 			return
 		}
+		if !s.guard.mayRegister(from, now) {
+			s.loginResult(sess, LoginSlowDown, "Too many new accounts from here. Wait an hour, or log in to one you have.")
+			return
+		}
 		sess.loginBusy = true
+		s.hashing++
 		go func() {
 			salt, hash := newPasswordRecord(secret)
 			s.post(func() {
+				s.hashing--
 				sess.loginBusy = false
 				if s.sessions[sess.link.id] != sess {
 					return
@@ -570,6 +596,7 @@ func (s *Server) handleLogin(sess *Session, mode uint8, user, secret string, bui
 				s.store.Accounts[k] = a
 				s.socialForget(k) // nothing carries over from an earlier account with this name
 				s.store.SaveAccounts()
+				s.guard.registered(from, time.Now())
 				Info("New account: %s (%s)", user, s.addrOf(sess))
 				s.finishLogin(sess, a, true)
 			})
@@ -580,22 +607,26 @@ func (s *Server) handleLogin(sess *Session, mode uint8, user, secret string, bui
 			return
 		}
 		sess.loginBusy = true
+		s.hashing++
 		snapshot := *acc
 		go func() {
 			ok := checkPassword(snapshot, secret)
 			s.post(func() {
+				s.hashing--
 				sess.loginBusy = false
+				a := s.store.Accounts[k]
+				if !ok || a == nil {
+					s.guard.wrong(k, from, time.Now()) // counted even if they have hung up
+				}
 				if s.sessions[sess.link.id] != sess {
 					return
 				}
-				a := s.store.Accounts[k]
 				if !ok || a == nil {
-					s.fails[k] = append(s.fails[k], time.Now())
 					Warn("Wrong password for %s from %s", user, s.addrOf(sess))
 					s.loginResult(sess, LoginBadPassword, "Wrong name or password.")
 					return
 				}
-				delete(s.fails, k)
+				s.guard.right(k, from)
 				s.finishLogin(sess, a, true)
 			})
 		}()
@@ -778,7 +809,7 @@ func (s *Server) removePlayer(p *Player, why string) {
 		s.sendDriveTable(p.room, false)
 	}
 	if p.room != nil && s.roomCount(p.room) == 0 {
-		p.room.empty = time.Now()
+		p.room.emptied(time.Now())
 	}
 	s.socialLeave(p)
 }
@@ -830,6 +861,8 @@ func (s *Server) tick() {
 
 	s.socialTick(now)
 	s.roomTick(now)
+	s.guard.tidy(now)
+	s.backupTick(now)
 
 	// Ride states: everyone who moved since the last tick, to everyone else.
 	var dirty []*Player

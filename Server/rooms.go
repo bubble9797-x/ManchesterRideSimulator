@@ -84,6 +84,16 @@ func (s *Server) addRoom(r *Room) {
 	s.rooms[r.id] = r
 }
 
+func modeName(mode uint8) string {
+	return [...]string{"free roam", "Heroes & Villains", "Drive By"}[min(mode, 2)]
+}
+
+// emptied is called when the last rider has gone: whoever comes next starts a new match.
+func (r *Room) emptied(now time.Time) {
+	r.empty = now
+	r.score, r.wonAt = [2]int{}, time.Time{}
+}
+
 func (s *Server) hostedRooms() int {
 	n := 0
 	for _, r := range s.rooms {
@@ -279,7 +289,7 @@ func (s *Server) moveTo(p *Player, to *Room, how string) {
 	s.broadcastRoom(from, chatMsg(ChatSystem, "", p.name+how), nil)
 	s.broadcastRoom(to, chatMsg(ChatSystem, "", p.name+" joined"), nil)
 	if from != nil && s.roomCount(from) == 0 {
-		from.empty = time.Now()
+		from.emptied(time.Now())
 	}
 }
 

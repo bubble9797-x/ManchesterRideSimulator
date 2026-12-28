@@ -110,6 +110,16 @@ Relay 1.5.0 and game build 18 or later, only on a Drive By server. Free roam ser
 - Every gun and part is open to everyone. The table in `Server/drive.go` must match `Sim/DriveBy.h`; a Go test compares them.
 - Builds below 18 are not shown these servers and cannot join them.
 
+## Passwords, logs and backups
+
+Relay 1.6.0.
+
+- Eight wrong passwords for an account from one address make that address wait ten minutes. The owner, somewhere else, can
+  still log in. One address can make three accounts an hour.
+- What riders write to each other in private is not written to the log.
+- Accounts, friends, operators, bans, the whitelist, the settings and the server's own key are copied to `backups/<date>` in the data folder when the server
+  starts and once a day after that. Two weeks are kept. To go back, stop the server and copy the files over.
+
 ## Older games and rider limits
 
 The relay ignores the old Drive By messages from build 7 and 8 games and keeps their record layout so
@@ -143,3 +153,4 @@ With loopback UDP 19071 free, run `Tools\server\build_windows_server.bat`, then 
 reconnect, block and unblock, with a stranger watching for leaks. `-Pictures <folder>` keeps screenshots.
 `-Check Rooms` tests player servers and `-Check Fights` tests Heroes & Villains
 between riders. `-Check Duels` tests Drive By between riders; add `-Long` to play a whole match and start the next.
+`-Check Return` cuts the connection and stops the server, and expects every game back on the server it was on.

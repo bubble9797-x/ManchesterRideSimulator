@@ -46,7 +46,7 @@ var commandHelp = map[string]cmdInfo{
 	"version":   {"version", "server and game versions", false},
 }
 
-const serverVersion = "1.5.0"
+const serverVersion = "1.6.0"
 
 func (s *Server) reply(p *Player, text string) {
 	if p == nil {
@@ -335,7 +335,7 @@ func (s *Server) runCommand(p *Player, line string) {
 		for _, o := range s.players {
 			if strings.EqualFold(o.name, name) {
 				o.op = cmd == "op"
-				s.broadcastReliable(s.playerMsg(o), nil)
+				s.broadcastRoom(o.room, s.playerMsg(o), nil)
 				if o.op {
 					s.tell(o, ChatSystem, "", "You are now a server operator. Type /help for commands.")
 				} else {
@@ -413,15 +413,12 @@ func (s *Server) runCommand(p *Player, line string) {
 			if v, ok := named[strings.ToLower(args[1])]; ok {
 				h = v
 			} else {
-				f, err := strconv.ParseFloat(strings.Replace(args[1], ":", ".", 1), 32)
-				if err != nil || f < 0 || f > 24 {
+				f, ok := clockTime(args[1])
+				if !ok {
 					usage()
 					return
 				}
-				if strings.Contains(args[1], ":") { // 18:30
-					f = math.Floor(f) + (f-math.Floor(f))*100/60
-				}
-				h = float32(f)
+				h = f
 			}
 		} else {
 			usage()
@@ -466,7 +463,11 @@ func (s *Server) runCommand(p *Player, line string) {
 		up := time.Since(s.started).Round(time.Second)
 		s.reply(p, fmt.Sprintf("Up %s. %s online, %d connections, %d accounts.", up, s.population(), len(s.sessions), len(s.store.Accounts)))
 		for _, r := range s.rooms {
-			s.reply(p, fmt.Sprintf("  Player server %q by %s: %d/%d riders", r.name, r.hostTag, s.roomCount(r), r.max))
+			if r.own {
+				s.reply(p, fmt.Sprintf("  %s (always open): %d/%d riders", r.name, s.roomCount(r), r.max))
+			} else {
+				s.reply(p, fmt.Sprintf("  Player server %q by %s: %d/%d riders", r.name, r.hostTag, s.roomCount(r), r.max))
+			}
 		}
 		s.reply(p, fmt.Sprintf("Traffic: %.1f MB in, %.1f MB out. UDP port %d.", float64(s.bytesIn)/1e6, float64(s.bytesOut)/1e6, s.port))
 		if s.update != nil {
@@ -487,6 +488,12 @@ func (s *Server) runCommand(p *Player, line string) {
 		if st, err := loadStore(s.dir); err == nil {
 			st.Accounts = s.store.Accounts // accounts stay as they are in memory (they change constantly)
 			s.store = st
+			for _, o := range s.players {
+				if op := st.IsOp(o.name); op != o.op {
+					o.op = op
+					s.broadcastRoom(o.room, s.playerMsg(o), nil)
+				}
+			}
 		} else {
 			s.fail(p, "Lists: "+err.Error())
 		}
@@ -509,6 +516,17 @@ func (s *Server) runCommand(p *Player, line string) {
 		s.reply(p, "Stopping the server...")
 		s.shutdown()
 	}
+}
+
+// clockTime reads 18:30, 7 or 7.5 as hours. Nothing else is a time, "nan" included.
+func clockTime(text string) (float32, bool) {
+	if hh, mm, both := strings.Cut(text, ":"); both {
+		h, err1 := strconv.ParseUint(hh, 10, 8)
+		m, err2 := strconv.ParseUint(mm, 10, 8)
+		return float32(h) + float32(m)/60, err1 == nil && err2 == nil && h < 24 && m < 60
+	}
+	f, err := strconv.ParseFloat(text, 32)
+	return float32(f), err == nil && f >= 0 && f <= 24
 }
 
 func slash(p *Player) string {
@@ -541,7 +559,10 @@ func (s *Server) cmdTeleport(p *Player, args []string, isOp bool, usage func()) 
 		s.fail(p, "Teleporting is switched off on this server.")
 		return
 	}
-	isNum := func(a string) bool { _, err := strconv.ParseFloat(a, 64); return err == nil }
+	isNum := func(a string) bool {
+		f, err := strconv.ParseFloat(a, 64)
+		return err == nil && !math.IsNaN(f) && !math.IsInf(f, 0)
+	}
 	who, rest := p, args
 	// tp <player> <...> moves someone else: operators only (and the console, which has no rider)
 	if len(args) == 3 || (len(args) == 2 && !isNum(args[0])) {
@@ -560,10 +581,15 @@ func (s *Server) cmdTeleport(p *Player, args []string, isOp bool, usage func()) 
 		s.fail(p, "The console has no rider: use tp <player> <to player> or tp <player> <lat> <lon>.")
 		return
 	}
+	if who.room != nil && who.room.mode != 0 && !isOp {
+		s.fail(p, "You can't teleport during "+modeName(who.room.mode)+".")
+		return
+	}
 	switch {
 	case len(rest) == 1:
 		to := s.findPlayer(rest[0])
-		if to == nil || !to.hasPos {
+		// Someone you blocked, or who blocked you, looks the same as someone who is not there.
+		if to == nil || !to.hasPos || !isOp && s.social != nil && s.social.blocked(key(p.name), key(to.name)) {
 			s.fail(p, rest[0]+" is not online (or hasn't spawned yet).")
 			return
 		}
@@ -586,7 +612,7 @@ func (s *Server) cmdTeleport(p *Player, args []string, isOp bool, usage func()) 
 	case len(rest) == 2 && isNum(rest[0]) && isNum(rest[1]):
 		lat, _ := strconv.ParseFloat(rest[0], 64)
 		lon, _ := strconv.ParseFloat(rest[1], 64)
-		if lat < 53.2 || lat > 53.8 || lon < -2.8 || lon > -1.8 {
+		if !(lat >= 53.2 && lat <= 53.8 && lon >= -2.8 && lon <= -1.8) {
 			s.fail(p, "That's outside Greater Manchester (try e.g. tp 53.4808 -2.2426 for Piccadilly).")
 			return
 		}
