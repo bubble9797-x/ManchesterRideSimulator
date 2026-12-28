@@ -264,11 +264,11 @@ void AMRPlayerController::RebuildMenu()
 			D.Extra = IsOfflineSession() ? FString(TEXT("Solo")) : FString(TEXT("Offline only"));
 			D.Help = TEXT("Clear waves of drones from your bike, with guns you build yourself.");
 			if (bSoloDrive) Open(TEXT("wrench"), TEXT("Gun bench"), EMRMenuScreen::GunBench, TEXT("Barrels, power cells and cores for each gun."));
-			if (HeroMatch) Add(TEXT("star"), TEXT("Leave Heroes & Villains"), FString(), [this]() { SetHeroes(-1); CloseMenu(); }).Extra = TEXT("Solo");
+			if (HeroMatch) Add(TEXT("star"), TEXT("Leave Heroes & Villains"), FString(), [this]() { SetHeroes(-1); CloseMenu(); }).Extra = HeroMatch->IsOnline() ? SC->GetRoom().Name : FString(TEXT("Solo"));
 			else
 			{
-				FMRMenuItem& H = Open(TEXT("star"), TEXT("Heroes & Villains"), EMRMenuScreen::Heroes, TEXT("Fight three against three in the streets."));
-				H.Extra = IsOfflineSession() ? FString(TEXT("Solo")) : FString(TEXT("Offline only"));
+				FMRMenuItem& H = Open(TEXT("star"), TEXT("Heroes & Villains"), EMRMenuScreen::Heroes, TEXT("Fight three against three in the streets, or other riders on a server for it."));
+				H.Extra = IsOfflineSession() ? FString(TEXT("Solo")) : SC && SC->MayFight() ? SC->GetRoom().Name : FString(TEXT("Solo or its own server"));
 			}
 		}
 		FMRMenuItem& Net = Open(TEXT("users"), TEXT("Multiplayer"), EMRMenuScreen::Multiplayer);
@@ -730,7 +730,8 @@ void AMRPlayerController::RebuildMenu()
 	case EMRMenuScreen::Heroes:
 	{
 		Title = FText::FromString(TEXT("Heroes & Villains"));
-		StatusText = FString::Printf(TEXT("Three against three  /  first to %d"), MRHero::WinScore);
+		const bool bRiders = SC && SC->MayFight();
+		StatusText = bRiders ? FString::Printf(TEXT("%s  /  first to %d"), *SC->GetRoom().Name, MRHero::WinScore) : FString::Printf(TEXT("Three against three  /  first to %d"), MRHero::WinScore);
 		ConfirmHint = TEXT("Fight");
 		for (int32 I = 0; I < MRHero::Count; ++I)
 		{

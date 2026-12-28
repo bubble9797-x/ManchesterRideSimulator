@@ -491,6 +491,9 @@ void UMRServerClient::HandleMessage(const std::vector<uint8_t>& M)
 	case SRoom:
 		if (IsOnline()) HandleRoom(R);
 		break;
+	case SFight:
+		if (MayFight()) HandleFight(R);
+		break;
 	case SKick:
 		Fail(FText::Format(LOCTEXT("Kicked", "Disconnected by the server: {0}"), T(R.Str())));
 		break;
@@ -749,6 +752,7 @@ void UMRServerClient::UpdateRiders()
 	for (TPair<uint16, FMRServerRider>& P : Riders)
 	{
 		FMRServerRider& Rd = P.Value;
+		if (Rd.HeroId >= 0) { if (Rd.Actor.IsValid()) DestroyRider(Rd); continue; } // off the bike, fighting (AMRHeroMatch)
 		if (!Rd.bHasState || Rd.VehicleId.IsNone()) continue;
 		// Retain the full network roster. Build expensive meshes only near the local rider.
 		if (const AMRRideVehicle* Me = LocalVehicle())

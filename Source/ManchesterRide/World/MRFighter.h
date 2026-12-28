@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
 #include "Core/MRRiderLook.h"
+#include "Net/MRNetTypes.h"
 #include "Sim/Heroes.h"
 #include "Vehicles/MRBodyRig.h"
 #include "World/MREffects.h"
@@ -25,7 +26,8 @@ struct FMRStrike
 
 /**
  * A person on their own two feet: a passer-by from the NPC gun, or a hero or villain. Walks, runs,
- * jumps and flies with the riders' body and joints, and falls as a Chaos ragdoll. Local only.
+ * jumps and flies with the riders' body and joints, and falls as a Chaos ragdoll. Each game has its own
+ * copy; online, another rider's fighter (bRemote) follows the poses their game sends.
  */
 UCLASS(NotPlaceable, Transient)
 class MANCHESTERRIDE_API AMRFighter : public AActor
@@ -70,13 +72,22 @@ public:
 	void Jump();
 	void SetFlying(bool bOn);
 	/** Uses a power. False if it is not ready. */
-	bool UsePower(int32 Index);
+	bool UsePower(int32 Index, bool bEcho = false); // an echo only shows it: another game has done the work
 	void Hurt(float Damage, const FVector& Point, const FVector& Push);
 	void Knock(const FVector& Push) { Velocity += Push; bGrounded = false; }
 	/** Falls as a ragdoll, and comes apart if the last hit was hard enough. */
 	void Fall(const FVector& Push, float Overkill, const FVector& Point);
 	/** Back on their feet, healed, somewhere else. */
 	void Rise(const FVector& Ground, float Yaw);
+
+	// Online
+	bool bRemote = false;
+	uint16 NetId = 0;
+	FString Label;
+	void Follow(const FMRFightPose& P);
+	FMRFightPose GetPose() const;
+	TFunction<void(float Damage, const FVector& Point, const FVector& Push)> OnStruck; // you hit another rider's fighter
+	TFunction<void(int32 Power)> OnPower;
 
 	MRHero::FState State;
 	TWeakObjectPtr<AActor> LastHitBy;
@@ -94,6 +105,10 @@ private:
 	};
 	void Build(const FStyle& Style);
 	void Move(float Dt);
+	void Drift(float Dt);
+	void StepFeet(float Pace, float Dt);
+	FMRFightPose Told;
+	float ToldAge = 0;
 	void Pose(float Dt);
 	void Wander(float Dt);
 

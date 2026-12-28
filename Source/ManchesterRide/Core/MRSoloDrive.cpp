@@ -22,8 +22,8 @@ bool AMRPlayerController::IsOfflineSession() const
 MRSim::EPlayMode AMRPlayerController::GetPlayMode() const
 {
 	using MRSim::EPlayMode;
+	if (HeroMatch) return EPlayMode::Heroes; // alone, or on a player server in that mode
 	if (!IsOfflineSession()) return EPlayMode::Online;
-	if (HeroMatch) return EPlayMode::Heroes;
 	return bActivityActive?EPlayMode::TimedRoute:bSoloDrive?EPlayMode::DriveBy:EPlayMode::FreeRoam;
 }
 

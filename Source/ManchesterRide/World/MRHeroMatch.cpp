@@ -2,11 +2,13 @@
 
 #include "Camera/CameraActor.h"
 #include "Camera/CameraComponent.h"
+#include "Net/MRServerClient.h"
 #include "World/MRFighter.h"
 #include "World/MRGeoWorld.h"
 
 void AMRHeroMatch::EndPlay(const EEndPlayReason::Type Reason)
 {
+	if (Net.IsValid()) Net->LeaveFight();
 	for (AMRFighter* F : Fighters) if (F) F->Destroy();
 	if (Camera) Camera->Destroy();
 	Super::EndPlay(Reason);
@@ -32,17 +34,18 @@ bool AMRHeroMatch::FindSpot(const FVector& Near, float Least, float Most, FVecto
 	return false;
 }
 
-bool AMRHeroMatch::Begin(int32 HeroId, const FVector& Around, float Yaw)
+bool AMRHeroMatch::Begin(int32 HeroId, const FVector& Around, float Yaw, UMRServerClient* Server)
 {
 	Home = Around;
+	bOnline = Server != nullptr;
 	const bool bVillain = MRHero::Hero(HeroId).Villain;
 	TArray<int32> Own, Other;
 	for (int32 I = 0; I < MRHero::Count; ++I)
 		if (I != HeroId) (MRHero::Hero(I).Villain == bVillain ? Own : Other).Add(I);
 	auto Take = [](TArray<int32>& From) { const int32 At = FMath::RandRange(0, From.Num() - 1), Id = From[At]; From.RemoveAt(At); return Id; };
 	TArray<int32> Cast = { HeroId };
-	while (Cast.Num() < MRHero::TeamSize) Cast.Add(Take(Own));
-	while (Cast.Num() < 2 * MRHero::TeamSize) Cast.Add(Take(Other));
+	while (!Server && Cast.Num() < MRHero::TeamSize) Cast.Add(Take(Own));
+	while (!Server && Cast.Num() < 2 * MRHero::TeamSize) Cast.Add(Take(Other));
 
 	FActorSpawnParameters Spawn;
 	Spawn.ObjectFlags |= RF_Transient;
@@ -63,6 +66,7 @@ bool AMRHeroMatch::Begin(int32 HeroId, const FVector& Around, float Yaw)
 	if (!Camera) return false;
 	Camera->GetCameraComponent()->bConstrainAspectRatio = false;
 	Camera->GetCameraComponent()->SetFieldOfView(88.f);
+	if (Server) JoinOnline(Server);
 	return true;
 }
 
@@ -72,7 +76,8 @@ void AMRHeroMatch::Restart()
 	News.Reset();
 	Defeats = Falls = 0;
 	if (GetPlayer()) Home = GetPlayer()->GetActorLocation();
-	for (int32 I = 0; I < Fighters.Num(); ++I)
+	if (bOnline) Company(Home);
+	for (int32 I = 0; I < (bOnline ? 1 : Fighters.Num()); ++I)
 	{
 		FVector Spot;
 		const bool bEnemy = I >= MRHero::TeamSize;
@@ -85,8 +90,9 @@ void AMRHeroMatch::Restart()
 void AMRHeroMatch::Step(float Dt)
 {
 	Match.Clock += Dt;
+	if (bOnline) SyncOnline(Dt);
 	if (GetPlayer() && !GetPlayer()->IsDown()) Home = GetPlayer()->GetActorLocation(); // the fight follows the player
-	for (int32 I = 0; I < Fighters.Num(); ++I)
+	for (int32 I = 0; I < (bOnline ? 1 : Fighters.Num()); ++I)
 	{
 		AMRFighter* F = Fighters[I];
 		FBrain& B = Brains[I];
@@ -97,6 +103,13 @@ void AMRHeroMatch::Step(float Dt)
 			{
 				B.bCounted = true;
 				B.Back = RespawnTime;
+				if (bOnline)
+				{
+					const auto* Winner = Cast<AMRFighter>(F->LastHitBy.Get());
+					++Falls;
+					if (Net.IsValid()) Net->SendFightDown(Winner ? Winner->NetId : 0);
+					continue;
+				}
 				Match.Down(F->GetHero().Villain);
 				const auto* By = Cast<AMRFighter>(F->LastHitBy.Get());
 				if (I == 0) ++Falls;
@@ -106,6 +119,7 @@ void AMRHeroMatch::Step(float Dt)
 			}
 			B.Back -= Dt;
 			FVector Spot;
+			if (bOnline) Company(Home);
 			if (B.Back <= 0.f && !Match.Over() && FindSpot(Home, 1500.f, 3800.f, Spot))
 			{
 				B = FBrain();

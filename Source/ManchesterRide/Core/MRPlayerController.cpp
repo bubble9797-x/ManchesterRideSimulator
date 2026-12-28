@@ -530,6 +530,9 @@ void AMRPlayerController::PlayerTick(float DeltaTime)
 	else if (FCString::Strifind(FCommandLine::Get(),TEXT("-MRRoomsCheck=")) && FParse::Param(FCommandLine::Get(),TEXT("NoMenu")) &&
 		FString(FCommandLine::Get()).Contains(TEXT("-UserDir=")) && V && GetWorld()->GetTimeSeconds()>3.f)
 		CheckRooms();
+	else if (FCString::Strifind(FCommandLine::Get(),TEXT("-MRFightsCheck=")) && FParse::Param(FCommandLine::Get(),TEXT("NoMenu")) &&
+		FString(FCommandLine::Get()).Contains(TEXT("-UserDir=")) && V && GetWorld()->GetTimeSeconds()>3.f)
+		CheckFights();
 #endif
 
 	if (UMRServerClient* SC = GetServer())
@@ -539,10 +542,11 @@ void AMRPlayerController::PlayerTick(float DeltaTime)
 			LoginPassword.Reset(); RegPassword.Reset(); RegPassword2.Reset();
 			CloseMenu(); // on the server: ride
 		}
-		if (SC->ConsumeJustMoved() && (Screen == EMRMenuScreen::Browser || Screen == EMRMenuScreen::RoomPassword))
+		if (SC->ConsumeJustMoved())
 		{
-			RoomPassDraft.Reset();
-			CloseMenu(); // on another server: ride
+			SetHeroes(-1);
+			if (Screen == EMRMenuScreen::Browser || Screen == EMRMenuScreen::RoomPassword) { RoomPassDraft.Reset(); CloseMenu(); } // on another server: ride
+			if (SC->MayFight()) { CloseMenu(); OpenMenu(EMRMenuScreen::Heroes); } // or choose who to be
 		}
 		if (bChatOpen && !SC->IsOnline()) CloseChat();
 		if (FVector2D Meet; SC->TakeMeetingPoint(Meet)) SetWaypoint(Meet);
@@ -980,7 +984,7 @@ void AMRPlayerController::OpenMenu(EMRMenuScreen NewScreen)
 	if (IsNetworkScreen(NewScreen))
 	{
 		SetSoloDrive(false);
-		SetHeroes(-1);
+		if (HeroMatch && !HeroMatch->IsOnline()) SetHeroes(-1);
 		ResetTrainer();
 	}
 	// These pages show your own rider and bike, so the match ends first.

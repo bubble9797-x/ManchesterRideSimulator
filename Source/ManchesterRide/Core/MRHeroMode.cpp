@@ -4,6 +4,7 @@
 #include "Core/MRHUD.h"
 #include "Core/MRSaveGame.h"
 #include "Input/MRInputConfig.h"
+#include "Net/MRServerClient.h"
 #include "Vehicles/MRRideVehicle.h"
 #include "World/MRFighter.h"
 #include "World/MRDriveByArena.h"
@@ -33,20 +34,31 @@ bool AMRPlayerController::SetHeroes(int32 HeroId)
 		return true;
 	}
 	AMRRideVehicle* V = GetVehicle();
-	if (!V || !IsOfflineSession()) { LocalNotice(TEXT("Leave the server first. Heroes & Villains is solo")); return false; }
+	UMRServerClient* Online = GetServer();
+	if (Online && !Online->MayFight()) Online = nullptr;
+	if (!V || (!IsOfflineSession() && !Online)) { LocalNotice(TEXT("On this server you ride. Find or host one for Heroes & Villains")); return false; }
+	if (Online && HeroMatch && HeroMatch->GetPlayer() && HeroMatch->GetPlayer()->GetHeroId() == HeroId) return true;
 	SetHeroes(-1);
 	SetSoloDrive(false);
 	bActivityActive = false;
 	ResetTrainer();
 	if (V->IsReplayPlaying()) V->ToggleReplay();
 	if (V->IsOnFoot() || V->GetSimState().bCrashed || V->IsBlown()) V->RequestRespawn();
+	if (Online)
+	{
+		// Start where the others are.
+		const FMRServerRider* Near = nullptr;
+		for (const auto& R : Online->GetRiders())
+			if (R.Value.HeroId >= 0 && (!Near || FVector::DistSquared2D(R.Value.Fight.At, V->GetActorLocation()) < FVector::DistSquared2D(Near->Fight.At, V->GetActorLocation()))) Near = &R.Value;
+		if (Near && FVector::Dist2D(Near->Fight.At, V->GetActorLocation()) > 6000.) V->TeleportRider(FVector2D(Near->Fight.At), V->GetActorRotation().Yaw);
+	}
 	const FVector Around = V->GetActorLocation();
 	FActorSpawnParameters Spawn;
 	Spawn.ObjectFlags |= RF_Transient;
 	auto* Started = GetWorld()->SpawnActor<AMRHeroMatch>(Spawn);
 	if (!Started) return false;
 	V->SetGhost(true); // out of the way before anyone looks for a free spot
-	if (!Started->Begin(HeroId, Around, V->GetActorRotation().Yaw))
+	if (!Started->Begin(HeroId, Around, V->GetActorRotation().Yaw, Online))
 	{
 		Started->Destroy();
 		V->SetGhost(false);
@@ -65,7 +77,8 @@ void AMRPlayerController::TickHeroes(float Dt)
 	if (!HeroMatch) return;
 	AMRRideVehicle* V = GetVehicle();
 	AMRFighter* F = HeroMatch->GetPlayer();
-	if (!V || !F || !IsOfflineSession()) { SetHeroes(-1); return; }
+	const UMRServerClient* Relay = GetServer();
+	if (!V || !F || !(HeroMatch->IsOnline() ? Relay && Relay->MayFight() : IsOfflineSession())) { SetHeroes(-1); return; }
 	const auto* Input = Cast<UEnhancedPlayerInput>(PlayerInput);
 	const auto* C = UMRInputConfig::Get();
 	const UMRSaveGame* P = GetProfile();
@@ -84,7 +97,7 @@ void AMRPlayerController::TickHeroes(float Dt)
 		HeroLook.Pitch = FMath::Clamp(HeroLook.Pitch + Turn.Y, -75.f, 70.f);
 		if (HeroMatch->Match.Over())
 		{
-			if (bFire && !bHeroFire && HeroMatch->Match.Clock > HeroOverAt + 1.5f) HeroMatch->Restart();
+			if (bFire && !bHeroFire && !HeroMatch->IsOnline() && HeroMatch->Match.Clock > HeroOverAt + 1.5f) HeroMatch->Restart();
 		}
 		else
 		{
@@ -109,7 +122,7 @@ void AMRPlayerController::TickHeroes(float Dt)
 	}
 	bHeroFire = bFire; bHeroJump = bJump; bHeroSpawn = bSpawn;
 	if (!HeroMatch->Match.Over()) HeroOverAt = HeroMatch->Match.Clock;
-	if (!IsMenuOpen() && !bMapOpen) HeroMatch->Step(Dt);
+	if ((!IsMenuOpen() && !bMapOpen) || HeroMatch->IsOnline()) HeroMatch->Step(Dt);
 	else for (AMRFighter* O : HeroMatch->GetFighters()) if (O) { O->Want = FVector::ZeroVector; O->bArmed = false; }
 	// The unseen bike goes along, so the streets keep loading around the fight.
 	V->FollowGhost(F->IsDown() ? F->GetChest() : F->GetActorLocation(), HeroLook.Yaw);
@@ -125,7 +138,7 @@ int32 AMRPlayerController::HeroHits() const
 /** The NPC gun: a passer-by appears where the shot lands. */
 bool AMRPlayerController::ShootNpc(const FVector& Eye, const FVector& Way, const FVector& Muzzle, float Least)
 {
-	if (!GetRules().Crowd) return false;
+	if (!GetRules().Crowd || (HeroMatch && HeroMatch->IsOnline())) return false; // strangers exist in one game only
 	FHitResult Hit;
 	FCollisionQueryParams Query(SCENE_QUERY_STAT(MRNpcGun), false, GetVehicle());
 	const FVector From = Eye + Way * 300.;
@@ -170,7 +183,7 @@ void AMRHUD::DrawHeroes(AMRPlayerController* PC)
 		const bool bFoe = F->GetSide() != Me->GetSide();
 		const float X = At.X / M, Y = At.Y / M;
 		if (X < 20 || X > VW - 20 || Y < 20 || Y > VH - 20) continue;
-		Word(UTF8_TO_TCHAR(F->GetHero().Name), X, Y - 16, 19, EWeight::Bold, bFoe ? Foe : Bright, .5f, 0, 0, true);
+		Word(F->Label.IsEmpty() ? FString(UTF8_TO_TCHAR(F->GetHero().Name)) : F->Label, X, Y - 16, 19, EWeight::Bold, bFoe ? Foe : Bright, .5f, 0, 0, true);
 		Strip(X - 42, Y, 84, 5, F->State.Health / F->GetHero().Health, bFoe ? Foe : Bright);
 	}
 
@@ -182,6 +195,9 @@ void AMRHUD::DrawHeroes(AMRPlayerController* PC)
 	Word(FString::Printf(TEXT("First to %d"), MRHero::WinScore), CX, 86, 18, EWeight::Semibold, Quiet, .5f, 0, 0, true);
 	const double Now = GetWorld()->GetTimeSeconds();
 	float Line = 130;
+	bool bAlone = Match->IsOnline();
+	for (const AMRFighter* F : Match->GetFighters()) bAlone &= !F || F->GetSide() == Me->GetSide();
+	if (bAlone) { Word(TEXT("Nobody is on the other side yet"), CX, Line, 22, EWeight::Semibold, Pale, .5f, 0, 0, true); Line += 32; }
 	for (const auto& N : Match->News)
 		if (Now - N.At < 6.)
 		{
@@ -213,7 +229,7 @@ void AMRHUD::DrawHeroes(AMRPlayerController* PC)
 		Word(KeyName(PC->IsMenuPad() ? Keys->GetGamepadKey(Actions[I]) : Keys->GetKeyboardKey(Actions[I])), X + 16, Y + 54, 18, EWeight::Semibold, bReady ? Bright : Colour(0x7D827F), 0, W - 80);
 		Word(FString::Printf(TEXT("%.0f"), P.Cost), X + W - 16, Y + 54, 18, EWeight::Semibold, Me->State.Energy < P.Cost ? Foe : Quiet, 1.f);
 	}
-	Word(FString::Printf(TEXT("%s: NPC gun"), *KeyName(PC->IsMenuPad() ? Keys->GetGamepadKey("DriveWheel") : Keys->GetKeyboardKey("DriveWheel"))), VW - 48, VH - 28, 18, EWeight::Semibold, Quiet, 1.f, 0, 0, true);
+	if (!Match->IsOnline()) Word(FString::Printf(TEXT("%s: NPC gun"), *KeyName(PC->IsMenuPad() ? Keys->GetGamepadKey("DriveWheel") : Keys->GetKeyboardKey("DriveWheel"))), VW - 48, VH - 28, 18, EWeight::Semibold, Quiet, 1.f, 0, 0, true);
 
 	// ---- Sight, falls and the result ----
 	if (Match->Match.Over())
@@ -222,7 +238,8 @@ void AMRHUD::DrawHeroes(AMRPlayerController* PC)
 		Fade(0, CY - 210, VW, CY + 170, Colour(0x080A0D, .82f), Colour(0x080A0D, .55f), true);
 		Word(Match->Match.HeroesWon() ? TEXT("HEROES WIN") : TEXT("VILLAINS WIN"), CX, CY - 90, 104, EWeight::Bold, bWon ? Bright : Foe, .5f, 0, -2);
 		Word(FString::Printf(TEXT("You beat %d and fell %d times"), Match->Defeats, Match->Falls), CX, CY + 10, 28, EWeight::Semibold, Pale, .5f);
-		Word(FString::Printf(TEXT("%s for a rematch"), *KeyName(PC->IsMenuPad() ? Keys->GetGamepadKey("DriveFire") : Keys->GetKeyboardKey("DriveFire"))), CX, CY + 64, 22, EWeight::Semibold, Quiet, .5f);
+		if (Match->IsOnline()) Word(TEXT("The next match starts in a moment"), CX, CY + 64, 22, EWeight::Semibold, Quiet, .5f);
+		else Word(FString::Printf(TEXT("%s for a rematch"), *KeyName(PC->IsMenuPad() ? Keys->GetGamepadKey("DriveFire") : Keys->GetKeyboardKey("DriveFire"))), CX, CY + 64, 22, EWeight::Semibold, Quiet, .5f);
 		return;
 	}
 	if (Me->IsDown())

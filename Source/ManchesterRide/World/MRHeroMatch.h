@@ -7,10 +7,12 @@
 
 class ACameraActor;
 class AMRFighter;
+class UMRServerClient;
 
 /**
  * One match of Heroes & Villains: three against three in the streets around the player, first side to
- * MRHero::WinScore. The first fighter is the player's; the others think for themselves. Local only.
+ * MRHero::WinScore. The first fighter is the player's; the others think for themselves. On a player server
+ * in this mode the others are the riders who are there, and the server keeps the score (MRHeroOnline.cpp).
  */
 UCLASS(NotPlaceable, Transient)
 class MANCHESTERRIDE_API AMRHeroMatch : public AActor
@@ -20,7 +22,9 @@ class MANCHESTERRIDE_API AMRHeroMatch : public AActor
 public:
 	virtual void EndPlay(const EEndPlayReason::Type Reason) override;
 
-	bool Begin(int32 HeroId, const FVector& Around, float Yaw);
+	/** With a server: fights the riders on it instead of the computer. */
+	bool Begin(int32 HeroId, const FVector& Around, float Yaw, UMRServerClient* Server = nullptr);
+	bool IsOnline() const { return bOnline; }
 	void Restart();
 	void Step(float Dt);
 	/** Places the view behind the player's fighter and works out what they are aiming at. */
@@ -49,6 +53,13 @@ private:
 	};
 	bool FindSpot(const FVector& Near, float Least, float Most, FVector& Out) const;
 	void Control(int32 Index, float Dt);
+	void JoinOnline(UMRServerClient* Client);
+	void SyncOnline(float Dt);
+	AMRFighter* Find(uint16 Id) const;
+	bool Company(FVector& Out) const;
+	TWeakObjectPtr<UMRServerClient> Net;
+	bool bOnline = false;
+	float NextPose = 0;
 
 	UPROPERTY(Transient) TArray<TObjectPtr<AMRFighter>> Fighters;
 	UPROPERTY(Transient) TObjectPtr<ACameraActor> Camera;

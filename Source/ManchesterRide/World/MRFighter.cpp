@@ -263,8 +263,52 @@ void AMRFighter::Tick(float DeltaSeconds)
 	const float Dt = FMath::Min(DeltaSeconds, .05f);
 	if (Rig.IsActive()) { Rig.Tick(Dt, Pieces); if (IsHero()) State.Tick(GetHero(), 0.f); return; }
 	if (IsHero()) State.Tick(GetHero(), Dt); else Wander(Dt);
-	Move(Dt);
+	if (bRemote) Drift(Dt); else Move(Dt);
 	Pose(Dt);
+}
+
+FMRFightPose AMRFighter::GetPose() const
+{
+	FMRFightPose P;
+	P.At = IsDown() ? GetChest() : GetActorLocation();
+	P.Velocity = IsDown() ? FVector::ZeroVector : Velocity;
+	P.Yaw = float(Aim.Yaw); P.Pitch = float(FRotator::NormalizeAxis(Aim.Pitch));
+	P.Flags = (bGrounded ? FMRFightPose::Grounded : 0) | (bFlying ? FMRFightPose::Flying : 0) | (bSprint ? FMRFightPose::Sprinting : 0) | (bArmed ? FMRFightPose::Armed : 0);
+	P.Health = IsDown() || !IsHero() ? 0 : uint8(FMath::Clamp(FMath::CeilToInt(State.Health / GetHero().Health * 100.f), 1, 100));
+	return P;
+}
+
+void AMRFighter::Follow(const FMRFightPose& P)
+{
+	if (P.Serial == Told.Serial) return;
+	Told = P;
+	ToldAge = 0.f;
+	if (P.Health == 0)
+	{
+		if (!IsDown()) Fall(FVector(0, 0, 250), .3f, GetChest()); // the news of it is on its way, or came before we did
+		return;
+	}
+	if (IsDown()) Rise(P.At - FVector(0, 0, Middle), P.Yaw);
+	State.Health = GetHero().Health * P.Health * .01f;
+	Aim = FRotator(P.Pitch, P.Yaw, 0.f);
+	bSprint = (P.Flags & FMRFightPose::Sprinting) != 0;
+	bArmed = (P.Flags & FMRFightPose::Armed) != 0;
+	bFlying = (P.Flags & FMRFightPose::Flying) != 0;
+	const bool bWas = bGrounded;
+	bGrounded = (P.Flags & FMRFightPose::Grounded) != 0;
+	if (bGrounded && !bWas) Landed = 0.f;
+	bFaceAim = true;
+	Velocity = P.Velocity;
+}
+
+void AMRFighter::Drift(float Dt)
+{
+	if (Dt <= 0.f || !Told.Serial) return;
+	ToldAge += Dt;
+	const FVector From = GetActorLocation(), Goal = Told.At + Told.Velocity * FMath::Min(ToldAge, .2f);
+	SetActorLocation(FVector::DistSquared(From, Goal) > FMath::Square(1500.) ? Goal : FMath::VInterpTo(From, Goal, Dt, 14.f));
+	SetActorRotation(FMath::RInterpTo(GetActorRotation(), FRotator(0, Aim.Yaw, 0), Dt, 14.f));
+	StepFeet(float(Velocity.Size2D()) / 100.f, Dt);
 }
 
 void AMRFighter::Jump()
@@ -330,7 +374,11 @@ void AMRFighter::Move(float Dt)
 	else bGrounded = false;
 	const float Face = bFaceAim ? Aim.Yaw : Velocity.SizeSquared2D() > 900. ? float(Velocity.Rotation().Yaw) : GetActorRotation().Yaw;
 	SetActorRotation(FMath::RInterpTo(GetActorRotation(), FRotator(0, Face, 0), Dt, IsHero() ? 14.f : 7.f));
-	const float Pace = float(FVector::Dist2D(From, GetActorLocation())) / 100.f / Dt;
+	StepFeet(float(FVector::Dist2D(From, GetActorLocation())) / 100.f / Dt, Dt);
+}
+
+void AMRFighter::StepFeet(float Pace, float Dt)
+{
 	// Long bounding strides at inhuman speed, never a blur of legs.
 	if (bGrounded) Phase = FMath::Fmod(Phase + FMath::Min(Pace / MRSim::FootGait(Pace).Stride, 3.4f) * Dt * 2.f * PI, 2.f * PI);
 }
@@ -440,6 +488,13 @@ void AMRFighter::Hurt(float Damage, const FVector& Point, const FVector& Push)
 {
 	if (IsDown()) return;
 	++Hits;
+	if (bRemote)
+	{
+		// Their game decides what it does to them; this one only shows it.
+		if (AMREffects* Fx = AMREffects::Get(this); Fx && Damage >= 6.f) Fx->Bleed(Point, Push * .25f + FVector(0, 0, 120), 5);
+		if (OnStruck) OnStruck(Damage, Point, Push);
+		return;
+	}
 	if (Damage >= (IsHero() ? 6.f : .5f))
 		if (AMREffects* Fx = AMREffects::Get(this)) Fx->Bleed(Point, Push * .25f + FVector(0, 0, 120), IsHero() ? 5 : 9);
 	const float Before = State.Health;
@@ -487,6 +542,7 @@ void AMRFighter::Rise(const FVector& Ground, float InYaw)
 int32 AMRFighter::Strike(UWorld* World, const FMRStrike& S)
 {
 	if (!World) return 0;
+	if (const auto* Sender = Cast<AMRFighter>(S.By); Sender && Sender->bRemote) return 0; // their game works out who they hit
 	struct FFound { AMRFighter* Who; FVector At; double Far; };
 	TArray<FFound> Found;
 	const FVector Way = S.Way.GetSafeNormal();
@@ -560,9 +616,10 @@ void AMRFighter::ClearCivilians(UWorld* World)
 	if (World) for (TActorIterator<AMRFighter> It(World); It; ++It) if (!It->IsHero()) It->Destroy();
 }
 
-bool AMRFighter::UsePower(int32 Index)
+bool AMRFighter::UsePower(int32 Index, bool bEcho)
 {
-	if (!IsHero() || IsDown() || !State.Use(GetHero(), Index)) return false;
+	if (!IsHero() || IsDown() || Index < 0 || Index > 2 || (!bEcho && !State.Use(GetHero(), Index))) return false;
+	if (OnPower && !bEcho) OnPower(Index);
 	const MRHero::FPower& P = GetHero().Powers[Index];
 	AMREffects* Fx = AMREffects::Get(this);
 	const FVector Way = Aim.Vector(), From = GetChest() + FVector(0, 0, 18);
@@ -643,9 +700,9 @@ bool AMRFighter::UsePower(int32 Index)
 		const bool bStop = GetWorld()->SweepSingleByChannel(Stop, Start, Goal, FQuat::Identity, ECC_Visibility, Shape, Query);
 		S.Way = Flat; S.Most = 6;
 		Strike(GetWorld(), S);
-		SetActorLocation(bStop ? Stop.Location - Flat * 20. : Goal);
-		Velocity = Flat * GetHero().Speed * 100.;
-		if (Fx) { for (int32 I = 0; I < 5; ++I) Fx->Beam(Colour, Start + FVector(0, 0, I * 28 - 60), GetActorLocation() + FVector(0, 0, I * 28 - 60), 7.f, .3f); Fx->Play(UMREffectSound::Whoosh, Start); }
+		const FVector Arrive = bStop ? Stop.Location - Flat * 20. : Goal;
+		if (!bRemote) { SetActorLocation(Arrive); Velocity = Flat * GetHero().Speed * 100.; }
+		if (Fx) { for (int32 I = 0; I < 5; ++I) Fx->Beam(Colour, Start + FVector(0, 0, I * 28 - 60), Arrive + FVector(0, 0, I * 28 - 60), 7.f, .3f); Fx->Play(UMREffectSound::Whoosh, Start); }
 		break;
 	}
 	case MRHero::EKind::Guard:

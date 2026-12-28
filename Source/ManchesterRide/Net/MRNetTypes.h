@@ -55,6 +55,26 @@ struct FMRNetRideState
 	void SetYawDegrees(float Deg) { Yaw = static_cast<uint16>(FMath::RoundToInt(FRotator::ClampAxis(Deg) * (65536.f / 360.f)) & 0xFFFF); }
 };
 
+/** Where another rider's hero is and what they are doing (Server/fights.go). */
+struct FMRFightPose
+{
+	enum : uint8 { Grounded = 1, Flying = 2, Sprinting = 4, Armed = 8 };
+	FVector At = FVector::ZeroVector, Velocity = FVector::ZeroVector; // cm, cm/s
+	float Yaw = 0.f, Pitch = 0.f;                                     // where they aim, degrees
+	uint8 Flags = 0, Health = 100;                                    // percent; 0 is down
+	uint32 Serial = 0;                                                // counts the poses received
+};
+
+struct FMRFightEvent
+{
+	enum class EKind : uint8 { Power, Hit, Fell, NewMatch } Kind = EKind::Power;
+	uint16 Who = 0, By = 0;
+	uint8 Power = 0;
+	float Damage = 0.f;
+	FVector At = FVector::ZeroVector, Push = FVector::ZeroVector;
+	FRotator Aim = FRotator::ZeroRotator;
+};
+
 /** Last client-reported values the server keeps per rider for validation. */
 struct FMRServerMoveCheck
 {

@@ -60,6 +60,9 @@ struct FMRServerRider
 	int32 PingMs = 0;
 	double LastVoiceTime = -100.0;
 	TSharedPtr<IVoiceDecoder> Decoder;
+	int32 HeroId = -1; // who they fight as, on a Heroes & Villains server
+	FMRFightPose Fight;
+	bool bFightPose = false;
 };
 
 /** How the server says you stand with another account. Values are part of the protocol. */
@@ -186,6 +189,18 @@ public:
 	bool ConsumeJustMoved() { const bool b = bJustMoved; bJustMoved = false; return b; }
 	bool WasRefused() const { return bRoomSaidNo; }
 
+	// Heroes & Villains with other riders (MRFights.cpp)
+	bool MayFight() const { return HasRooms() && Room.Id && Room.Mode == 1; }
+	uint16 GetMyId() const { return MyId; }
+	int32 GetFightScore(int32 Side) const { return FightScore[Side & 1]; }
+	TArray<FMRFightEvent> TakeFightEvents() { return MoveTemp(FightEvents); }
+	void EnterFight(int32 HeroId);
+	void LeaveFight();
+	void SendFightPose(const FMRFightPose& P);
+	void SendFightPower(int32 Power, const FVector& At, const FRotator& Aim);
+	void SendFightHit(uint16 Target, float Damage, const FVector& Point, const FVector& Push);
+	void SendFightDown(uint16 By);
+
 	// Update download
 	int64 GetUpdateReceived() const { return UpdReceivedBytes; }
 	int64 GetUpdateSize() const { return UpdSize; }
@@ -206,6 +221,9 @@ private:
 	void HandleSocial(MRNet::FReader& R);
 	void HandleRoom(MRNet::FReader& R);
 	void ForgetRooms();
+	void HandleFight(MRNet::FReader& R);
+	TArray<FMRFightEvent> FightEvents;
+	int32 FightScore[2] = {};
 	void RestoreSky();
 	void SetRelation(const FString& Name, EMRRelation Relation, bool bOnline);
 	void UpdateRiders();

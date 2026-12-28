@@ -16,10 +16,10 @@ namespace MRNet
 	enum : uint8_t
 	{
 		// client -> server
-		CLogin = 0x01, CState = 0x02, CLook = 0x03, CChat = 0x04, CVoice = 0x05, CPing = 0x06, CFileReq = 0x07, CBye = 0x08, CLogout = 0x09, CDriveBy = 0x0A, CPulse = 0x0B, CFocus = 0x0C, CSocial = 0x10, CRoom = 0x11,
+		CLogin = 0x01, CState = 0x02, CLook = 0x03, CChat = 0x04, CVoice = 0x05, CPing = 0x06, CFileReq = 0x07, CBye = 0x08, CLogout = 0x09, CDriveBy = 0x0A, CPulse = 0x0B, CFocus = 0x0C, CSocial = 0x10, CRoom = 0x11, CFight = 0x12,
 		// server -> client
 		SLoginResult = 0x81, SPlayer = 0x82, SPlayerLeave = 0x83, SStates = 0x84, SChat = 0x85, SKick = 0x86, SVoice = 0x87,
-		SPong = 0x88, SFileChunk = 0x89, STeleport = 0x8A, SEnv = 0x8B, SUpdate = 0x8C, SPings = 0x8D, SPulse = 0x8E, SFocus = 0x8F, SSocial = 0x91, SRoom = 0x92,
+		SPong = 0x88, SFileChunk = 0x89, STeleport = 0x8A, SEnv = 0x8B, SUpdate = 0x8C, SPings = 0x8D, SPulse = 0x8E, SFocus = 0x8F, SSocial = 0x91, SRoom = 0x92, SFight = 0x93,
 	};
 	enum : uint8_t
 	{
@@ -32,6 +32,9 @@ namespace MRNet
 	// Player servers, same numbers as Server/rooms.go. Build 16 and later.
 	enum : uint8_t { RoomList = 0, RoomHost = 1, RoomJoin = 2, RoomLeave = 3, RoomKick = 4, RoomSky = 5, RoomClose = 6 };
 	enum : uint8_t { RoomPage = 0, RoomHere = 1, RoomAnswer = 2 };
+	// Heroes & Villains on a player server, same numbers as Server/fights.go.
+	enum : uint8_t { FightEnter = 0, FightQuit = 1, FightPose = 2, FightPower = 3, FightHit = 4, FightDown = 5 };
+	enum : uint8_t { FightWho = 0, FightPoses = 1, FightPowers = 2, FightHits = 3, FightFell = 4, FightScores = 5 };
 	enum : uint8_t { ChatPlayer = 0, ChatSystem = 1, ChatPrivate = 2, ChatServer = 3, ChatError = 4, ChatAction = 5 };
 	constexpr uint16_t ProtoVersion = 1;
 	constexpr int StateSize = 35;

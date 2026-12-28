@@ -78,6 +78,8 @@ void UMRServerClient::ForgetRooms()
 	Room = FMRRoom();
 	bRoomsReady = bJustMoved = false;
 	RoomsAsked = 0.;
+	FightEvents.Reset();
+	FightScore[0] = FightScore[1] = 0;
 }
 
 void UMRServerClient::RestoreSky()
@@ -118,6 +120,13 @@ void UMRServerClient::HandleRoom(FReader& R)
 		Now.Id = R.U32(); Now.Name = MRRoomText::In(R.Str()); Now.bMine = R.U8() != 0; Now.Max = R.U16(); Now.Mode = R.U8();
 		if (R.bBad) break;
 		const bool bFirst = !bRoomsReady, bMoved = !bFirst && Now.Id != Room.Id;
+		if (!bFirst && (bMoved || Now.Mode != Room.Mode))
+		{
+			bJustMoved = true;
+			FightEvents.Reset();
+			FightScore[0] = FightScore[1] = 0;
+			for (auto& P : Riders) P.Value.HeroId = -1;
+		}
 		if (bMoved)
 		{
 			UE_LOG(LogManchesterRide, Log, TEXT("Server: now on %s (%u)"), *Now.Name, Now.Id);
@@ -128,7 +137,6 @@ void UMRServerClient::HandleRoom(FReader& R)
 					SkyBefore = FSky{ Env->GetWeather(), Env->GetTimeOfDayHours(), !Env->Automatic() };
 			}
 			else if (!Now.Id) RestoreSky();
-			bJustMoved = true;
 		}
 		Room = MoveTemp(Now);
 		MaxPlayers = Room.Max;

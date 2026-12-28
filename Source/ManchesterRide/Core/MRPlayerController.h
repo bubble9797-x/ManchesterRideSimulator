@@ -371,6 +371,7 @@ private:
 	void BuildRooms();
 	FString MyRoomName() const;
 	void CheckRooms();
+	void CheckFights();
 	struct FMRRoomPick { uint32 Id = 0; FString Name, Host; } RoomTarget;
 	FString RoomPassDraft;
 	void OpenPerson(const FString& Name);

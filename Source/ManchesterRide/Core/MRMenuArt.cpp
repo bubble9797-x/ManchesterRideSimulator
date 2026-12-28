@@ -215,6 +215,7 @@ namespace
 			{ TEXT("close"), TEXT("M5 5l14 14M19 5 5 19") },
 			{ TEXT("bell"), TEXT("M5 18h14l-2-3v-5a5 5 0 0 0-10 0v5z M10 21h4 M12 5V2") },
 			{ TEXT("block"), TEXT("M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0 M5 5l14 14") },
+			{ TEXT("lock"), TEXT("M4 11h16v11H4z M8 11V7a4 4 0 0 1 8 0v4 M12 15v3") },
 			{ TEXT("dice"), TEXT("M3 3h18v18H3z M8 8v.1M16 16v.1M12 12v.1") },
 			{ TEXT("save"), TEXT("M4 3h13l4 4v14H4z M8 3v6h8V3 M8 21v-7h9v7") },
 			{ TEXT("bike"), TEXT("M10 16a4 4 0 1 1-8 0 4 4 0 1 1 8 0 M22 16a4 4 0 1 1-8 0 4 4 0 1 1 8 0 M6 16l3-7h6l3 7 M9 9l3.5 7L15 9 M8 6h3 M15 9l-1-4h3") },

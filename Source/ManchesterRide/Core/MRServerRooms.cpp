@@ -87,6 +87,7 @@ void AMRPlayerController::BuildRooms()
 			Word.EditText = &RoomPassDraft; Word.MaxLen = 32; Word.bPassword = true;
 			Word.Help = TEXT("Leave it empty to let anyone in.");
 			Add(FString(), TEXT("Most riders"), FString::FromInt(P->RoomMax), nullptr, [P](int32 D) { P->RoomMax = FMath::Clamp(P->RoomMax + D, 2, 64); });
+			Add(FString(), TEXT("Game"), Modes[FMath::Min<int32>(P->RoomMode, 1)], nullptr, [P](int32) { P->RoomMode = P->RoomMode ? 0 : 1; }).Help = P->RoomMode ? TEXT("Everyone picks a hero or villain. First side to twelve wins.") : TEXT("Ride together, with your own weather and time.");
 			const auto Start = [this, SC, P]() { SaveProfile(); SC->HostRoom(MyRoomName(), RoomPassDraft, P->RoomMax, P->RoomMode); };
 			if (bMine)
 			{
@@ -142,7 +143,7 @@ void AMRPlayerController::BuildRooms()
 	for (const FMRRoom& R : SC->GetRooms())
 	{
 		const bool bHere = R.Id == Here.Id;
-		FMRMenuItem& I = Add(R.bLocked ? TEXT("shield") : TEXT("server"), R.Name, bHere ? FString(TEXT("You are here")) : FString::Printf(TEXT("%d / %d"), R.Riders, R.Max), [this, SC, R, bHere]()
+		FMRMenuItem& I = Add(R.bLocked ? TEXT("lock") : R.Mode ? TEXT("star") : TEXT("server"), R.Name, bHere ? FString(TEXT("You are here")) : FString::Printf(TEXT("%d / %d"), R.Riders, R.Max), [this, SC, R, bHere]()
 		{
 			if (bHere) { CloseMenu(); return; }
 			if (!R.bLocked || R.bMine) { SC->JoinRoom(R.Id, FString()); return; }
