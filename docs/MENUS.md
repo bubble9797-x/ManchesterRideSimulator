@@ -6,7 +6,8 @@ The controller decides what a page contains and does. The HUD only draws it and 
 |---|---|
 | `Core/MRMenus.cpp` | Rows, sections, hints and status of every page, rebinding, mouse, map and preview movement |
 | `Core/MRFriendsMenu.cpp` | Friends, requests, blocked riders, riders here now, ride-outs |
-| `Core/MRLocalSystems.cpp` | Trainer, codes, rider condition |
+| `Core/MRServerRooms.cpp` | Host a server, server passwords, player servers in the browser |
+| `Core/MRLocalSystems.cpp` | Trainer, codes, rider condition, phone |
 | `Core/MRMenuView.cpp` | Drawing, in 1920 x 1080 design units scaled to the screen |
 | `Core/MRMenuArt.*` | Icons, logo, rounded corners and fonts, made at run time (no image files) |
 | `Core/MRMenuCheck.cpp`, `Core/MRFriendsCheck.cpp` | Automated pictures and checks, editor builds only |
@@ -50,4 +51,4 @@ Use an empty `-UserDir` every time.
 
 - `-game -NoMenu -MRMenuCheck`: presses real keys, buttons and mouse positions
 - `-game -NoMenu -MRMenuShot`: saves a picture of each page and fails if a target is off the screen. `-MRMenuOnly=Garage`, `-MRMenuText=130`
-- `Tools/server/test_friends.ps1`: three game clients on a throwaway server
+- `Tools/server/test_friends.ps1 -Check Friends|Rooms|Fights`: three game clients on a throwaway server

@@ -56,7 +56,7 @@ namespace MRHero
 			{ "Undertow", "Voice of the Irwell", "Moves water, and anything standing in it.", false, 300, 6.4f, 3.4f, 14.f,
 				{ { "Jet", EKind::Beam, 11, 12, 40, 4.f, 8, .30f }, { "Riptide", EKind::Pull, 23, 18, 30, 9, 20, 2.4f }, { "Flood", EKind::Slam, 61, 24, 13, 180, 55, 9 } },
 				{ .02f, .08f, .24f }, { .55f, .72f, .78f }, { .10f, .55f, 1.f }, Cape | Cowl, 168, 1, 2, 3, 8 },
-			{ "Gildedge", "Owns the street you are standing on", "Plated in other people's money. Buys the block, then sends the bill.", true, 350, 7.6f, 3.4f, 0,
+			{ "Gildedge", "Owns your street", "Plated in other people's money. Buys the block, then sends the bill.", true, 350, 7.6f, 3.4f, 0,
 				{ { "Coin shot", EKind::Beam, 10, 5, 65, 2.2f, 10, .36f }, { "Backhand", EKind::Swing, 33, 21, 4.4f, 55, 21, 1.15f }, { "Foreclosure", EKind::Bomb, 30, 16, 45, 9, 62, 9.5f } },
 				{ .02f, .09f, .06f }, { .80f, .52f, .10f }, { 1.f, .72f, .15f }, Pauldrons | Tanks | Wire | Goggles, 186, 2, 4, 0, 0 },
 			{ "Blackdamp", "What the pits left behind", "Dead air from the old mines, wearing a miner's coat.", true, 290, 6.4f, 3.f, 11.f,

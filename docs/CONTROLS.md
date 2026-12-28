@@ -26,7 +26,12 @@
 | Smartphone (when stopped) | Main menu | P |
 | Next track / pause or resume | Phone radio page | N / L |
 | Trainer | Main menu | F5 |
-| Stand on pegs; sprint on foot | See Settings → Controls | See Settings → Controls |
+| Stand on pegs; sprint on foot | Left stick press | F |
+| Get off or back on | Hold D-pad ↓ | G |
+| Jump on foot | A | Space |
+| Self-destruct (hold) | More menu | K |
+
+You cannot get off the bike in Drive By.
 
 These appear in Settings → Controls only while Drive By is on:
 

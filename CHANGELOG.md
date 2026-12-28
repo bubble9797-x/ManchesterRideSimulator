@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.16.0, Build 16 (not released)
+
+- New MR// logo in the game, splash screen, icons and installer.
+- Every vehicle has its own model. Dirt bikes, scooters and road motorbikes have shaped frames, tanks, seats, fairings and mudguards.
+- Workshop: motor, suspension, tyres, brakes, lighter parts and gearing. Pedal bikes take four electric conversion kits, which show on the bike.
+- Get off the bike anywhere outside Drive By, with walking, sprinting and jumping animation.
+- Your own three-floor garage on Faraday Street, with a ramp, stairs, a door and 24 bays.
+- Heroes & Villains: ten original characters, three against three, solo or between riders on a player server.
+- Host a server from inside the game. It appears in everyone's server browser and needs no other program. Needs relay 1.4.0.
+- Drive By gun bench with parts for each gun, and a gun that spawns people. That gun also works in solo Heroes & Villains.
+- Injuries with blood, broken bones and lost limbs after hard crashes, and a physics ragdoll. Settings has Off, Blood and Full.
+- Self-destruct, in More or by holding K.
+- Traffic can be switched off without losing the chosen amount.
+- The phone has a launcher with widgets and a dock. Its browser sits on the phone's screen, with tabs, and no longer closes the game's window.
+- New riding display in the style of the menus.
+- The whole county is built up: homes and shops on main roads, gardens, bus and cycle lanes, lamps, hedgerows, moorland, trams on 23 lines and rail viaducts.
+- Bigger dirt park with trails, jumps and ramps. A memorial and a poster to find.
+
+
 ## 0.15.0, Build 15 (27 December 2026)
 
 - Redesigned every menu: new home, garage, rider, map, controls, multiplayer, more and settings pages with icons, live previews, sections, search and colour swatches. Mouse, keyboard and controller all work everywhere.

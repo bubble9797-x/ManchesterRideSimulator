@@ -78,6 +78,20 @@ accounts on this relay and have nothing to do with the named riders list of a ho
 
 `accounts delete <name>` also removes that name from everyone's lists.
 
+## Player servers and online fights
+
+Relay 1.4.0 and game build 16 or later. A signed-in rider opens a server from **Multiplayer, Host a server**. It is a separate
+group on this relay, so the host needs no port, tunnel or other program.
+
+- The host picks a name, an optional password, the most riders and the game: free ride or Heroes & Villains. It appears under
+  Player servers in everyone's server browser.
+- Riders only see, hear and chat with their own group. The host can remove riders, who cannot come back, and can close the server.
+- Player servers live in memory. One closes when its host closes it or after it has been empty for five minutes. It stays open
+  if the host leaves while others are riding. `Server/rooms.go` decides everything.
+- In a Heroes & Villains server each game moves its own fighter and decides when it falls (messages 0x12 and 0x93). The relay
+  keeps the score and refuses hits that are too big, too many or too far away. The NPC gun is off there.
+- Relay 1.3.0 answers that it has no player servers. Friends and free ride still work with it.
+
 ## Drive By and rider limits
 
 Drive By is solo only. The relay ignores the old Drive By messages from build 7 and 8 games and keeps their record layout so
@@ -109,3 +123,4 @@ With loopback UDP 19071 free, run `Tools\server\build_windows_server.bat`, then 
 
 `Tools\server\test_friends.ps1` builds a relay, starts three game clients on loopback and works through the menus: request, accept, ride-out,
 reconnect, block and unblock, with a stranger watching for leaks. `-Pictures <folder>` keeps screenshots.
+`-Check Rooms` tests player servers and `-Check Fights` tests Heroes & Villains between riders.

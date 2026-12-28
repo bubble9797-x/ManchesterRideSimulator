@@ -383,7 +383,8 @@ void AMRHUD::DrawMenu(AMRPlayerController* PC)
 	// ---- Rows ----
 	const bool bTable = Look.Layout == ELayout::Split || Look.Layout == ELayout::List;
 	const bool bHelp = Look.Layout != ELayout::Home && Items.ContainsByPredicate([](const FMRMenuItem& I) { return !I.Help.IsEmpty(); });
-	const float HelpRoom = Look.Layout == ELayout::Big ? 118.f : bHelp ? 62.f : 0.f;
+	const bool bLongHelp = Items.ContainsByPredicate([](const FMRMenuItem& I) { return I.Help.Len() > 70; }); // two lines
+	const float HelpRoom = Look.Layout == ELayout::Big ? 118.f : bLongHelp ? 96.f : bHelp ? 62.f : 0.f;
 	struct FPlace { float Y, H; };
 	TArray<FPlace> Places;
 	float Total = 0.f;

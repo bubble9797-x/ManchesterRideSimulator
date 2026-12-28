@@ -29,6 +29,7 @@ server.properties or identity beside the EXE takes priority. To select a
 different data folder explicitly run ManchesterServer.exe -dir "D:\RideData".
 
 Friends, Drive By and capacity
+Player servers, which riders open from the game, need relay 1.4.0 and client build 16.
 Friends and ride-outs need relay 1.3.0 and client build 15. They are kept in
 friends.json beside accounts.json. Back both up together.
 Drive By is solo only and does not run on the server.
