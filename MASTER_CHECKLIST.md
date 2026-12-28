@@ -152,7 +152,7 @@ The mode is fictional: energy tools against drones. No people are targets and no
 - [V] Stationary use only: sim rules, phone
 - [V] Home screen with browser, Apple Music, radio, settings, map, vehicle; status bar, clock, themes: phone
 - [V] Browser: address bar, tabs, history, refresh, bookmarks, saved session (WebView2 self-test)
-- [~] Browser on the phone screen: since Build 16 its window sits exactly on the phone's screen (position self-tested, not yet seen by eye). It is still a separate window. Unreal 5.5's embedded browser runs without a sandbox on this machine, which the request rules out ("respect normal browser security protections")
+- [~] Browser on the phone screen: since Build 16 its window sits exactly on the phone's screen (picture, and -MRWebCheck). It is still a separate window. Unreal 5.5's embedded browser runs without a sandbox on this machine, which the request rules out ("respect normal browser security protections")
 - [B] Apple Music sign-in and playback: needs the owner to sign in with their own Apple account. **Not claimed to work**
 - [B] Apple Music track title and volume control: the web player gives another program no supported way to read or set them. MusicKit needs a paid Apple developer identity
 - [V] External-browser fallback: phone
@@ -214,7 +214,7 @@ The mode is fictional: energy tools against drones. No people are targets and no
 Extra evidence words: **heroes**, **garage**, **models**, **park** = headless checks in `Tools/Test-OfflineOverhaul.ps1` or the
 `-RideCheck` park run; **three clients** = `Tools/server/test_friends.ps1` on a throwaway relay.
 
-- [~] Phone browser without closing the game's window: WebView2 self-test. Not yet seen by eye on the phone
+- [V] Phone browser on the phone's screen, without closing the game's window: WebView2 self-test, `-MRWebCheck` (5), picture
 - [V] Traffic can be switched off: phone
 - [V] Drive By back in the menu, with gun parts: phone, heroes, picture
 - [V] No blank areas: every mapped cell filled, 23 tram lines, rail viaducts, homes, shops, gardens, countryside; picture at sampled places, not every street

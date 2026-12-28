@@ -376,7 +376,11 @@ void AMRPlayerController::OpenWebPage()
 	PhonePage=MRHandset::EPage::Web;
 	Selected=0;
 	// Automated checks look at the page itself, never at the internet.
-	if (FApp::IsUnattended() || !MRPhone::BrowserAvailable()) return;
+	bool bQuiet=FApp::IsUnattended();
+#if WITH_EDITOR
+	bQuiet&=!FParse::Param(FCommandLine::Get(),TEXT("MRWebCheck"));
+#endif
+	if (bQuiet || !MRPhone::BrowserAvailable()) return;
 	bWebShown=MRPhone::OpenBrowser(GetWorld());
 	if (!bWebShown) LocalNotice(TEXT("The phone browser could not open"));
 }
@@ -384,6 +388,26 @@ void AMRPlayerController::OpenWebPage()
 void AMRPlayerController::TickPhone()
 {
 	// The browser sits on the phone's screen. When the rider leaves it, the phone goes back to its apps.
+#if WITH_EDITOR
+	// -MRWebCheck: back out while the browser is still starting, then open it and leave it on the phone for a picture.
+	static const bool bWebCheck=FParse::Param(FCommandLine::Get(),TEXT("MRWebCheck"));
+	static double Began=0; static int32 Step=0;
+	if (bWebCheck && GetVehicle())
+	{
+		if (Began==0) Began=FPlatformTime::Seconds();
+		const double T=FPlatformTime::Seconds()-Began;
+		auto Say=[](bool bGood,const TCHAR* What){UE_LOG(LogTemp,Display,TEXT("WebCheck %s %s"),bGood?TEXT("PASS"):TEXT("FAIL"),What);};
+		if (Step==0 && T>8) { ++Step; OpenPhone(); OpenWebPage(); Say(bWebShown,TEXT("the browser starts")); }
+		else if (Step==1 && T>8.5) { ++Step; OnMenuBack(FInputActionValue()); Say(PhonePage!=MRHandset::EPage::Web,TEXT("backing out while it starts")); }
+		else if (Step==2 && T>18) { ++Step; Say(!bWebShown && !MRPhone::BrowserShown(),TEXT("it stays away after backing out")); OpenWebPage(); }
+		else if (Step==3 && T>22) { ++Step; Say(bWebShown && MRPhone::BrowserShown(),TEXT("it opens again")); }
+		else if (Step==4 && T>30) { ++Step; OnMenuBack(FInputActionValue()); }
+		else if (Step==5 && T>33) { ++Step; Say(!bWebShown && !MRPhone::BrowserShown() && Screen==EMRMenuScreen::Phone,TEXT("back puts it away and keeps the phone")); }
+		else if (Step==6 && T>34) FPlatformMisc::RequestExit(false);
+	}
+#endif
+	// Backed out while the browser was still starting: put it away as soon as it appears.
+	if (bWebShown && !(Screen==EMRMenuScreen::Phone && PhonePage==MRHandset::EPage::Web)) MRPhone::HideBrowser();
 	if (!bWebShown || MRPhone::BrowserShown()) return;
 	bWebShown=false;
 	if (Screen==EMRMenuScreen::Phone && PhonePage==MRHandset::EPage::Web) ShowPhoneHome();
