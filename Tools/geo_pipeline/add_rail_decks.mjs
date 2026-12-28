@@ -1,8 +1,10 @@
+// Not used any more: raise_bridges.mjs works out railway bridges along with the roads. Kept because the cells
+// up to Build 18 were made with it. Do not run it on cells that raise_bridges.mjs has done.
 // Gives railway and tram bridges a deck height, as process_osm.mjs does for road bridges.
 // Run after process_osm.mjs:  node add_rail_decks.mjs [--check | --dry]
 // A viaduct is often many ways and is split at every cell edge, so the pieces are joined first: where a
 // bridge meets ordinary track it is at ground level, and in between it runs straight from one to the other.
-import {readFileSync,writeFileSync,readdirSync} from 'node:fs';
+import {readFileSync,writeFileSync,readdirSync,existsSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import {join} from 'node:path';
 import assert from 'node:assert/strict';
@@ -10,6 +12,7 @@ import {loadTerrain} from './terrain.mjs';
 const dir=fileURLToPath(new URL('../../Content/GeoData/',import.meta.url));
 const terrain=loadTerrain(join(dir,'terrain.bin'));
 assert(terrain,'terrain.bin is missing');
+assert(!existsSync(join(dir,'earthworks.bin')),'raise_bridges.mjs has done these cells');
 const files=new Map(),bridges=[],ordinary=new Set();
 const key=p=>Math.round(p[0])+','+Math.round(p[1]);
 for(const file of readdirSync(dir)) {
