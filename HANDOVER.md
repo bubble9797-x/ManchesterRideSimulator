@@ -4,7 +4,7 @@ Updated 28 December 2026. Branch `ride/menus-friends`, draft pull request 3.
 
 ## Not released yet
 
-Everything under "Not released yet" in CHANGELOG.md is on this branch only. A release needs the owner's approval, build
+Build 19 in CHANGELOG.md is on this branch only. A release needs the owner's approval, build
 number 19 and relay 1.6.0, swapped before the installer is offered.
 
 - Bridges, underpasses and earthworks come from `Tools/geo_pipeline/raise_bridges.mjs`. Its rules and the in-game sweep are
