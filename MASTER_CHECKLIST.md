@@ -152,7 +152,7 @@ The mode is fictional: energy tools against drones. No people are targets and no
 - [V] Stationary use only: sim rules, phone
 - [V] Home screen with browser, Apple Music, radio, settings, map, vehicle; status bar, clock, themes: phone
 - [V] Browser: address bar, tabs, history, refresh, bookmarks, saved session (WebView2 self-test)
-- [~] Browser on the phone screen: since Build 16 its window sits exactly on the phone's screen (picture, and -MRWebCheck). It is still a separate window. Unreal 5.5's embedded browser runs without a sandbox on this machine, which the request rules out ("respect normal browser security protections")
+- [~] Browser on the phone screen: since Build 17 its window sits exactly on the phone's screen (picture, and -MRWebCheck). It is still a separate window. Unreal 5.5's embedded browser runs without a sandbox on this machine, which the request rules out ("respect normal browser security protections")
 - [B] Apple Music sign-in and playback: needs the owner to sign in with their own Apple account. **Not claimed to work**
 - [B] Apple Music track title and volume control: the web player gives another program no supported way to read or set them. MusicKit needs a paid Apple developer identity
 - [V] External-browser fallback: phone
@@ -209,7 +209,7 @@ The mode is fictional: energy tools against drones. No people are targets and no
 - [V] Friends, requests, blocking and ride-outs: Go tests, three editor clients, two packaged clients
 - [B] Physical controller: simulated input only
 
-## Build 16 request (27 December 2026)
+## Build 17 request (27 December 2026)
 
 Extra evidence words: **heroes**, **garage**, **models**, **park** = headless checks in `Tools/Test-OfflineOverhaul.ps1` or the
 `-RideCheck` park run; **three clients** = `Tools/server/test_friends.ps1` on a throwaway relay.

@@ -80,7 +80,7 @@ accounts on this relay and have nothing to do with the named riders list of a ho
 
 ## Player servers and online fights
 
-Relay 1.4.0 and game build 16 or later. A signed-in rider opens a server from **Multiplayer, Host a server**. It is a separate
+Relay 1.4.0 and game build 17 or later. A signed-in rider opens a server from **Multiplayer, Host a server**. It is a separate
 group on this relay, so the host needs no port, tunnel or other program.
 
 - The host picks a name, an optional password, the most riders and the game: free ride or Heroes & Villains. It appears under

@@ -29,7 +29,7 @@ namespace MRNet
 	// Friends and ride-outs, same numbers as Server/social.go. Both sides only use these with build 15 and later.
 	enum : uint8_t { ActAdd = 1, ActAccept = 2, ActDecline = 3, ActCancel = 4, ActRemove = 5, ActBlock = 6, ActUnblock = 7, ActMeet = 8, ActInvite = 9, ActAnswer = 10, ActLeave = 11, ActUninvite = 12 };
 	enum : uint8_t { SocList = 0, SocSet = 1, SocResult = 2, SocNotice = 3, SocRide = 4, SocInvite = 5, SocGone = 6 };
-	// Player servers, same numbers as Server/rooms.go. Build 16 and later.
+	// Player servers, same numbers as Server/rooms.go. Build 17 and later.
 	enum : uint8_t { RoomList = 0, RoomHost = 1, RoomJoin = 2, RoomLeave = 3, RoomKick = 4, RoomSky = 5, RoomClose = 6 };
 	enum : uint8_t { RoomPage = 0, RoomHere = 1, RoomAnswer = 2 };
 	// Heroes & Villains on a player server, same numbers as Server/fights.go.

@@ -64,7 +64,7 @@ const (
 	SPings       = 0x8D // u8 n  n x (u16 id, u16 ms)
 	SSocial      = 0x91 // u8 kind ...  only sent to game build 15 and later, see social.go (0x90 is stunts.go)
 
-	SRoom  = 0x92 // u8 kind ...  only sent to game build 16 and later, see rooms.go
+	SRoom  = 0x92 // u8 kind ...  only sent to game build 17 and later, see rooms.go
 	SFight = 0x93 // u8 kind ...  see fights.go
 
 	StateSize = 35

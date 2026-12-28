@@ -16,7 +16,7 @@ import (
 // Nothing is written to disk: a player server closes when it has been empty for a while.
 
 const (
-	RoomBuild    = 16 // first game build that understands these messages
+	RoomBuild    = 17 // first game build that understands these messages
 	roomNameMax  = 32
 	roomPassMax  = 32
 	roomRiders   = 64

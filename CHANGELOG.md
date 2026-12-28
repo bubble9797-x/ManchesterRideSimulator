@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.16.0, Build 16 (not released)
+## 0.17.0, Build 17 (not released)
 
 - New MR// logo in the game, splash screen, icons and installer.
 - Every vehicle has its own model. Dirt bikes, scooters and road motorbikes have shaped frames, tanks, seats, fairings and mudguards.
@@ -18,6 +18,13 @@
 - The whole county is built up: homes and shops on main roads, gardens, bus and cycle lanes, lamps, hedgerows, moorland, trams on 23 lines and rail viaducts.
 - Bigger dirt park with trails, jumps and ramps. A memorial and a poster to find.
 
+
+## 0.16.0, Build 16 (27 December 2026)
+
+- Rider Down keeps the fall in view, shows how long until automatic recovery and displays the current manual respawn binding. Recovery timing is unchanged.
+- Run Over shows the wave, points, personal best and retry prompt at the end of a solo Drive By run.
+- Prompts respect the text size setting. Turn off menu movement or camera effects to skip the entrance animation.
+- Uses the existing Windows relay 1.3.0. No new account data, map or vehicle assets.
 
 ## 0.15.0, Build 15 (27 December 2026)
 
