@@ -86,7 +86,7 @@ bool AMRPlayerController::IsPreviewScreen(EMRMenuScreen S)
 	switch (S)
 	{
 	case EMRMenuScreen::Main: case EMRMenuScreen::Garage: case EMRMenuScreen::Rider: case EMRMenuScreen::Customise:
-	case EMRMenuScreen::Heroes: case EMRMenuScreen::GunBench: case EMRMenuScreen::MyGarage:
+	case EMRMenuScreen::Heroes: case EMRMenuScreen::DriveBy: case EMRMenuScreen::GunBench: case EMRMenuScreen::MyGarage:
 	case EMRMenuScreen::Designs: case EMRMenuScreen::Workshop: case EMRMenuScreen::Multiplayer: case EMRMenuScreen::Server: case EMRMenuScreen::ServerLogin:
 	case EMRMenuScreen::ServerRegister: case EMRMenuScreen::Voice: case EMRMenuScreen::More: case EMRMenuScreen::Condition:
 	case EMRMenuScreen::Host: case EMRMenuScreen::Join: case EMRMenuScreen::Browser: case EMRMenuScreen::Mods:
@@ -231,6 +231,10 @@ void AMRPlayerController::RebuildMenu()
 		BuildFriendsMenu();
 		break;
 
+	case EMRMenuScreen::DriveBy:
+		BuildDriveMenu();
+		break;
+
 	case EMRMenuScreen::HostRoom:
 	case EMRMenuScreen::RoomPassword:
 		BuildRooms();
@@ -247,28 +251,13 @@ void AMRPlayerController::RebuildMenu()
 		}
 		Add(TEXT("play"), TEXT("Free roam"), FString(), [this]() { SetSoloDrive(false); SetHeroes(-1); CloseMenu(); });
 		{
-			FMRMenuItem& D = Add(TEXT("road"), bSoloDrive ? TEXT("Leave Drive By") : TEXT("Drive By"), FString(), [this]()
-			{
-				AMRRideVehicle* Ride = GetVehicle();
-				if (!Ride || !IsOfflineSession()) { LocalNotice(TEXT("Leave the server first. Drive By is solo")); return; }
-				SetHeroes(-1);
-				if (!bSoloDrive)
-				{
-					bActivityActive = false;
-					if (Ride->IsReplayPlaying()) Ride->ToggleReplay();
-					if (Ride->IsOnFoot()) Ride->RequestRespawn(); // back on the bike: the mode is ridden
-				}
-				SetSoloDrive(!bSoloDrive);
-				CloseMenu();
-			});
-			D.Extra = IsOfflineSession() ? FString(TEXT("Solo")) : FString(TEXT("Offline only"));
-			D.Help = TEXT("Clear waves of drones from your bike, with guns you build yourself.");
-			if (bSoloDrive) Open(TEXT("wrench"), TEXT("Gun bench"), EMRMenuScreen::GunBench, TEXT("Barrels, power cells and cores for each gun."));
+			FMRMenuItem& D = Open(TEXT("road"), TEXT("Drive By"), EMRMenuScreen::DriveBy, TEXT("Other riders on a server, or waves of drones on your own."));
+			D.Extra = bDuel ? SC->GetRoom().Name : bSoloDrive ? FString(TEXT("Solo")) : FString(TEXT("Online or solo"));
 			if (HeroMatch) Add(TEXT("star"), TEXT("Leave Heroes & Villains"), FString(), [this]() { SetHeroes(-1); CloseMenu(); }).Extra = HeroMatch->IsOnline() ? SC->GetRoom().Name : FString(TEXT("Solo"));
 			else
 			{
 				FMRMenuItem& H = Open(TEXT("star"), TEXT("Heroes & Villains"), EMRMenuScreen::Heroes, TEXT("Fight three against three in the streets, or other riders on a server for it."));
-				H.Extra = IsOfflineSession() ? FString(TEXT("Solo")) : SC && SC->MayFight() ? SC->GetRoom().Name : FString(TEXT("Solo or its own server"));
+				H.Extra = IsOfflineSession() ? FString(TEXT("Solo")) : SC && SC->MayFight() ? SC->GetRoom().Name : FString(TEXT("Online or solo"));
 			}
 		}
 		FMRMenuItem& Net = Open(TEXT("users"), TEXT("Multiplayer"), EMRMenuScreen::Multiplayer);
@@ -597,7 +586,7 @@ void AMRPlayerController::RebuildMenu()
 	{
 		Title = FText::FromString(TEXT("Server browser"));
 		const bool bFavourites = Tab == 1;
-		TabNames = { TEXT("Player servers"), TEXT("Favourites"), TEXT("Recent") };
+		TabNames = { TEXT("Servers"), TEXT("Favourites"), TEXT("Recent") };
 		TabHint();
 		if (Tab == 0) { BuildRooms(); break; }
 		if (bOnline || (SC && SC->IsBusy())) { Info(TEXT("Leave the Manchester server to join one of these.")); break; }
@@ -740,6 +729,11 @@ void AMRPlayerController::RebuildMenu()
 			Row.bRule = I == MRHero::PerSide;
 			Row.Help = FString::Printf(TEXT("%s: %s Powers: %s, %s and %s."), H.Villain ? TEXT("Villain") : TEXT("Hero"), UTF8_TO_TCHAR(H.About), UTF8_TO_TCHAR(H.Powers[0].Name), UTF8_TO_TCHAR(H.Powers[1].Name), UTF8_TO_TCHAR(H.Powers[2].Name));
 		}
+		if (!bRiders)
+		{
+			FMRMenuItem& Net = Add(TEXT("users"), TEXT("Play online"), FString(), [this]() { PlayOnline(1); });
+			Net.bRule = true; Net.Help = TEXT("Against other riders on the Manchester server. Choose who to be when you get there.");
+		}
 		break;
 	}
 
@@ -750,7 +744,7 @@ void AMRPlayerController::RebuildMenu()
 		if (DriveTool >= MRDrive::ToolCount) DriveTool = 0; // the NPC gun has no parts
 		const int32 Gun = DriveTool, Code = Arena->Sim.Mods[Gun];
 		StatusText = UTF8_TO_TCHAR(MRDrive::Tool(Gun).Hint);
-		Add(FString(), TEXT("Gun"), UTF8_TO_TCHAR(MRDrive::Tool(Gun).Name), nullptr, [this](int32 D) { DriveTool = Arena->Sim.Cycle(DriveTool, D, DriveSave->Career); }).Help = TEXT("Guns unlock with points from Drive By runs.");
+		Add(FString(), TEXT("Gun"), UTF8_TO_TCHAR(MRDrive::Tool(Gun).Name), nullptr, [this](int32 D) { DriveTool = Arena->Sim.Cycle(DriveTool, D, DriveSave->Career); }).Help = bDuel ? TEXT("Online, every gun is open to everyone.") : TEXT("Guns unlock with points from solo runs.");
 		auto Set = [this, Gun](int32 New)
 		{
 			DriveSave->GunParts.SetNumZeroed(MRDrive::ToolCount);
@@ -770,7 +764,8 @@ void AMRPlayerController::RebuildMenu()
 		{
 			return Info(Label, FMath::IsNearlyEqual(New, Old, .005f) ? FString::Printf(TEXT("%.1f%s"), New, Unit) : FString::Printf(TEXT("%.1f%s, was %.1f"), New, Unit, Old));
 		};
-		Compare(TEXT("Damage"), Now.Damage, Stock.Damage, TEXT(""));
+		const float Scale = bDuel ? MRDrive::DuelDamage[Gun] / Stock.Damage : 1.f;
+		Compare(TEXT("Damage"), bDuel ? FMath::Min(Now.Damage * Scale, MRDrive::DuelMost) : Now.Damage, Stock.Damage * Scale, TEXT(""));
 		Items.Last().bRule = true;
 		Compare(TEXT("Shots a second"), 1.f / Now.Wait, 1.f / Stock.Wait, TEXT(""));
 		Compare(TEXT("Charge for each"), Now.Cost, Stock.Cost, TEXT("%"));
@@ -968,7 +963,7 @@ void AMRPlayerController::RebuildMenu()
 			Flag(TEXT("Rider stamina"), P->bStamina, TEXT("Solo riding only."));
 			Flag(TEXT("Damage affects handling"), P->bWearEnabled, TEXT("Solo riding only."));
 			Ratio(TEXT("Rider recovery speed"), P->RecoveryRate, .25f, 4.f, .25f, 2);
-			if (IsSoloDrive() && DriveSave) Flag(TEXT("Drive By slow motion while focusing"), DriveSave->bSlowFocus);
+			if (bSoloDrive && DriveSave) Flag(TEXT("Drive By slow motion while focusing"), DriveSave->bSlowFocus);
 			break;
 		}
 		case 2:
@@ -990,7 +985,7 @@ void AMRPlayerController::RebuildMenu()
 			Choice(TEXT("Weather effects"), P->WeatherDetail, { TEXT("Basic"), TEXT("Standard"), TEXT("Detailed") });
 			Flag(TEXT("Rain streaks and phone drops"), P->bRainStreaks);
 			Ratio(TEXT("Visible damage"), P->DamageEffects, 0.f, 1.f, .1f, 1);
-			if (IsSoloDrive() && DriveSave) Ratio(TEXT("Drive By effects"), DriveSave->Effects, 0.f, 1.f, .1f, 1);
+			if (HasDriveGuns() && DriveSave) Ratio(TEXT("Drive By effects"), DriveSave->Effects, 0.f, 1.f, .1f, 1);
 			// The photoreal map is a session setting: the host (or a solo player) decides, friends who join follow.
 			AMRGameState* PhotoGS = GetWorld()->GetGameState<AMRGameState>();
 			if (!AMRPhotoLayer::IsAvailable()) Info(TEXT("Photoreal map"), TEXT("Not in this build")); // packaged games: Cesium is editor only
@@ -1077,7 +1072,7 @@ void AMRPlayerController::RebuildMenu()
 		TabNames = { TEXT("Riding"), TEXT("Tricks & stunts"), TEXT("Camera"), TEXT("Phone & media") };
 		if (bTrainer) TabNames.Add(TEXT("Trainer"));
 		TabNames.Add(TEXT("Steering wheel"));
-		if (IsSoloDrive()) TabNames.Add(TEXT("Drive By"));
+		if (HasDriveGuns()) TabNames.Add(TEXT("Drive By"));
 		const FString Section = TabNames[FMath::Clamp(Tab, 0, TabNames.Num() - 1)];
 		auto SectionOf = [&](const UMRInputConfig::FBindable& B) -> const TCHAR*
 		{

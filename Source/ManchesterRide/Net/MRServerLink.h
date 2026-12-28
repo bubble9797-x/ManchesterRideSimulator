@@ -35,6 +35,9 @@ namespace MRNet
 	// Heroes & Villains on a player server, same numbers as Server/fights.go.
 	enum : uint8_t { FightEnter = 0, FightQuit = 1, FightPose = 2, FightPower = 3, FightHit = 4, FightDown = 5 };
 	enum : uint8_t { FightWho = 0, FightPoses = 1, FightPowers = 2, FightHits = 3, FightFell = 4, FightScores = 5 };
+	// Drive By between riders, same numbers as Server/drive.go. Build 18 and later.
+	enum : uint8_t { DriveShot = 16 };
+	enum : uint8_t { DriveShots = 16, DriveShield = 17, DriveFell = 18, DriveTable = 19 };
 	enum : uint8_t { ChatPlayer = 0, ChatSystem = 1, ChatPrivate = 2, ChatServer = 3, ChatError = 4, ChatAction = 5 };
 	constexpr uint16_t ProtoVersion = 1;
 	constexpr int StateSize = 35;

@@ -46,7 +46,7 @@ var commandHelp = map[string]cmdInfo{
 	"version":   {"version", "server and game versions", false},
 }
 
-const serverVersion = "1.4.0"
+const serverVersion = "1.5.0"
 
 func (s *Server) reply(p *Player, text string) {
 	if p == nil {

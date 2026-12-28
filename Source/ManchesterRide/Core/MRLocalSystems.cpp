@@ -614,7 +614,7 @@ void AMRPlayerController::BuildLocalMenu()
 	Switch(TEXT("Infinite stamina"),bInfiniteStamina);
 	Slider(TEXT("Walk speed"),TuneWalk,.5f,3,.25f);
 	Slider(TEXT("Jump strength"),TuneJump,.5f,2,.1f);
-	if (IsSoloDrive())
+	if (HasDriveGuns())
 	{
 		Switch(TEXT("Drive By / full charge"),DriveAssist.FullCharge);
 		Switch(TEXT("Drive By / shield never drains"),DriveAssist.Shielded);
@@ -707,7 +707,7 @@ void AMRPlayerController::CheckLocalRelay()
 		ChangeClock(.5f); TuneGrip=1.45f; bNoFall=true;
 		bDriftMode=bStuntHelp=true;
 		Relay->Connect(EMRLoginMode::Register,TEXT("LocalRider"),FGuid::NewGuid().ToString(EGuidFormats::Digits),false);
-		Check(Relay->IsBusy() && !CanPlaySolo() && !IsSoloDrive(),TEXT("entering relay blocks solo"));
+		Check(Relay->IsBusy() && !CanPlaySolo() && !HasDriveGuns(),TEXT("entering relay blocks solo"));
 		CheckPhase=1;
 		return;
 	}
@@ -1212,7 +1212,7 @@ void AMRPlayerController::CheckOfflineSystems()
 	case 2: Check(Screen==EMRMenuScreen::Phone && V->GetCameraMode()==EMRCameraMode::FirstPerson,TEXT("phone camera"));
 		Check(!LocalKey(EKeys::N),TEXT("menu media suppression"));CloseMenu();break;
 	case 3: Check(V->GetCameraMode()==EMRCameraMode::ThirdPerson,TEXT("camera return"));SetSoloDrive(true);break;
-	case 4: Check(IsSoloDrive(),TEXT("ring challenge"));
+	case 4: Check(HasDriveGuns(),TEXT("ring challenge"));
 	{
 		auto* Input=GetLocalPlayer()->GetSubsystem<UEnhancedInputLocalPlayerSubsystem>();
 		const auto* Keys=UMRInputConfig::Get();
@@ -1276,7 +1276,7 @@ void AMRPlayerController::CheckOfflineSystems()
 		Check(!LocalKey(EKeys::F5) && !IsMenuOpen() && !bSoloDrive && TuneTime==1,TEXT("timed route blocks trainer and ring"));
 		ClearWaypoint(); bActivityActive=false; break;
 	}
-	case 8: Check(CanPlaySolo() && !IsSoloDrive(),TEXT("return to free roam"));OpenMenu(EMRMenuScreen::Codes);break;
+	case 8: Check(CanPlaySolo() && !HasDriveGuns(),TEXT("return to free roam"));OpenMenu(EMRMenuScreen::Codes);break;
 	case 9:
 		Check(Items.Num()==8 && Items[1].EditText,TEXT("code bindings"));
 		CloseMenu();LocalKey(EKeys::F5);break;

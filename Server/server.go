@@ -43,6 +43,7 @@ type Player struct {
 	roomLog  []time.Time
 	roomSeen time.Time
 	fightState
+	drive driveState
 }
 
 type Session struct {
@@ -315,7 +316,7 @@ func (s *Server) handleMsg(sess *Session, m []byte) {
 			s.setStunt(p, m[1], time.Now())
 		}
 	case 0x0E, CDriveBy, CPulse, CFocus:
-		// Reserved legacy message IDs. No combat state exists on this relay.
+		// Reserved: early builds sent these from anywhere. Drive By now uses CFight, in its own servers.
 		return
 	case CState:
 		if p == nil || len(m) != 1+StateSize {
@@ -773,6 +774,9 @@ func (s *Server) removePlayer(p *Player, why string) {
 	s.broadcastRoom(p.room, w.b, nil)
 	Info("%s left the game (%s)", p.name, why)
 	s.broadcastRoom(p.room, chatMsg(ChatSystem, "", p.name+" left the game"), nil)
+	if p.room.driveBy() {
+		s.sendDriveTable(p.room, false)
+	}
 	if p.room != nil && s.roomCount(p.room) == 0 {
 		p.room.empty = time.Now()
 	}

@@ -114,7 +114,7 @@ void AMRHUD::DrawHUD()
 		DrawFullMap(PC);
 		return;
 	}
-	if (PC->IsSoloDrive() && !PC->IsMenuOpen()) DrawDriveBy(PC);
+	if (PC->HasDriveGuns() && !PC->IsMenuOpen()) DrawDriveBy(PC);
 	if (!PC->IsMenuOpen() || PC->GetMenuScreen()==EMRMenuScreen::Phone)
 	{
 		DrawSessionInfo(PC);
@@ -848,7 +848,8 @@ void AMRHUD::DrawDriveBy(AMRPlayerController* PC)
 	const float X=Canvas->ClipX*.5f,Y=Canvas->ClipY*.5f;
 	const bool bNpc=PC->DriveTool==MRDrive::ToolCount;
 	const auto Tool=Run.Fitted(PC->DriveTool);
-	Text(FString::Printf(TEXT("Wave %d   /   %d pts%s"),Run.Wave,Run.Score,Run.Combo>1?*FString::Printf(TEXT("   /   x%.1f"),1+.1*(Run.Combo-1)):TEXT("")),X,60*S,UI::White,1.1f,false,true);
+	if(PC->bDuel) DrawDuel(PC);
+	else Text(FString::Printf(TEXT("Wave %d   /   %d pts%s"),Run.Wave,Run.Score,Run.Combo>1?*FString::Printf(TEXT("   /   x%.1f"),1+.1*(Run.Combo-1)):TEXT("")),X,60*S,UI::White,1.1f,false,true);
 	if(PC->bDriveAssisted || PC->bTrainerDirty) Text(TEXT("Assisted run: score is not saved"),X,92*S,UI::White,.75f,false,true);
 	// Shield, charge and focus, bottom centre.
 	const float BX=X-170*S,BY=Canvas->ClipY-118*S;
@@ -860,8 +861,8 @@ void AMRHUD::DrawDriveBy(AMRPlayerController* PC)
 	};
 	Meter(TEXT("Shield"),Run.Shield*.01f,0,Run.Shield<35?UI::Bad:UI::Good);
 	Meter(TEXT("Charge"),Run.Charge*.01f,24,Run.Charge<Tool.Cost?UI::Bad:UI::Accent);
-	Meter(TEXT("Focus"),Run.Focus,48,UI::White);
-	Text(FString::Printf(TEXT("%s   %s"),bNpc?TEXT("NPC gun"):UTF8_TO_TCHAR(Tool.Name),bNpc?TEXT("Spawns a passer-by"):UTF8_TO_TCHAR(Tool.Hint)),X,BY+64*S,UI::White,.78f,false,true);
+	if(!PC->bDuel) Meter(TEXT("Focus"),Run.Focus,48,UI::White); // no slowing time for everyone
+	Text(FString::Printf(TEXT("%s   %s"),bNpc?TEXT("NPC gun"):UTF8_TO_TCHAR(Tool.Name),bNpc?TEXT("Spawns a passer-by"):UTF8_TO_TCHAR(Tool.Hint)),X,BY+(PC->bDuel?46:64)*S,UI::White,.78f,false,true);
 	// Drones: a bracket with remaining strength when visible, an edge dot when not.
 	for(const auto& D:Run.Drones)
 	{
@@ -885,9 +886,9 @@ void AMRHUD::DrawDriveBy(AMRPlayerController* PC)
 	}
 	if(PC->bSelector)
 	{
-		for(int32 I=0;I<=MRDrive::ToolCount;++I)
+		for(int32 I=0;I<PC->DriveSlots();++I)
 		{
-			const float A=I*2*PI/(MRDrive::ToolCount+1),U=X+215*S*FMath::Sin(A),H=Y-165*S*FMath::Cos(A);
+			const float A=I*2*PI/PC->DriveSlots(),U=X+215*S*FMath::Sin(A),H=Y-165*S*FMath::Cos(A);
 			const bool Npc=I==MRDrive::ToolCount, Open=Npc || Run.Unlocked(I,Save->Career);
 			Panel(U-84*S,H-26*S,168*S,56*S,I==PC->DriveTool?UI::Good:UI::PanelBg);
 			const FLinearColor Ink=I==PC->DriveTool?FLinearColor(.02f,.04f,.05f):Open?UI::White:FLinearColor(.55f,.58f,.62f);

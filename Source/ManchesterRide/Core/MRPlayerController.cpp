@@ -232,7 +232,7 @@ void AMRPlayerController::ApplyInputContexts()
 	// The full map takes the menu context too, so riding keys (W/S/Esc...) don't fire underneath it.
 	Sub->AddMappingContext((IsMenuOpen() || bMapOpen) ? C->MenuContext.Get() : C->RidingContext.Get(), 0);
 	// Only Drive By has combat keys. They sit above the riding keys and go when the mode ends.
-	if ((IsSoloDrive() || HeroMatch) && !IsMenuOpen() && !bMapOpen) Sub->AddMappingContext(C->CombatContext.Get(), 1);
+	if ((HasDriveGuns() || HeroMatch) && !IsMenuOpen() && !bMapOpen) Sub->AddMappingContext(C->CombatContext.Get(), 1);
 }
 
 // ---------------------------------------------------------------------------
@@ -294,6 +294,13 @@ bool AMRPlayerController::TryRoadTravel(FVector2D Point, bool bMapMarker)
 		LocalNotice(TEXT("Fast travel requires solo free roam and a mounted rider"));
 		return false;
 	}
+	return ArriveNear(Point,bMapMarker);
+}
+
+bool AMRPlayerController::ArriveNear(FVector2D Point, bool bMapMarker)
+{
+	auto* Ride=GetVehicle();
+	if (!Ride) return false;
 	auto* Geo=AMRGeoWorld::Find(this);
 	const auto Graph=FMRRouteGraph::Get();
 	if (!Geo || !Graph || Point.ContainsNaN())
@@ -499,6 +506,7 @@ void AMRPlayerController::PlayerTick(float DeltaTime)
 	TickFreeCamera(DeltaTime);
 	UpdateRidingInput(DeltaTime);
 	TickSoloDrive(DeltaTime);
+	TickDuel(DeltaTime);
 	TickHeroes(DeltaTime);
 	TickMenu(DeltaTime);
 #if WITH_EDITOR && SINGLE_PLAYER_OFFLINE
@@ -533,6 +541,9 @@ void AMRPlayerController::PlayerTick(float DeltaTime)
 	else if (FCString::Strifind(FCommandLine::Get(),TEXT("-MRFightsCheck=")) && FParse::Param(FCommandLine::Get(),TEXT("NoMenu")) &&
 		FString(FCommandLine::Get()).Contains(TEXT("-UserDir=")) && V && GetWorld()->GetTimeSeconds()>3.f)
 		CheckFights();
+	else if (FCString::Strifind(FCommandLine::Get(),TEXT("-MRDuelsCheck=")) && FParse::Param(FCommandLine::Get(),TEXT("NoMenu")) &&
+		FString(FCommandLine::Get()).Contains(TEXT("-UserDir=")) && V && GetWorld()->GetTimeSeconds()>3.f)
+		CheckDuels();
 #endif
 
 	if (UMRServerClient* SC = GetServer())
@@ -547,6 +558,7 @@ void AMRPlayerController::PlayerTick(float DeltaTime)
 			SetHeroes(-1);
 			if (Screen == EMRMenuScreen::Browser || Screen == EMRMenuScreen::RoomPassword) { RoomPassDraft.Reset(); CloseMenu(); } // on another server: ride
 			if (SC->MayFight()) { CloseMenu(); OpenMenu(EMRMenuScreen::Heroes); } // or choose who to be
+			else if (SC->InDriveBy()) CloseMenu();
 		}
 		if (bChatOpen && !SC->IsOnline()) CloseChat();
 		if (FVector2D Meet; SC->TakeMeetingPoint(Meet)) SetWaypoint(Meet);
@@ -760,6 +772,7 @@ void AMRPlayerController::UpdateRidingInput(float DeltaTime)
 		SmoothedSteer = 0.f;
 	}
 	In.AssistLevel = P->AssistLevel;
+	if (bDuel && GetWorld()->GetTimeSeconds() < DuelSlowUntil) In.Throttle *= .35f; // hit by Frost
 	V->SetRiderInput(In);
 }
 
@@ -768,7 +781,7 @@ void AMRPlayerController::OnGearDown(const FInputActionValue&) { if (AMRRideVehi
 void AMRPlayerController::OnAssistUp(const FInputActionValue&) { if (UMRSaveGame* P = GetProfile()) P->AssistLevel = FMath::Min(3, P->AssistLevel + 1); }
 void AMRPlayerController::OnAssistDown(const FInputActionValue&) { if (UMRSaveGame* P = GetProfile()) P->AssistLevel = FMath::Max(0, P->AssistLevel - 1); }
 void AMRPlayerController::OnRespawn(const FInputActionValue&) { if (AMRRideVehicle* V = GetVehicle(); V && !HeroMatch) V->RequestRespawn(); }
-void AMRPlayerController::OnReplay(const FInputActionValue&) { if (!IsMenuOpen() && !bMapOpen && !IsSoloDrive() && !HeroMatch) if (AMRRideVehicle* V = GetVehicle()) V->ToggleReplay(); }
+void AMRPlayerController::OnReplay(const FInputActionValue&) { if (!IsMenuOpen() && !bMapOpen && !HasDriveGuns() && !HeroMatch) if (AMRRideVehicle* V = GetVehicle()) V->ToggleReplay(); }
 void AMRPlayerController::OnOpenMenu(const FInputActionValue&) { if (!IsMenuOpen()) OpenMenu(EMRMenuScreen::Main); }
 void AMRPlayerController::OnSelfDestruct(const FInputActionValue&) { if (!IsMenuOpen() && !bChatOpen) SelfDestruct(); }
 void AMRPlayerController::SelfDestruct()
@@ -849,7 +862,7 @@ bool AMRPlayerController::InputKey(const FInputKeyParams& Params)
 	const bool bCtrl = IsInputKeyDown(EKeys::LeftControl) || IsInputKeyDown(EKeys::RightControl);
 	auto PasteLine = []() { FString S; FPlatformApplicationMisc::ClipboardPaste(S); int32 Nl; if (S.FindChar(TEXT('\n'), Nl)) S.LeftInline(Nl); S.ReplaceInline(TEXT("\r"), TEXT("")); return S; };
 	UMRServerClient* SC = GetServer();
-	if (IsSoloDrive() && !IsMenuOpen() && !bMapOpen && !bChatOpen && !bWheelVisible && !bPlayerListHeld && Params.Event == IE_Pressed &&
+	if (HasDriveGuns() && !IsMenuOpen() && !bMapOpen && !bChatOpen && !bWheelVisible && !bPlayerListHeld && Params.Event == IE_Pressed &&
 		(K == EKeys::MouseScrollUp || K == EKeys::MouseScrollDown))
 	{
 		StepDriveTool(K == EKeys::MouseScrollUp ? 1 : -1);

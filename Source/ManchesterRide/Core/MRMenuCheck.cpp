@@ -25,7 +25,7 @@ namespace
 		{ EMRMenuScreen::Map, 0, 1, TEXT("04-Map") }, { EMRMenuScreen::Settings, 2, 0, TEXT("05-Settings") }, { EMRMenuScreen::Controls, 0, 0, TEXT("06-Controls") },
 		{ EMRMenuScreen::Multiplayer, 0, 0, TEXT("07-Multiplayer") }, { EMRMenuScreen::More, 0, 0, TEXT("08-More") },
 		{ EMRMenuScreen::Rider, 0, 2, TEXT("Rider-Body") }, { EMRMenuScreen::Rider, 2, 0, TEXT("Rider-Colours") }, { EMRMenuScreen::Customise, 0, 0, TEXT("Customise") },
-		{ EMRMenuScreen::Designs, 0, 0, TEXT("Designs") }, { EMRMenuScreen::Workshop, 0, 0, TEXT("Workshop") }, { EMRMenuScreen::Heroes, 0, 1, TEXT("Heroes") }, { EMRMenuScreen::MyGarage, 0, 2, TEXT("MyGarage") }, { EMRMenuScreen::Settings, 0, 1, TEXT("Settings-Controls") }, { EMRMenuScreen::Settings, 1, 0, TEXT("Settings-Riding") },
+		{ EMRMenuScreen::Designs, 0, 0, TEXT("Designs") }, { EMRMenuScreen::Workshop, 0, 0, TEXT("Workshop") }, { EMRMenuScreen::Heroes, 0, 1, TEXT("Heroes") }, { EMRMenuScreen::DriveBy, 0, 0, TEXT("DriveBy") }, { EMRMenuScreen::MyGarage, 0, 2, TEXT("MyGarage") }, { EMRMenuScreen::Settings, 0, 1, TEXT("Settings-Controls") }, { EMRMenuScreen::Settings, 1, 0, TEXT("Settings-Riding") },
 		{ EMRMenuScreen::Settings, 3, 0, TEXT("Settings-Audio") }, { EMRMenuScreen::Settings, 4, 0, TEXT("Settings-World") }, { EMRMenuScreen::Settings, 5, 0, TEXT("Settings-Access") },
 		{ EMRMenuScreen::Settings, 6, 0, TEXT("Settings-Profile") }, { EMRMenuScreen::Controls, 1, 9, TEXT("Controls-Tricks") }, { EMRMenuScreen::Controls, 5, 0, TEXT("Controls-Wheel") },
 		{ EMRMenuScreen::Server, 0, 0, TEXT("Server") }, { EMRMenuScreen::ServerLogin, 0, 0, TEXT("Login") }, { EMRMenuScreen::ServerRegister, 0, 1, TEXT("Register") },

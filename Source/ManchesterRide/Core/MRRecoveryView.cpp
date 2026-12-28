@@ -17,7 +17,7 @@ bool AMRHUD::DrawRecovery(AMRPlayerController* PC, AMRRideVehicle* V)
 	using MRMenuArt::EWeight;
 
 	const bool bCrash = V && V->GetSimState().bCrashed && !V->IsReplayPlaying();
-	const bool bFinished = PC->IsSoloDrive() && PC->Arena && PC->DriveSave && PC->Arena->Sim.Over;
+	const bool bFinished = PC->HasDriveGuns() && PC->Arena && PC->DriveSave && PC->Arena->Sim.Over;
 	const double Now = GetWorld()->GetTimeSeconds();
 	if (!bFinished) RunEndedAt = -1.;
 	else if (RunEndedAt < 0.) RunEndedAt = Now;
@@ -100,6 +100,7 @@ bool AMRHUD::DrawRecovery(AMRPlayerController* PC, AMRRideVehicle* V)
 	}
 	if (bCrash)
 	{
+		if (PC->bDuelFallen) Word(FString::Printf(TEXT("%s broke your shield"), *PC->DuelBy), EdgeGap, FloorY - 55, 27 * Size, EWeight::Semibold, PaperInk, 0, Track * .53f);
 		const int32 Tenths = FMath::Max(1, FMath::CeilToInt(Left * 10.f));
 		Word(TEXT("Auto respawn"), W - EdgeGap - 96 * Size, Baseline, 28 * Size,
 			EWeight::Semibold, PaperInk, 1);

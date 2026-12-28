@@ -14,6 +14,9 @@ import (
 // It lives inside this program, so nobody needs a tunnel, an open port or another app. Riders in one
 // server see, hear and chat only with each other; friends, private messages and accounts stay shared.
 // Nothing is written to disk: a player server closes when it has been empty for a while.
+//
+// Each other game type also has one place of the server's own, so it can be played without anyone hosting. Those
+// have no host or password, never close and do not use up a player server's place.
 
 const (
 	RoomBuild    = 17 // first game build that understands these messages
@@ -33,7 +36,7 @@ const (
 	roomClose = 6 // -
 
 	// server -> client, after SRoom
-	roomPage   = 0 // u8 flags(1 first, 2 last) u8 n  n x (u32 id  str name  str host  u16 riders  u16 max  u8 mode  u8 flags(1 password, 2 yours))
+	roomPage   = 0 // u8 flags(1 first, 2 last) u8 n  n x (u32 id  str name  str host  u16 riders  u16 max  u8 mode  u8 flags(1 password, 2 yours, 4 the server's own))
 	roomHere   = 1 // u32 id (0 = the main server)  str name  u8 yours  u16 max  u8 mode
 	roomAnswer = 2 // u8 ok  str text
 )
@@ -47,14 +50,52 @@ type Room struct {
 	pass    [32]byte
 	locked  bool
 	max     int
-	mode    uint8 // 0 free roam, 1 Heroes & Villains
+	mode    uint8 // 0 free roam, 1 Heroes & Villains, 2 Drive By
+	own     bool  // the server's, not a rider's
 	weather int
 	hours   float32
 	banned  map[string]bool
 	empty   time.Time // when the last rider left
 	score   [2]int    // heroes, villains
 	wonAt   time.Time
+	done    bool  // Drive By: somebody has won
+	place   uint8 // Drive By: where it is ridden
 }
+
+// openOwnRooms makes the server's own places for the other game types.
+func (s *Server) openOwnRooms() {
+	if !s.cfg.Bool("game-modes") {
+		return
+	}
+	s.addRoom(&Room{name: "Heroes & Villains", mode: 1, own: true})
+	s.addRoom(&Room{name: "Drive By", mode: 2, own: true})
+}
+
+func (s *Server) addRoom(r *Room) {
+	for s.nextRoom++; s.nextRoom == 0 || s.rooms[s.nextRoom] != nil; s.nextRoom++ {
+	}
+	if s.rooms == nil {
+		s.rooms = map[uint32]*Room{}
+	}
+	r.id, r.weather, r.hours, r.banned = s.nextRoom, -1, -1, map[string]bool{}
+	if r.own {
+		r.hostTag, r.max = s.cfg.Str("server-name"), roomRiders
+	}
+	s.rooms[r.id] = r
+}
+
+func (s *Server) hostedRooms() int {
+	n := 0
+	for _, r := range s.rooms {
+		if !r.own {
+			n++
+		}
+	}
+	return n
+}
+
+// knows is false for a game too old to play what is played there.
+func (p *Player) knows(r *Room) bool { return !r.driveBy() || p.sess.build >= DriveBuild }
 
 func (r *Room) lock(password string) {
 	r.locked = password != ""
@@ -67,7 +108,9 @@ func (r *Room) opens(password string) bool {
 	return !r.locked || subtle.ConstantTimeCompare(sum[:], r.pass[:]) == 1
 }
 
-func (r *Room) hostedBy(p *Player) bool { return r != nil && p != nil && r.host == key(p.name) }
+func (r *Room) hostedBy(p *Player) bool {
+	return r != nil && p != nil && !r.own && r.host == key(p.name)
+}
 
 func (s *Server) roomCount(r *Room) int {
 	n := 0
@@ -131,9 +174,14 @@ func (s *Server) tellRoom(p *Player) {
 func (s *Server) sendRooms(p *Player) {
 	list := make([]*Room, 0, len(s.rooms))
 	for _, r := range s.rooms {
-		list = append(list, r)
+		if p.knows(r) {
+			list = append(list, r)
+		}
 	}
 	sort.Slice(list, func(i, j int) bool {
+		if list[i].own != list[j].own {
+			return list[i].own
+		}
 		if a, b := s.roomCount(list[i]), s.roomCount(list[j]); a != b {
 			return a > b
 		}
@@ -154,7 +202,7 @@ func (s *Server) sendRooms(p *Player) {
 			w.U16(uint16(s.roomCount(r)))
 			w.U16(uint16(r.max))
 			w.U8(r.mode)
-			w.U8(b2u(r.locked) | b2u(r.hostedBy(p))<<1)
+			w.U8(b2u(r.locked) | b2u(r.hostedBy(p))<<1 | b2u(r.own)<<2)
 		}
 		p.sess.ch.Reliable(w.b)
 		if last {
@@ -224,6 +272,10 @@ func (s *Server) moveTo(p *Player, to *Room, how string) {
 	}
 	p.sess.ch.Reliable(s.roomEnvMsg(to))
 	s.showFights(p)
+	s.startDrive(p, time.Now())
+	if from.driveBy() {
+		s.sendDriveTable(from, false)
+	}
 	s.broadcastRoom(from, chatMsg(ChatSystem, "", p.name+how), nil)
 	s.broadcastRoom(to, chatMsg(ChatSystem, "", p.name+" joined"), nil)
 	if from != nil && s.roomCount(from) == 0 {
@@ -244,10 +296,13 @@ func (s *Server) closeRoom(r *Room, why string) {
 
 func (s *Server) roomTick(now time.Time) {
 	for _, r := range s.rooms {
-		if r.mode == 1 {
+		switch r.mode {
+		case 1:
 			s.fightTick(r, now)
+		case 2:
+			s.driveTick(r, now)
 		}
-		if s.roomCount(r) == 0 && now.Sub(r.empty) > roomIdleTime {
+		if !r.own && s.roomCount(r) == 0 && now.Sub(r.empty) > roomIdleTime {
 			s.closeRoom(r, "")
 		}
 	}
@@ -291,7 +346,7 @@ func (s *Server) handleRoom(p *Player, r *R, now time.Time) {
 	switch act {
 	case roomHost:
 		name, pass, limit, mode := cleanLabel(r.Str()), r.Str(), int(r.U16()), r.U8()
-		if r.Bad || mode > 1 {
+		if r.Bad || mode > 2 || mode == 2 && p.sess.build < DriveBuild {
 			return
 		}
 		if !s.cfg.Bool("player-servers") {
@@ -315,26 +370,22 @@ func (s *Server) handleRoom(p *Player, r *R, now time.Time) {
 			}
 		}
 		if mine == nil {
-			if most := s.cfg.Int("player-servers-max"); len(s.rooms) >= most {
+			if most := s.cfg.Int("player-servers-max"); s.hostedRooms() >= most {
 				s.roomReply(p, false, "Every place for a player server is taken. Try again later.")
 				return
 			}
-			for s.nextRoom++; s.nextRoom == 0 || s.rooms[s.nextRoom] != nil; s.nextRoom++ {
-			}
-			mine = &Room{id: s.nextRoom, host: key(p.name), hostTag: p.name, weather: -1, hours: -1, banned: map[string]bool{}}
-			if s.rooms == nil {
-				s.rooms = map[uint32]*Room{}
-			}
-			s.rooms[mine.id] = mine
+			mine = &Room{host: key(p.name), hostTag: p.name}
+			s.addRoom(mine)
 			Info("Player server opened: %s (%s, up to %d riders)", name, p.name, limit)
 		}
-		if mine.mode != mode {
+		changed := mine.mode != mode
+		if changed {
 			for _, o := range s.players {
 				if o.room == mine {
 					s.stopFighting(o)
 				}
 			}
-			mine.score = [2]int{}
+			mine.score, mine.done, mine.place = [2]int{}, false, 0
 		}
 		mine.name, mine.max, mine.mode = name, limit, mode
 		mine.lock(pass)
@@ -342,8 +393,21 @@ func (s *Server) handleRoom(p *Player, r *R, now time.Time) {
 			s.moveTo(p, mine, " left")
 		}
 		for _, o := range s.players {
+			if o.room == mine && !o.knows(mine) {
+				s.moveTo(o, nil, " left")
+				s.roomReply(o, false, "The host started Drive By. Update the game to play it.")
+			}
+		}
+		for _, o := range s.players {
 			if o.room == mine {
 				s.tellRoom(o)
+			}
+		}
+		if changed {
+			for _, o := range s.players {
+				if o.room == mine {
+					s.startDrive(o, now)
+				}
 			}
 		}
 		s.roomReply(p, true, "Your server is open. Anyone can find it in the server list.")
@@ -356,6 +420,8 @@ func (s *Server) handleRoom(p *Player, r *R, now time.Time) {
 		switch {
 		case to == nil:
 			s.roomReply(p, false, "That server has closed.")
+		case !p.knows(to):
+			s.roomReply(p, false, "Update the game to play Drive By.")
 		case to == p.room:
 			s.roomReply(p, true, "You are already there.")
 		case to.banned[key(p.name)] && !p.op, s.social != nil && s.social.blocked(key(p.name), to.host):

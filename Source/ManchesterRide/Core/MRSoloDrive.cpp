@@ -23,12 +23,12 @@ MRSim::EPlayMode AMRPlayerController::GetPlayMode() const
 {
 	using MRSim::EPlayMode;
 	if (HeroMatch) return EPlayMode::Heroes; // alone, or on a player server in that mode
-	if (!IsOfflineSession()) return EPlayMode::Online;
+	if (!IsOfflineSession()) return bDuel?EPlayMode::DriveByOnline:EPlayMode::Online;
 	return bActivityActive?EPlayMode::TimedRoute:bSoloDrive?EPlayMode::DriveBy:EPlayMode::FreeRoam;
 }
 
 bool AMRPlayerController::CanPlaySolo() const { return GetRules().Trainer; }
-bool AMRPlayerController::IsSoloDrive() const { return GetRules().Combat; }
+bool AMRPlayerController::HasDriveGuns() const { return GetRules().Combat; }
 
 bool AMRPlayerController::TrafficHidden() const
 {
@@ -46,35 +46,38 @@ void AMRPlayerController::SetSoloDrive(bool Enable)
 	SetDriveSlow(false);
 	DriveAssist={}; bDriveAssisted=false;
 	if (auto* V=GetVehicle()) V->ClearPulse();
-	if (Next)
-	{
-		DriveSave=Cast<UMRDriveBySave>(UGameplayStatics::LoadGameFromSlot(UMRDriveBySave::SlotName,0));
-		if (!DriveSave) DriveSave=NewObject<UMRDriveBySave>(this);
-		DriveTool=FMath::Clamp(DriveSave->Tool,0,MRDrive::ToolCount);
-		FActorSpawnParameters Spawn;
-		Spawn.ObjectFlags|=RF_Transient;
-		Arena=GetWorld()->SpawnActor<AMRDriveByArena>(Spawn);
-		if (Arena)
-		{
-			DriveSave->GunParts.SetNumZeroed(MRDrive::ToolCount);
-			for (int32 I=0;I<MRDrive::ToolCount;++I) Arena->Sim.Mods[I]=DriveSave->GunParts[I]&=63;
-			if (DriveTool<MRDrive::ToolCount && !Arena->Sim.Unlocked(DriveTool,DriveSave->Career)) DriveTool=0;
-		}
-	}
-	else
-	{
-		if (Arena) { Arena->Destroy(); AMRFighter::ClearCivilians(GetWorld()); }
-		Arena=nullptr;
-		DriveSave=nullptr;
-	}
+	if (Next) TakeOutGuns(); else PutAwayGuns();
 	ApplyInputContexts();
 }
 
-// The six guns that are unlocked, then the NPC gun.
+void AMRPlayerController::TakeOutGuns()
+{
+	DriveSave=Cast<UMRDriveBySave>(UGameplayStatics::LoadGameFromSlot(UMRDriveBySave::SlotName,0));
+	if (!DriveSave) DriveSave=NewObject<UMRDriveBySave>(this);
+	DriveTool=FMath::Clamp(DriveSave->Tool,0,MRDrive::ToolCount);
+	FActorSpawnParameters Spawn;
+	Spawn.ObjectFlags|=RF_Transient;
+	Arena=GetWorld()->SpawnActor<AMRDriveByArena>(Spawn);
+	if (Arena)
+	{
+		DriveSave->GunParts.SetNumZeroed(MRDrive::ToolCount);
+		for (int32 I=0;I<MRDrive::ToolCount;++I) Arena->Sim.Mods[I]=DriveSave->GunParts[I]&=63;
+		if (DriveTool<MRDrive::ToolCount && !Arena->Sim.Unlocked(DriveTool,DriveSave->Career)) DriveTool=0;
+	}
+}
+
+void AMRPlayerController::PutAwayGuns()
+{
+	if (Arena) { Arena->Destroy(); AMRFighter::ClearCivilians(GetWorld()); }
+	Arena=nullptr;
+	DriveSave=nullptr;
+}
+
+// The six guns that are unlocked, then the NPC gun when playing alone.
 void AMRPlayerController::StepDriveTool(int32 Dir)
 {
 	if (!Arena || !DriveSave) return;
-	constexpr int32 Slots=MRDrive::ToolCount+1;
+	const int32 Slots=DriveSlots();
 	for (int32 N=1;N<=Slots;++N)
 	{
 		const int32 I=((DriveTool+Dir*N)%Slots+Slots)%Slots;
@@ -136,19 +139,7 @@ void AMRPlayerController::TickSoloDrive(float Dt)
 	bRunBanked=false;
 
 	bSelector=Held(C->DriveWheel) || Demo>=22;
-	if (bSelector)
-	{
-		const FVector2D Mouse=Input->GetActionValue(C->Look).Get<FVector2D>(), Pad=Input->GetActionValue(C->LookPad).Get<FVector2D>();
-		ToolCursor+=Mouse*.045;
-		if (ToolCursor.Size()>1) ToolCursor.Normalize();
-		if (Pad.Size()>.35) ToolCursor=Pad;
-		if (ToolCursor.Size()>.35)
-		{
-			const int32 Pick=(FMath::RoundToInt(FMath::Atan2(ToolCursor.X,ToolCursor.Y)*(MRDrive::ToolCount+1)/(2*PI))+MRDrive::ToolCount+1)%(MRDrive::ToolCount+1);
-			if (Pick==MRDrive::ToolCount || Run.Unlocked(Pick,DriveSave->Career)) DriveTool=Pick;
-		}
-	}
-	else ToolCursor=FVector2D::ZeroVector;
+	TurnGunWheel();
 
 	const bool Slow=DriveSave->bSlowFocus && TuneTime==1 && Run.Focusing(Held(C->DriveFocus) || bSelector);
 	SetDriveSlow(Slow);
@@ -184,4 +175,23 @@ void AMRPlayerController::TickSoloDrive(float Dt)
 		Hits+=AMRFighter::Strike(GetWorld(),Shot);
 	}
 	if (Hits>0) DriveHitFlash=FPlatformTime::Seconds()+.15;
+}
+
+void AMRPlayerController::TurnGunWheel()
+{
+	const auto* Input=Cast<UEnhancedPlayerInput>(PlayerInput);
+	const auto* C=UMRInputConfig::Get();
+	if (bSelector && Input && Arena && DriveSave)
+	{
+		const FVector2D Mouse=Input->GetActionValue(C->Look).Get<FVector2D>(), Pad=Input->GetActionValue(C->LookPad).Get<FVector2D>();
+		ToolCursor+=Mouse*.045;
+		if (ToolCursor.Size()>1) ToolCursor.Normalize();
+		if (Pad.Size()>.35) ToolCursor=Pad;
+		if (ToolCursor.Size()>.35)
+		{
+			const int32 Slots=DriveSlots(), Pick=(FMath::RoundToInt(FMath::Atan2(ToolCursor.X,ToolCursor.Y)*Slots/(2*PI))+Slots)%Slots;
+			if (Pick==MRDrive::ToolCount || Arena->Sim.Unlocked(Pick,DriveSave->Career)) DriveTool=Pick;
+		}
+	}
+	else ToolCursor=FVector2D::ZeroVector;
 }

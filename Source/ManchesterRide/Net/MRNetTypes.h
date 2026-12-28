@@ -75,6 +75,23 @@ struct FMRFightEvent
 	FRotator Aim = FRotator::ZeroRotator;
 };
 
+/** How a rider is doing in Drive By on a server (Server/drive.go). */
+struct FMRDriveRider
+{
+	float Shield = 100.f;
+	bool bDown = false;
+	int32 Beaten = 0, Falls = 0;
+};
+
+struct FMRDriveEvent
+{
+	enum class EKind : uint8 { Shot, Fell, NewMatch } Kind = EKind::Shot;
+	uint16 Who = 0, By = 0;
+	uint8 Tool = 0, Parts = 0;
+	FRotator Aim = FRotator::ZeroRotator;
+	TArray<uint16> Hits;
+};
+
 /** Last client-reported values the server keeps per rider for validation. */
 struct FMRServerMoveCheck
 {

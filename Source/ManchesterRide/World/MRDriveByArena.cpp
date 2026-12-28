@@ -11,7 +11,7 @@ namespace
 	const FSoftObjectPath SpherePath(TEXT("/Engine/BasicShapes/Sphere.Sphere"));
 	const FSoftObjectPath CubePath(TEXT("/Engine/BasicShapes/Cube.Cube"));
 	const FSoftObjectPath PaintPath(TEXT("/Game/MR/Materials/M_MRCity.M_MRCity"));
-	enum { Dark, Scout, Guard, Hunter, Orb, White, BatchCount };
+	enum { DroneDark, Scout, Guard, Hunter, Orb, White, BatchCount };
 
 	MRDrive::FVec Metres(const FVector& V) { return {V.X*.01,V.Y*.01,V.Z*.01}; }
 	FVector Cm(const MRDrive::FVec& V) { return FVector(V.X,V.Y,V.Z)*100; }
@@ -106,7 +106,7 @@ void AMRDriveByArena::BuildBatches()
 	{
 		auto* C=NewObject<UInstancedStaticMeshComponent>(this);
 		C->SetMobility(EComponentMobility::Movable);
-		C->SetStaticMesh(I==Dark || I==White?Cube:Sphere);
+		C->SetStaticMesh(I==DroneDark || I==White?Cube:Sphere);
 		C->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 		C->SetCanEverAffectNavigation(false);
 		C->SetCastShadow(I<Orb);
@@ -156,7 +156,7 @@ void AMRDriveByArena::Step(float Dt,const FVector& Rider,const FVector& Velocity
 	Clock+=Dt;
 	Sim.Tick(Dt,Metres(Rider),{Velocity.X,Velocity.Y,Velocity.Z},bFocus);
 	if(Sim.Wave>HeardWave) { HeardWave=Sim.Wave; Sound->Cue(UMRDriveBySound::Wave); }
-	if(Sim.Shield<HeardShield-1) { Sound->Cue(UMRDriveBySound::Hurt); Burst(Rider+FVector(0,0,90),Orb,8); }
+	if(Sim.Shield<HeardShield-1) { Sound->Cue(UMRDriveBySound::Hurt); Burst(Rider+FVector(0,0,90),Orb,Sim.Duel?2:8); }
 	HeardShield=Sim.Shield;
 	for(FBit& B:Bits) { B.Life-=Dt; B.Vel.Z-=500*Dt; B.Pos+=B.Vel*Dt; }
 	Bits.RemoveAllSwap([](const FBit& B){return B.Life<=0;});
@@ -178,9 +178,9 @@ void AMRDriveByArena::Draw()
 		for(int32 A=0;A<4;++A)
 		{
 			const FQuat Arm=Q*FRotator(0,45+90*A,0).Quaternion();
-			Frames[Dark].Emplace(Arm,At+Arm.RotateVector(FVector(38,0,2)*Size),FVector(.62,.06,.05)*Size);
+			Frames[DroneDark].Emplace(Arm,At+Arm.RotateVector(FVector(38,0,2)*Size),FVector(.62,.06,.05)*Size);
 			const FQuat Spin=Q*FRotator(0,Clock*(D.Slowed>0?300:1500)+A*50,0).Quaternion();
-			Frames[Dark].Emplace(Spin,At+Arm.RotateVector(FVector(68,0,9)*Size),FVector(.46,.05,.015)*Size);
+			Frames[DroneDark].Emplace(Spin,At+Arm.RotateVector(FVector(68,0,9)*Size),FVector(.46,.05,.015)*Size);
 		}
 	}
 	for(const auto& O:Sim.Orbs) Frames[Orb].Emplace(FQuat::Identity,Cm(O.Pos),FVector(.38+.06*FMath::Sin(Clock*20)));

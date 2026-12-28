@@ -43,6 +43,25 @@ void UMRServerClient::JoinRoom(uint32 Id, const FString& Password)
 	Link->SendReliable(W.B);
 }
 
+void UMRServerClient::PlayOnline(uint8 Mode)
+{
+	if (IsOnline() && Room.Id && Room.Mode == Mode) return; // already playing it
+	if (LacksRooms()) { Notices.Add(TEXT("The server needs an update before you can play this online.")); return; }
+	if (!IsOnline() && !IsBusy() && HasSavedLogin()) Connect(EMRLoginMode::Saved, FString(), FString());
+	WantedMode = Mode; // kept while you log in
+	RoomsAsked = 0.; // look again, the list may be old
+	AskForRooms();
+}
+
+void UMRServerClient::FindWantedPlace()
+{
+	if (!WantedMode) return;
+	const uint8 Mode = WantedMode;
+	WantedMode = 0;
+	for (const FMRRoom& R : Rooms) if (R.bOwn && R.Mode == Mode) { JoinRoom(R.Id, FString()); return; }
+	Notices.Add(TEXT("This server has no place for that yet. Find or host one in the server browser."));
+}
+
 void UMRServerClient::LeaveRoom()
 {
 	if (!HasRooms()) return;
@@ -78,6 +97,7 @@ void UMRServerClient::ForgetRooms()
 	Room = FMRRoom();
 	bRoomsReady = bJustMoved = false;
 	RoomsAsked = 0.;
+	ForgetDrive();
 	FightEvents.Reset();
 	FightScore[0] = FightScore[1] = 0;
 }
@@ -108,10 +128,10 @@ void UMRServerClient::HandleRoom(FReader& R)
 			E.Id = R.U32(); E.Name = MRRoomText::In(R.Str()); E.Host = MRRoomText::In(R.Str());
 			E.Riders = R.U16(); E.Max = R.U16(); E.Mode = R.U8();
 			const uint8 About = R.U8();
-			E.bLocked = (About & 1) != 0; E.bMine = (About & 2) != 0;
+			E.bLocked = (About & 1) != 0; E.bMine = (About & 2) != 0; E.bOwn = (About & 4) != 0;
 			if (!R.bBad) IncomingRooms.Add(MoveTemp(E));
 		}
-		if ((Flags & 2) && !R.bBad) { Rooms = MoveTemp(IncomingRooms); IncomingRooms.Reset(); }
+		if ((Flags & 2) && !R.bBad) { Rooms = MoveTemp(IncomingRooms); IncomingRooms.Reset(); FindWantedPlace(); }
 		break;
 	}
 	case RoomHere:
@@ -125,6 +145,7 @@ void UMRServerClient::HandleRoom(FReader& R)
 			bJustMoved = true;
 			FightEvents.Reset();
 			FightScore[0] = FightScore[1] = 0;
+			ForgetDrive();
 			for (auto& P : Riders) P.Value.HeroId = -1;
 		}
 		if (bMoved)
@@ -148,6 +169,7 @@ void UMRServerClient::HandleRoom(FReader& R)
 			WantedRoom.Reset();
 			HostRoom(W.Name, W.Password, W.Most, W.Mode);
 		}
+		else if (WantedMode) AskForRooms();
 		break;
 	}
 	case RoomAnswer:

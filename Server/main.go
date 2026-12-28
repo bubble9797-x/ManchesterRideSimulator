@@ -107,6 +107,7 @@ func main() {
 			Warn("updates/%s: %v", filepath.Base(path), err)
 		}
 	}
+	s.openOwnRooms()
 	Info("Done! Type \"help\" for commands.")
 
 	sig := make(chan os.Signal, 2)

@@ -7,7 +7,7 @@
  */
 namespace MRSim
 {
-	enum class EPlayMode { FreeRoam, TimedRoute, DriveBy, Online, Heroes };
+	enum class EPlayMode { FreeRoam, TimedRoute, DriveBy, Online, Heroes, DriveByOnline };
 
 	struct FPlayRules
 	{
@@ -29,6 +29,7 @@ namespace MRSim
 		{
 		case EPlayMode::FreeRoam:   return { false, true,  true,  true,  true,  true,  true,  true };
 		case EPlayMode::DriveBy:    return { true,  true,  false, false, false, false, false, true, false, true };
+		case EPlayMode::DriveByOnline: return { true, false, false, false, false, false, false, false }; // the same guns against other riders
 		case EPlayMode::Heroes:     return { false, false, false, false, false, false, false, false, true, true };
 		case EPlayMode::TimedRoute: return { false, false, false, false, true,  true,  true,  false };
 		case EPlayMode::Online:     break;

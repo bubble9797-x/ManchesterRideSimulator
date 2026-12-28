@@ -6,9 +6,9 @@ import (
 	"time"
 )
 
-// Heroes & Villains between riders, only on player servers opened in that mode. Each game moves its own fighter
+// Heroes & Villains between riders, only on servers opened in that mode. Each game moves its own fighter
 // and decides when it falls; this keeps the score and refuses hits that are too big, too many or too far away.
-// Drive By is not part of this: it has no messages here and stays on the player's own PC.
+// Drive By is another game type with its own rules, in drive.go; its messages are numbered from 16.
 
 const (
 	fightHeroes  = 10 // cast size; the first five are heroes, the rest villains (Sim/Heroes.h)
@@ -156,6 +156,10 @@ func finitePose(b []byte) bool {
 }
 
 func (s *Server) handleFight(p *Player, r *R, now time.Time) {
+	if p.room.driveBy() {
+		s.handleDrive(p, r, now)
+		return
+	}
 	if p.room == nil || p.room.mode != 1 {
 		return
 	}

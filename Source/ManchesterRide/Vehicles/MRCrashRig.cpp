@@ -33,6 +33,13 @@ void AMRRideVehicle::SelfDestruct()
 	UE_LOG(LogManchesterRide, Display, TEXT("Self-destruct"));
 }
 
+void AMRRideVehicle::KnockOff()
+{
+	if (!IsLocallyControlled() || bBlown || bRagdoll || Sim.bCrashed) return;
+	Sim.bCrashed = true;
+	CrashRespawnTimer = 0.f;
+}
+
 void AMRRideVehicle::BlowRiderApart(const FVector& From)
 {
 	Rig.Push(From, 900.f);

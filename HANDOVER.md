@@ -2,6 +2,12 @@
 
 Updated 28 December 2026. Branch `ride/menus-friends`, draft pull request 3.
 
+## Build 18 is being prepared
+
+Drive By between riders. Version 18 / 0.18.0, relay 1.5.0, not released. The rules are in `Server/drive.go`, the game's side in
+`Core/MRDriveOnline.cpp` and `Net/MRDuels.cpp`. Swap the relay before offering the installer: Build 17 works with relay 1.5.0
+and is not shown Drive By servers. The relay adds `game-modes` to `server.properties`; false closes its own two places.
+
 ## Build 17 is live on Windows
 
 Released 28 December 2026 at 10:23 with the owner's approval. Use Build 18 or later for any changed installer.
@@ -101,4 +107,4 @@ change or delete a published checksum.
 
 ## Rules that still apply
 
-Drive By stays offline. Do not weaken tests, merge to main, publish, or touch production without the owner's approval.
+Guns only work in solo Drive By and on Drive By servers, never in free roam. Do not weaken tests, merge to main, publish, or touch production without the owner's approval.

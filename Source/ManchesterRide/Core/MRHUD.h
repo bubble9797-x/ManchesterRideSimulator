@@ -43,6 +43,7 @@ private:
 	bool DrawRecovery(AMRPlayerController* PC, AMRRideVehicle* V);
 	double RunEndedAt = -1.;
 	void DrawNameTags(AMRRideVehicle* Self);
+	void DrawDuel(AMRPlayerController* PC);
 	void DrawMinimap(AMRRideVehicle* Self);
 	void DrawFullMap(AMRPlayerController* PC);
 	/** The county map in part of the screen. Lines may run past the edge, so draw the surround afterwards. */

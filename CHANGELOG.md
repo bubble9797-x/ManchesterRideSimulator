@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.18.0, Build 18 (not released)
+
+- Drive By with other riders: a game type of its own on the Manchester server, apart from free roam. Everyone stays on the bike and plays for themselves, first to ten. Needs relay 1.5.0.
+- The server always has a place open for Drive By and one for Heroes & Villains, so neither needs a host. Riders can also host Drive By on their own server, with a password.
+- Every gun is open to everyone online, and the parts from the gun bench work there. The server checks aim, range, rate and charge of each shot, keeps the shields and counts the score.
+- Solo Drive By is unchanged. The trainer, slow motion and the NPC gun stay out of matches between riders.
+
 ## 0.17.0, Build 17 (28 December 2026)
 
 - New MR// logo in the game, splash screen, icons and installer.

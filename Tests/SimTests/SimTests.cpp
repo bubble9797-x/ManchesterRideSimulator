@@ -711,19 +711,23 @@ static void TestPlayModes()
 {
 	using namespace MRSim;
 	int Combat=0;
-	for (const EPlayMode M : { EPlayMode::FreeRoam, EPlayMode::TimedRoute, EPlayMode::DriveBy, EPlayMode::Online, EPlayMode::Heroes })
+	for (const EPlayMode M : { EPlayMode::FreeRoam, EPlayMode::TimedRoute, EPlayMode::DriveBy, EPlayMode::Online, EPlayMode::Heroes, EPlayMode::DriveByOnline })
 	{
 		const FPlayRules R=RulesFor(M);
+		const bool Guns=M==EPlayMode::DriveBy || M==EPlayMode::DriveByOnline;
 		CHECK(R.Powers==(M==EPlayMode::Heroes), "powers in mode %d", int(M));
 		CHECK(R.Crowd==(M==EPlayMode::Heroes || M==EPlayMode::DriveBy), "NPC gun in mode %d", int(M));
 		CHECK(!R.Crowd || !R.Dismount, "getting off in mode %d", int(M));
 		CHECK(!R.Powers || (!R.Records && !R.Condition && !R.Trainer), "powers must not touch riding progress");
 		Combat+=R.Combat;
-		CHECK(R.Combat==(M==EPlayMode::DriveBy), "combat in mode %d", int(M));
+		CHECK(R.Combat==Guns, "combat in mode %d", int(M));
+		CHECK(!Guns || !R.Dismount, "getting off in Drive By");
 		CHECK(!R.Combat || !R.Records, "combat must not write riding records");
 	}
 	const FPlayRules Online=RulesFor(EPlayMode::Online), Timed=RulesFor(EPlayMode::TimedRoute);
-	CHECK(Combat==1, "combat modes %d", Combat);
+	CHECK(Combat==2, "combat modes %d", Combat);
+	const FPlayRules Duel=RulesFor(EPlayMode::DriveByOnline);
+	CHECK(!Duel.Trainer && !Duel.Travel && !Duel.FreeCamera && !Duel.Crowd && !Duel.Condition, "Drive By against riders allows solo systems");
 	CHECK(!Online.Trainer && !Online.Travel && !Online.FreeCamera && !Online.Condition, "online allows solo systems");
 	CHECK(!Timed.Trainer && !Timed.Travel && !Timed.FreeCamera, "timed route allows shortcuts");
 }

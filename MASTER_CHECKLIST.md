@@ -95,7 +95,8 @@ feature looks good on every machine. "Verified" never means tested by a second p
 - [V] Pooling, distant level of detail, distance-based updates: phone (pool limits)
 
 ## 2. Drive By
-The mode is fictional: energy tools against drones. No people are targets and no real weapons appear.
+The mode is fictional: energy guns that drain a shield. Alone it is against drones, online against other riders. The owner
+asked for the online part on 28 December 2026, which replaces the earlier "strictly single-player" rule.
 
 - [V] Exclusive to its own mode: sim (rules table), phone (5 isolation checks), relay
 - [V] Six tool classes with separate range, spread, cost and effect: sim
@@ -110,7 +111,9 @@ The mode is fictional: energy tools against drones. No people are targets and no
 - [V] Separate input, HUD, tools, trainer rows, progress and save: phone
 - [V] Everything disabled at once on leaving: phone
 - [V] Assets loaded only while the mode is on: spawned and destroyed with the mode; phone checks the actor, memory use not measured
-- [V] Strictly single-player: compile-time and runtime guard; relay ignores old combat packets (go)
+- [V] Between riders, only in Drive By servers and never in free roam: three clients (13, full match 16), go. Old combat packets are still ignored
+- [~] Online feel at speed and over a real internet connection: checked on one PC only
+- [V] No trainer, slow motion, NPC gun or getting off the bike online: sim, three clients
 
 ## 3. Condition, recovery and damage
 

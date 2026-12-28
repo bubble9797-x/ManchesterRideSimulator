@@ -42,7 +42,7 @@ These appear in Settings → Controls only while Drive By is on:
 | Tool wheel (hold) | D-pad → | Middle mouse; scroll to step |
 | Slow motion (hold) | D-pad ↓ | V |
 
-Riding buttons that share a key come back as soon as you leave the mode.
+Riding buttons that share a key come back as soon as you leave the mode. Slow motion is for solo Drive By only.
 
 Menus: D-pad / arrows / WASD to move, A / Enter / Space to confirm, B / Esc / Backspace to go back.
 

@@ -15,7 +15,7 @@ namespace
 {
 	constexpr int32 MostBits = 700, MostStains = 220, MostBeams = 40;
 	struct FEffectLook { FLinearColor Colour; float Rough, Shine, Gravity, Drag; };
-	const FEffectLook Looks[AMREffects::KindCount] = {
+	const FEffectLook EffectLooks[AMREffects::KindCount] = {
 		{ { .30f, .004f, .006f }, .12f, 0.f, 980.f, .1f },   // blood
 		{ { .24f, .02f, .022f }, .25f, 0.f, 980.f, .1f },    // flesh
 		{ { 1.f, .30f, .03f }, .9f, 9.f, -260.f, 2.6f },     // fire
@@ -132,9 +132,9 @@ void AMREffects::BeginPlay()
 		C->RegisterComponent();
 		if (auto* M = Paint ? C->CreateDynamicMaterialInstance(0, Paint) : nullptr)
 		{
-			M->SetVectorParameterValue(TEXT("Color"), Looks[K].Colour);
-			M->SetScalarParameterValue(TEXT("Roughness"), Looks[K].Rough);
-			M->SetScalarParameterValue(TEXT("Emissive"), Looks[K].Shine);
+			M->SetVectorParameterValue(TEXT("Color"), EffectLooks[K].Colour);
+			M->SetScalarParameterValue(TEXT("Roughness"), EffectLooks[K].Rough);
+			M->SetScalarParameterValue(TEXT("Emissive"), EffectLooks[K].Shine);
 		}
 		Batches.Add(C);
 	}
@@ -222,7 +222,7 @@ void AMREffects::Tick(float DeltaSeconds)
 	for (int32 I = Bits.Num() - 1; I >= 0; --I)
 	{
 		FBit& B = Bits[I];
-		const FEffectLook& Look = Looks[B.Kind];
+		const FEffectLook& Look = EffectLooks[B.Kind];
 		B.Life -= Dt;
 		B.Vel.Z -= Look.Gravity * Dt;
 		B.Vel *= FMath::Exp(-Look.Drag * Dt);

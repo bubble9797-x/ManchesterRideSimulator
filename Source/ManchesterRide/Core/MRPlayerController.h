@@ -44,6 +44,7 @@ enum class EMRMenuScreen : uint8
 	GunBench,       // parts for the Drive By guns
 	MyGarage,       // what stands in the garage on Faraday Street
 	HostRoom, RoomPassword, // player servers
+	DriveBy,        // Drive By: with other riders or alone
 };
 
 /** One row in the canvas menu (drawn by AMRHUD). Left/Right adjust, Confirm activates. */
@@ -111,7 +112,8 @@ public:
 	MRSim::FPlayRules GetRules() const { return MRSim::RulesFor(GetPlayMode()); }
 	bool CanPlaySolo() const;
 	bool TrafficHidden() const;
-	bool IsSoloDrive() const;
+	/** Drive By, alone or on a server. */
+	bool HasDriveGuns() const;
 	bool IsMenuOpen() const { return Screen != EMRMenuScreen::None; }
 	const TArray<FMRMenuItem>& GetMenuItems() const { return Items; }
 	int32 GetMenuSelection() const { return Selected; }
@@ -260,6 +262,8 @@ private:
 	}
 	bool IsOfflineSession() const;
 	bool TryRoadTravel(FVector2D Point, bool bMapMarker);
+	/** Puts the rider on a clear road near a point. */
+	bool ArriveNear(FVector2D Point, bool bMapMarker);
 	void CheckOfflineSystems();
 	void CheckLocalRelay();
 	void CheckCityTraffic();
@@ -314,6 +318,23 @@ private:
 	void BankDriveRun();
 	void SetDriveSlow(bool Slow);
 	void StepDriveTool(int32 Dir);
+	void TakeOutGuns();
+	void PutAwayGuns();
+	void TurnGunWheel();
+	int32 DriveSlots() const { return MRDrive::ToolCount + (GetRules().Crowd ? 1 : 0); }
+	// Drive By with other riders (MRDriveOnline.cpp). The server owns shields and score.
+	void SetDuel(bool bOn);
+	void TickDuel(float Dt);
+	void GoToDuel();
+	void DuelShot(const FRotator& View);
+	void PlayOnline(uint8 Mode);
+	void BuildDriveMenu();
+	void CheckDuels();
+	bool bDuel=false, bDuelFallen=false;
+	double DuelSlowUntil=0, DuelAway=0;
+	FString DuelBy; // who beat you last
+	struct FDuelNews { FString Text; double At; bool bMine; };
+	TArray<FDuelNews> DuelNews;
 	float NpcWait=0;
 	// Heroes & Villains (MRHeroMode.cpp). HeroMatch exists only while the mode is on.
 	bool SetHeroes(int32 HeroId); // -1 leaves the mode

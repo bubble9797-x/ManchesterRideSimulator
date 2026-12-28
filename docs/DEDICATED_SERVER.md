@@ -83,8 +83,8 @@ accounts on this relay and have nothing to do with the named riders list of a ho
 Relay 1.4.0 and game build 17 or later. A signed-in rider opens a server from **Multiplayer, Host a server**. It is a separate
 group on this relay, so the host needs no port, tunnel or other program.
 
-- The host picks a name, an optional password, the most riders and the game: free ride or Heroes & Villains. It appears under
-  Player servers in everyone's server browser.
+- The host picks a name, an optional password, the most riders and the game: free roam, Heroes & Villains or Drive By. It appears under
+  Servers in everyone's server browser.
 - Riders only see, hear and chat with their own group. The host can remove riders, who cannot come back, and can close the server.
 - Player servers live in memory. One closes when its host closes it or after it has been empty for five minutes. It stays open
   if the host leaves while others are riding. `Server/rooms.go` decides everything.
@@ -92,9 +92,27 @@ group on this relay, so the host needs no port, tunnel or other program.
   keeps the score and refuses hits that are too big, too many or too far away. The NPC gun is off there.
 - Relay 1.3.0 answers that it has no player servers. Friends and free ride still work with it.
 
-## Drive By and rider limits
+## Game types with their own place
 
-Drive By is solo only. The relay ignores the old Drive By messages from build 7 and 8 games and keeps their record layout so
+Relay 1.5.0. The server keeps one place open for Heroes & Villains and one for Drive By, listed first in the browser and reached
+with **Play online** in each mode's menu. They have no host or password, never close and do not count towards
+`player-servers-max`. `game-modes=false` in server.properties leaves them out at the next start.
+
+## Drive By between riders
+
+Relay 1.5.0 and game build 18 or later, only on a Drive By server. Free roam servers and the main server never accept a shot.
+
+- Everyone stays on their bike and plays for themselves. First to ten wins, then the next match starts in another part of town.
+- The game sends each shot with its aim and the riders it reached. `Server/drive.go` checks that the gun had cooled down and was
+  charged, that each rider was in range and in front of it, and takes the damage off their shield itself. It cannot see walls;
+  the shooter's game checks those.
+- An empty shield throws the rider off for five seconds. They come back elsewhere and cannot be hit for three seconds, or until they fire.
+- Every gun and part is open to everyone. The table in `Server/drive.go` must match `Sim/DriveBy.h`; a Go test compares them.
+- Builds below 18 are not shown these servers and cannot join them.
+
+## Older games and rider limits
+
+The relay ignores the old Drive By messages from build 7 and 8 games and keeps their record layout so
 those games can still log in and update.
 Set `max-players=0` in server.properties and use `reload` on a new relay to remove a previous
 configured limit. New servers default to zero. Positive values restore a limit.
@@ -123,4 +141,5 @@ With loopback UDP 19071 free, run `Tools\server\build_windows_server.bat`, then 
 
 `Tools\server\test_friends.ps1` builds a relay, starts three game clients on loopback and works through the menus: request, accept, ride-out,
 reconnect, block and unblock, with a stranger watching for leaks. `-Pictures <folder>` keeps screenshots.
-`-Check Rooms` tests player servers and `-Check Fights` tests Heroes & Villains between riders.
+`-Check Rooms` tests player servers and `-Check Fights` tests Heroes & Villains
+between riders. `-Check Duels` tests Drive By between riders; add `-Long` to play a whole match and start the next.

@@ -157,6 +157,8 @@ public:
 	/** Toggles low-speed on-foot mode; G by default. */
 	void ToggleOnFoot();
 	void SelfDestruct();
+	/** Thrown off by another rider's shot. Gets up like after any other crash. */
+	void KnockOff();
 	bool IsBlown() const { return bBlown; }
 #if WITH_DEV_AUTOMATION_TESTS
 	const FMRBodyRig& GetRig() const { return Rig; }

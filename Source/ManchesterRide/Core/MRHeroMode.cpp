@@ -343,7 +343,7 @@ void AMRPlayerController::CheckHeroes()
 		break;
 	case 132:
 		Check(People(true) + People(false) == 0, TEXT("leaving drive by clears them"));
-		Check(SetHeroes(0) && GetPlayMode() == MRSim::EPlayMode::Heroes && !CanPlaySolo() && !IsSoloDrive(), TEXT("heroes mode starts"));
+		Check(SetHeroes(0) && GetPlayMode() == MRSim::EPlayMode::Heroes && !CanPlaySolo() && !HasDriveGuns(), TEXT("heroes mode starts"));
 		Check(HeroMatch && HeroMatch->GetFighters().Num() == 6 && V->IsHidden() && V->IsGhost(), TEXT("six fighters, no bike"));
 		break;
 	case 165: Shot(TEXT("hero-start")); break;

@@ -63,6 +63,7 @@ struct FMRServerRider
 	int32 HeroId = -1; // who they fight as, on a Heroes & Villains server
 	FMRFightPose Fight;
 	bool bFightPose = false;
+	FMRDriveRider Drive;
 };
 
 /** How the server says you stand with another account. Values are part of the protocol. */
@@ -90,8 +91,8 @@ struct FMRRoom
 	uint32 Id = 0;
 	FString Name, Host;
 	int32 Riders = 0, Max = 0;
-	uint8 Mode = 0; // 0 free roam, 1 Heroes & Villains
-	bool bLocked = false, bMine = false;
+	uint8 Mode = 0; // 0 free roam, 1 Heroes & Villains, 2 Drive By
+	bool bLocked = false, bMine = false, bOwn = false; // bOwn: always open, hosted by the server itself
 };
 
 /**
@@ -182,6 +183,9 @@ public:
 	/** Opens your server, or changes it. Signs in first when that is still needed. */
 	void HostRoom(const FString& Name, const FString& Password, int32 Most, uint8 Mode);
 	void JoinRoom(uint32 Id, const FString& Password);
+	/** Goes to the server's own place for a game type, signing in first when that is still needed. */
+	void PlayOnline(uint8 Mode);
+	bool IsGoingOnline() const { return WantedMode != 0; }
 	void LeaveRoom();
 	void CloseRoom();
 	void KickFromRoom(const FString& Name);
@@ -200,6 +204,16 @@ public:
 	void SendFightPower(int32 Power, const FVector& At, const FRotator& Aim);
 	void SendFightHit(uint16 Target, float Damage, const FVector& Point, const FVector& Push);
 	void SendFightDown(uint16 By);
+
+	// Drive By with other riders (MRDuels.cpp)
+	bool InDriveBy() const { return HasRooms() && Room.Id && Room.Mode == 2; }
+	const FMRDriveRider& GetMyDrive() const { return MyDrive; }
+	int32 GetDrivePlace() const { return DrivePlace; }
+	bool IsDriveOver() const { return bDriveOver; }
+	/** Seconds a hit has slowed you for since the last call. */
+	float TakeDriveSlow() { const float T = DriveSlow; DriveSlow = 0.f; return T; }
+	TArray<FMRDriveEvent> TakeDriveEvents() { return MoveTemp(DriveEvents); }
+	void SendDriveShot(int32 Tool, int32 Parts, const FRotator& Aim, const TArray<uint16>& At);
 
 	// Update download
 	int64 GetUpdateReceived() const { return UpdReceivedBytes; }
@@ -224,6 +238,15 @@ private:
 	void HandleFight(MRNet::FReader& R);
 	TArray<FMRFightEvent> FightEvents;
 	int32 FightScore[2] = {};
+	void HandleDrive(MRNet::FReader& R);
+	void ForgetDrive();
+	void FindWantedPlace();
+	TArray<FMRDriveEvent> DriveEvents;
+	FMRDriveRider MyDrive;
+	int32 DrivePlace = 0;
+	bool bDriveOver = false;
+	float DriveSlow = 0.f;
+	uint8 WantedMode = 0;       // the game type you asked to play
 	void RestoreSky();
 	void SetRelation(const FString& Name, EMRRelation Relation, bool bOnline);
 	void UpdateRiders();

@@ -1,8 +1,10 @@
 # Friends and ride-outs with three real game clients on a throwaway loopback relay. Uses the menus themselves.
 # -Check Rooms runs player servers instead: Anna hosts, Ben joins, Cat stays on the main server.
 # -Check Fights runs Heroes & Villains between the three on a player server.
+# -Check Duels runs Drive By between Anna and Ben in the server's own place for it, with Cat in free roam.
+# -Check Duels -Long plays that match to the end and into the next one, about three minutes.
 # Anna and Ben become friends, ride out and fall out. Cat is a stranger who must learn nothing about it.
-param([ValidateRange(1024,65535)][int]$Port=19483,[string]$Pictures='',[ValidateSet('Friends','Rooms','Fights')][string]$Check='Friends')
+param([ValidateRange(1024,65535)][int]$Port=19483,[string]$Pictures='',[ValidateSet('Friends','Rooms','Fights','Duels')][string]$Check='Friends',[switch]$Long)
 $ErrorActionPreference='Stop'
 $root=(Resolve-Path "$PSScriptRoot\..\..").Path
 $ue=if($env:MR_UE_ROOT){$env:MR_UE_ROOT}else{'C:\Program Files\Epic Games\UE_5.5'}
@@ -34,7 +36,7 @@ try {
         # Only Ben draws, for the pictures. The others run the same menus without a screen.
         $screen=if($role -eq 'Ben'){@('-RenderOffscreen','-ForceRes','-windowed','-ResX=1920','-ResY=1080')}else{@('-nullrhi')}
         $options=@("`"$project`"",'-game','-NoMenu',"-MR${Check}Check=$role","-Server=127.0.0.1:$Port","`"-UserDir=$dir\$role`"","`"-abslog=$dir\$role.log`"",
-            '-nosound','-unattended','-nosplash','"-ExecCmds=t.MaxFPS 20"')+$screen
+            '-nosound','-unattended','-nosplash',$(if($Long){'-MRDuelsLong'}else{'-MRShort'}),'"-ExecCmds=t.MaxFPS 20"')+$screen
         $process=Start-Process -FilePath $editor -ArgumentList $options -PassThru -WindowStyle Hidden
         $null=$process.Handle
         $clients+=$process
@@ -56,5 +58,5 @@ if($Pictures){ New-Item -ItemType Directory -Force $Pictures | Out-Null; Get-Chi
 $saved=if(Test-Path "$data\friends.json"){Get-Content -Raw "$data\friends.json"}
 if($saved -match 'hash|salt|token|127\.0\.0\.1'){throw 'friends.json holds more than names'}
 if(Select-String -Path "$dir\*.log" -Quiet -Pattern 'Fatal error|Ensure condition failed'){throw "A client reported an engine failure. See $dir"}
-if(@($checks | Where-Object {$_ -match 'FAIL'}).Count -or $checks.Count -ne @{Friends=19;Rooms=16;Fights=14}[$Check]){throw "$Check checks incomplete or failed ($($checks.Count) reported). See $dir"}
+if(@($checks | Where-Object {$_ -match 'FAIL'}).Count -or $checks.Count -ne @{Friends=19;Rooms=16;Fights=14;Duels=$(if($Long){16}else{13})}[$Check]){throw "$Check checks incomplete or failed ($($checks.Count) reported). See $dir"}
 Write-Host "PASS $Check with three clients ($($checks.Count) checks)"

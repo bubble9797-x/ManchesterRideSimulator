@@ -44,7 +44,7 @@ const (
 	CSocial  = 0x10 // u8 action ...  friends and ride-outs, see social.go
 
 	CRoom  = 0x11 // u8 action ...  player servers, see rooms.go
-	CFight = 0x12 // u8 action ...  Heroes & Villains on a player server, see fights.go
+	CFight = 0x12 // u8 action ...  Heroes & Villains, see fights.go, and Drive By, see drive.go
 
 	// server -> client
 	SLoginResult = 0x81
@@ -65,7 +65,7 @@ const (
 	SSocial      = 0x91 // u8 kind ...  only sent to game build 15 and later, see social.go (0x90 is stunts.go)
 
 	SRoom  = 0x92 // u8 kind ...  only sent to game build 17 and later, see rooms.go
-	SFight = 0x93 // u8 kind ...  see fights.go
+	SFight = 0x93 // u8 kind ...  see fights.go and drive.go
 
 	StateSize = 35
 	ChunkSize = 1024
