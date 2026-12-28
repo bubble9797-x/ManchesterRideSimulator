@@ -515,6 +515,9 @@ void AMRPlayerController::PlayerTick(float DeltaTime)
 	else if (FParse::Param(FCommandLine::Get(),TEXT("MRCityCheck")) && FParse::Param(FCommandLine::Get(),TEXT("NoMenu")) &&
 		FString(FCommandLine::Get()).Contains(TEXT("-UserDir=")) && V && GetWorld()->GetTimeSeconds()>3.f)
 		CheckCityTraffic();
+	else if (FParse::Param(FCommandLine::Get(),TEXT("MRGarageCheck")) && FParse::Param(FCommandLine::Get(),TEXT("NoMenu")) &&
+		FString(FCommandLine::Get()).Contains(TEXT("-UserDir=")) && V && GetWorld()->GetTimeSeconds()>3.f)
+		CheckGarage();
 	else if (FParse::Param(FCommandLine::Get(),TEXT("MRHeroCheck")) && FParse::Param(FCommandLine::Get(),TEXT("NoMenu")) &&
 		FString(FCommandLine::Get()).Contains(TEXT("-UserDir=")) && V && GetWorld()->GetTimeSeconds()>3.f)
 		CheckHeroes();
@@ -612,6 +615,7 @@ void AMRPlayerController::UpdateRidingInput(float DeltaTime)
 	UEnhancedPlayerInput* EIn = Cast<UEnhancedPlayerInput>(PlayerInput);
 	const UMRSaveGame* P = GetProfile();
 	if (!V || !EIn || !P) return;
+	if (bAutopilot) return;
 	if (HeroMatch) { V->SetRiderInput(MRSim::FRiderInput()); bWheelVisible=false; return; } // somebody else is walking
 
 	MRSim::FRiderInput In;
@@ -771,7 +775,7 @@ void AMRPlayerController::SelfDestruct()
 void AMRPlayerController::OnDismount(const FInputActionValue&)
 {
 	AMRRideVehicle* V = GetVehicle();
-	if (!V) return;
+	if (!V || UseGarage()) return;
 	const FString Problem = GetRules().Dismount ? V->FootProblem() : FString(TEXT("You stay on the bike in this mode"));
 	if (!Problem.IsEmpty()) { LocalNotice(Problem); return; }
 	V->ToggleOnFoot();

@@ -42,6 +42,7 @@ enum class EMRMenuScreen : uint8
 	Workshop,       // performance parts and conversion kits
 	Heroes,         // Heroes & Villains: choose who to be
 	GunBench,       // parts for the Drive By guns
+	MyGarage,       // what stands in the garage on Faraday Street
 };
 
 /** One row in the canvas menu (drawn by AMRHUD). Left/Right adjust, Confirm activates. */
@@ -320,6 +321,14 @@ private:
 	int32 HeroHits() const;
 	bool ShootNpc(const FVector& Eye,const FVector& Way,const FVector& Muzzle,float Least);
 	void CheckHeroes();
+	// Your garage (MRMyGarage.cpp).
+	bool UseGarage();
+	void TakeFromBay(int32 Bay);
+	void BuildMyGarage();
+	void CheckGarage();
+	bool bAutopilot=false; // scripted checks steer
+	/** What the get-off key would do here, if anything. */
+	FString GarageOffer() const;
 	UPROPERTY(Transient) TObjectPtr<class AMRHeroMatch> HeroMatch;
 	FRotator HeroLook=FRotator::ZeroRotator;
 	float HeroOverAt=0;

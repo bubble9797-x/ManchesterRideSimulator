@@ -79,6 +79,8 @@ public:
 	UPROPERTY() FMRRiderLook RiderLook; // character editor (Main menu > Rider)
 	UPROPERTY() TMap<FName, FLinearColor> PaintPerVehicle; // remembers your colour for each vehicle
 	UPROPERTY() TMap<FName, int32> VehicleTune;            // workshop parts on each vehicle (MRSim::FTune::Code)
+	UPROPERTY() TArray<FName> GarageBays;                  // what stands in each bay of your garage (AMRGarage); None is empty
+	UPROPERTY() bool bGarageStocked = false;
 
 	// Riding assists & sensitivity
 	UPROPERTY() uint8 WheelieAssist = 0;   // MRSim::EWheelieAssist

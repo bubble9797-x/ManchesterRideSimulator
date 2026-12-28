@@ -86,7 +86,7 @@ bool AMRPlayerController::IsPreviewScreen(EMRMenuScreen S)
 	switch (S)
 	{
 	case EMRMenuScreen::Main: case EMRMenuScreen::Garage: case EMRMenuScreen::Rider: case EMRMenuScreen::Customise:
-	case EMRMenuScreen::Heroes: case EMRMenuScreen::GunBench:
+	case EMRMenuScreen::Heroes: case EMRMenuScreen::GunBench: case EMRMenuScreen::MyGarage:
 	case EMRMenuScreen::Designs: case EMRMenuScreen::Workshop: case EMRMenuScreen::Multiplayer: case EMRMenuScreen::Server: case EMRMenuScreen::ServerLogin:
 	case EMRMenuScreen::ServerRegister: case EMRMenuScreen::Voice: case EMRMenuScreen::More: case EMRMenuScreen::Condition:
 	case EMRMenuScreen::Host: case EMRMenuScreen::Join: case EMRMenuScreen::Browser: case EMRMenuScreen::Mods:
@@ -692,6 +692,7 @@ void AMRPlayerController::RebuildMenu()
 		Open(TEXT("wrench"), TEXT("Workshop"), EMRMenuScreen::Workshop, TEXT("Speed, jumps, grip, brakes and electric conversion kits for the vehicle you are riding."));
 		Open(TEXT("layers"), TEXT("Saved designs"), EMRMenuScreen::Designs);
 		Open(TEXT("helmet"), TEXT("Edit rider"), EMRMenuScreen::Rider);
+		Open(TEXT("home"), TEXT("My garage"), EMRMenuScreen::MyGarage, TEXT("Your own building on Faraday Street: what stands in it, and the way there."));
 		Info(FString::Printf(TEXT("%s  /  %.0f kg with rider  /  limited to %.0f mph"), *VI.Powertrain.ToString(), VI.MassKg, VI.GovernedTopSpeedMph)).bRule = true;
 		Info(VI.Description.ToString());
 		break;
@@ -714,6 +715,8 @@ void AMRPlayerController::RebuildMenu()
 		Hint(EKeys::Invalid, EKeys::Gamepad_RightX, TEXT("Drag to rotate"), nullptr, TEXT("mouse"));
 		break;
 	}
+
+	case EMRMenuScreen::MyGarage: BuildMyGarage(); break;
 
 	case EMRMenuScreen::Heroes:
 	{

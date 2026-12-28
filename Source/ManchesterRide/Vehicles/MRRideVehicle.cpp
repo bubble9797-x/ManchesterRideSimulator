@@ -345,6 +345,51 @@ void AMRRideVehicle::ClearVisuals()
 	FrontWheel = RearWheel = SteerPivot = FrontLowers = SwingPivotComp = nullptr;
 }
 
+UMaterialInstanceDynamic* AMRRideVehicle::MakeBikeMaterial(UObject* Outer, UMaterialInterface* Base, EMRVisMat Which, const FLinearColor& Frame, const FLinearColor& Rim, const FLinearColor& Plastic, FName Id)
+{
+	UMaterialInstanceDynamic* MID = UMaterialInstanceDynamic::Create(Base, Outer);
+	// Kind: micro detail in M_MRSurface (1 paint, 2 brushed alloy, 3 rubber, 4 textured plastic, 5 seat cover).
+	FLinearColor Col; float Metal = 0.f, Rough = 0.5f, Emit = 0.f, Kind = 0.f, Coat = 0.f;
+	switch (Which)
+	{
+	case EMRVisMat::Paint:  Col = Frame; Metal = 0.35f; Rough = 0.4f; Kind = 1.f; Coat = 1.f; break; // metallic base under lacquer
+	case EMRVisMat::Alloy:  Col = Rim; Metal = 1.f; Rough = 0.32f; Kind = 2.f; break;
+	case EMRVisMat::Black:  Col = Plastic; Metal = 0.1f; Rough = 0.45f; Kind = 4.f; Coat = 0.3f; break;
+	case EMRVisMat::Rubber: Col = FLinearColor(0.025f, 0.024f, 0.023f); Rough = 0.85f; Kind = 3.f; break;
+	case EMRVisMat::Chrome: Col = FLinearColor(0.9f, 0.9f, 0.92f); Metal = 1.f; Rough = 0.08f; Kind = 2.f; break;
+	case EMRVisMat::Gold:   Col = FLinearColor(0.85f, 0.58f, 0.22f); Metal = 1.f; Rough = 0.22f; Kind = 2.f; break;
+	case EMRVisMat::Seat:   Col = FLinearColor(0.035f, 0.035f, 0.04f); Rough = 0.6f; Kind = 5.f; break;
+	case EMRVisMat::RedLens: Col = FLinearColor(0.9f, 0.03f, 0.02f); Rough = 0.15f; Emit = 2.5f; break;
+	case EMRVisMat::Amber:  Col = FLinearColor(1.f, 0.42f, 0.02f); Rough = 0.15f; Emit = 0.3f; break;
+	case EMRVisMat::Plate:  Col = FLinearColor(0.85f, 0.65f, 0.02f); Rough = 0.35f; break;
+	default:                Col = FLinearColor(1.f, 0.96f, 0.88f); Rough = 0.1f; Emit = 4.f; break; // Lens
+	}
+	MID->SetVectorParameterValue(TEXT("Color"), Col);
+	MID->SetScalarParameterValue(TEXT("Metallic"), Metal);
+	MID->SetScalarParameterValue(TEXT("Roughness"), Rough);
+	MID->SetScalarParameterValue(TEXT("Emissive"), Emit);
+	MID->SetScalarParameterValue(TEXT("Kind"), Kind);
+	if (Kind == 1.f)
+	{
+		const auto& List = MRSim::FVehicleCatalog::All();
+		const auto* Entry = MRSim::FVehicleCatalog::Find(TCHAR_TO_UTF8(*Id.ToString()));
+		if (Entry) MID->SetScalarParameterValue(TEXT("Livery"), float(1 + (Entry - List.data())));
+	}
+	MID->SetScalarParameterValue(TEXT("ClearCoat"), Coat);
+	return MID;
+}
+
+void AMRRideVehicle::PlaceAt(const FTransform& Foot)
+{
+	const FRotator Facing(0.f, Foot.Rotator().Yaw, 0.f);
+	const FVector Loc = Foot.GetLocation() + Facing.Vector() * ContactToCenterFwdCm + FVector(0, 0, ContactToCenterUpCm + 4.f);
+	SafeLocation = Loc;
+	SafeYaw = Facing.Yaw;
+	CrashRespawnTimer = 0.f;
+	if (!HasAuthority()) ServerTeleportTo(Loc, Facing.Yaw);
+	DoRespawn(Loc, Facing.Yaw);
+}
+
 void AMRRideVehicle::AddVehicleMesh(USceneComponent* Parent, const FMRPartMesh& Part)
 {
 	if (!Parent || Part.NumTris() == 0) return;
@@ -366,35 +411,12 @@ void AMRRideVehicle::AddVehicleMesh(USceneComponent* Parent, const FMRPartMesh& 
 			Panel.Ranges=S.Panels;
 		}
 		PMC->CreateMeshSection_LinearColor(Section, S.V, S.T, S.N, TArray<FVector2D>(), TArray<FLinearColor>(), TArray<FProcMeshTangent>(), false);
-		UMaterialInstanceDynamic* MID = UMaterialInstanceDynamic::Create(SurfaceMaterial ? SurfaceMaterial.Get() : BaseMaterial.Get(), this);
-		// Kind: micro detail in M_MRSurface (1 paint, 2 brushed alloy, 3 rubber, 4 textured plastic, 5 seat cover).
-		FLinearColor Col; float Metal = 0.f, Rough = 0.5f, Emit = 0.f, Kind = 0.f, Coat = 0.f;
-		switch (static_cast<EMRVisMat>(m))
-		{
-		case EMRVisMat::Paint:  Col = BikeFrameColor; Metal = 0.35f; Rough = 0.4f; Kind = 1.f; Coat = 1.f; PaintMaterials.Add(MID); FrameMaterials.Add(MID); break; // metallic base under lacquer
-		case EMRVisMat::Alloy:  Col = BikeRimColor; Metal = 1.f; Rough = 0.32f; Kind = 2.f; RimMaterials.Add(MID); break;
-		case EMRVisMat::Black:  Col = BikePlasticColor; Metal = 0.1f; Rough = 0.45f; Kind = 4.f; Coat = 0.3f; PlasticMaterials.Add(MID); break;
-		case EMRVisMat::Rubber: Col = FLinearColor(0.025f, 0.024f, 0.023f); Metal = 0.f; Rough = 0.85f; Kind = 3.f; break;
-		case EMRVisMat::Chrome: Col = FLinearColor(0.9f, 0.9f, 0.92f); Metal = 1.f; Rough = 0.08f; Kind = 2.f; break;
-		case EMRVisMat::Gold:   Col = FLinearColor(0.85f, 0.58f, 0.22f); Metal = 1.f; Rough = 0.22f; Kind = 2.f; break;
-		case EMRVisMat::Seat:   Col = FLinearColor(0.035f, 0.035f, 0.04f); Metal = 0.f; Rough = 0.6f; Kind = 5.f; break;
-		case EMRVisMat::RedLens: Col = FLinearColor(0.9f, 0.03f, 0.02f); Metal = 0.f; Rough = 0.15f; Emit = 2.5f; break;
-		case EMRVisMat::Amber:  Col = FLinearColor(1.f, 0.42f, 0.02f); Metal = 0.f; Rough = 0.15f; Emit = 0.3f; break;
-		case EMRVisMat::Plate:  Col = FLinearColor(0.85f, 0.65f, 0.02f); Metal = 0.f; Rough = 0.35f; break;
-		default:                Col = FLinearColor(1.f, 0.96f, 0.88f); Metal = 0.f; Rough = 0.1f; Emit = 4.f; LensMaterials.Add(MID); break; // Lens
-		}
-		MID->SetVectorParameterValue(TEXT("Color"), Col);
-		MID->SetScalarParameterValue(TEXT("Metallic"), Metal);
-		MID->SetScalarParameterValue(TEXT("Roughness"), Rough);
-		MID->SetScalarParameterValue(TEXT("Emissive"), Emit);
-		MID->SetScalarParameterValue(TEXT("Kind"), Kind);
-		if (Kind == 1.f)
-		{
-			const auto& List = MRSim::FVehicleCatalog::All();
-			const auto* Entry = MRSim::FVehicleCatalog::Find(TCHAR_TO_UTF8(*VehicleId.ToString()));
-			if (Entry) MID->SetScalarParameterValue(TEXT("Livery"), float(1 + (Entry - List.data())));
-		}
-		MID->SetScalarParameterValue(TEXT("ClearCoat"), Coat);
+		const EMRVisMat Kind = static_cast<EMRVisMat>(m);
+		UMaterialInstanceDynamic* MID = MakeBikeMaterial(this, SurfaceMaterial ? SurfaceMaterial.Get() : BaseMaterial.Get(), Kind, BikeFrameColor, BikeRimColor, BikePlasticColor, VehicleId);
+		if (Kind == EMRVisMat::Paint) { PaintMaterials.Add(MID); FrameMaterials.Add(MID); }
+		else if (Kind == EMRVisMat::Alloy) RimMaterials.Add(MID);
+		else if (Kind == EMRVisMat::Black) PlasticMaterials.Add(MID);
+		else if (Kind == EMRVisMat::Lens || Kind == EMRVisMat::Count) LensMaterials.Add(MID);
 		PMC->SetMaterial(Section, MID);
 		++Section;
 	}

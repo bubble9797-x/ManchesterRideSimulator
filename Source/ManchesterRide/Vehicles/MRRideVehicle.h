@@ -12,6 +12,7 @@
 #include "Vehicles/MRBodyRig.h"
 #include "MRRideVehicle.generated.h"
 
+enum class EMRVisMat : uint8;
 class UBoxComponent;
 class UCapsuleComponent;
 class UPhysicsConstraintComponent;
@@ -128,6 +129,10 @@ public:
 	/** Which Drive By gun is in the hand (MRDrive::ToolCount is the NPC gun) and the parts on it. */
 	void SetBlaster(int32 Tool, int32 Code) { BlasterTool = FMath::Clamp(Tool, 0, 6); BlasterCode = Code & 63; }
 	FVector GetMuzzle() const { return BlasterMuzzle; }
+	/** Stands the bike with its back wheel at Foot (on a floor or the ground), ready to ride. */
+	void PlaceAt(const FTransform& Foot);
+	static class UMaterialInstanceDynamic* MakeBikeMaterial(UObject* Outer, class UMaterialInterface* Base, EMRVisMat Kind,
+		const FLinearColor& Frame, const FLinearColor& Rim, const FLinearColor& Plastic, FName Id);
 	/** Unseen and untouchable while the player is somebody else (Heroes & Villains). */
 	void SetGhost(bool bOn);
 	void FollowGhost(const FVector& At, float YawDeg);

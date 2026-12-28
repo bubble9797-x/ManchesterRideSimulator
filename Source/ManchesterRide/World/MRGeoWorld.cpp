@@ -9,6 +9,7 @@
 #include "World/MRSigns.h"
 #include "Components/TextRenderComponent.h"
 #include "World/MRCitySpots.h"
+#include "World/MRGarage.h"
 #include "World/MRWorldEnvironment.h"
 #include "Core/MRSaveGame.h"
 #include "Core/MRPlayerController.h"
@@ -2960,7 +2961,11 @@ bool AMRGeoWorld::HasGeoData()
 void AMRGeoWorld::BeginPlay()
 {
 	Super::BeginPlay();
-	if (!IsRunningDedicatedServer()) GetWorld()->SpawnActor<AMRCitySpots>();
+	if (!IsRunningDedicatedServer())
+	{
+		GetWorld()->SpawnActor<AMRCitySpots>();
+		GetWorld()->SpawnActor<AMRGarage>();
+	}
 	bAlive = MakeShared<TAtomic<bool>>(true);
 	Ready = MakeShared<FReadyQueue>();
 	GConfig->GetBool(TEXT("/Script/ManchesterRide.MRGeoWorld"), TEXT("bFlipWinding"), GeoBuild::GFlipWinding, GGameIni);

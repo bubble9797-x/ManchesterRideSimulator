@@ -112,7 +112,14 @@ void AMRHUD::DrawRidingHUD(AMRPlayerController* PC, AMRRideVehicle* V)
 	if (bFoot)
 	{
 		Word(TEXT("On foot"), Edge, VH - 118, 38, EWeight::Bold, RidePaper, 0, 0, 0, true);
-		if (V->HasParkedBike())
+		const FString Offer = PC->GarageOffer();
+		if (!Offer.IsEmpty())
+		{
+			const FKey Key = PC->IsMenuPad() ? Keys->GetGamepadKey(TEXT("Dismount")) : Keys->GetKeyboardKey(TEXT("Dismount"));
+			const float Cap = KeyCap(KeyName(Key), Edge, VH - 62, 22, 40, RideLime, 260);
+			Word(Offer, Edge + Cap + 16, VH - 62, 24, EWeight::Semibold, RidePaper, 0, 700, 0, true);
+		}
+		else if (V->HasParkedBike())
 		{
 			const float Metres = FVector::Dist2D(V->GetActorLocation(), V->GetParkedLocation()) * .01f;
 			const FKey Key = PC->IsMenuPad() ? Keys->GetGamepadKey(TEXT("Dismount")) : Keys->GetKeyboardKey(TEXT("Dismount"));
