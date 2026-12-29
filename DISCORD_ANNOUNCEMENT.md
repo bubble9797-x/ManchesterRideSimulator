@@ -1,3 +1,36 @@
+# Discord announcement, Build 19
+
+Not posted. Build 19 is live, so it is ready to post. It fits in one Discord message.
+
+# Manchester Ride Simulator: Build 19
+
+**Bridges and underpasses**
+- Bridges and flyovers now stand above the road, with ramps up to them. Ride under the M6 and the Mancunian Way
+- Underpasses go under the street, with lit, walled ramps. Try Store Street and Chapel Street
+
+**Motorways**
+- Three lanes of moving traffic
+- The sat-nav takes motorbikes along them. Bicycles, scooters and dirt bikes are still kept off
+
+**Buildings**
+- Heights change from house to house and street to street, and windows are no longer cut in half
+
+**Lost your connection?**
+- The game now takes you back to the server you were on by itself, even if the server restarts
+
+**Safer and fairer**
+- Saves are backed up. If one gets damaged, the game uses the backup
+- New riders start with a name like Rider123
+- `/tp` is off in Drive By and Heroes & Villains, and between riders who blocked each other
+- Nobody can lock you out by typing your password wrong
+
+**How to update**
+Join the Manchester server and accept the update. It's about 490 MB, and your profile, bikes and login are kept.
+
+**Good to know**
+A few paths, car park ramps and small streets near bridges still have a ledge. If one stops you, tell us where.
+
+---
 # Discord announcement, Builds 15 to 18
 
 Not posted. Build 18 is live, so it is ready to post. Each part fits in one Discord message.

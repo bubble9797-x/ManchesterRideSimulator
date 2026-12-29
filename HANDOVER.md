@@ -1,11 +1,12 @@
 # Handover
 
-Updated 28 December 2026. Branch `ride/menus-friends`, draft pull request 3.
+Updated 29 December 2026. Branch `ride/menus-friends`, draft pull request 3.
 
-## Build 19 is ready but not released
+## Build 19 is live on Windows
 
-Version 19 / 0.19.0, relay 1.6.0. A release needs the owner's approval. Swap the relay before offering the installer: Two real
-Build 18 games joined Drive By on relay 1.6.0. The relay makes a `backups` folder in the data folder and adds no settings.
+Released 29 December 2026 at 00:35 with the owner's approval. Use Build 20 or later for any changed installer.
+
+Version 19 / 0.19.0, relay 1.6.0. Two real Build 18 games joined Drive By on relay 1.6.0. The relay makes a `backups` folder in the data folder and adds no settings.
 
 Frozen candidate in `Saved/Deploy19` (not in Git), built from `eb44f858`. Do not rebuild it:
 
@@ -13,7 +14,14 @@ Frozen candidate in `Saved/Deploy19` (not in Git), built from `eb44f858`. Do not
 - `ManchesterServer.exe` 1.6.0, 4,235,264 bytes, SHA-256 `D26936EE07CBBAD0159997282DF05E6F25D3C27F0FEC9629780628118ACDDB68`
 - `rehearse.ps1` repeats the relay swap and rollback on a copy of the live data
 
-Its checksum is not published, and the live relay is still 1.5.0. Known problems in it:
+- Checksum published in `ed573033` on `ride/windows-update` and mirrored to `main` for Build 3. Never change it.
+- Backup of the relay 1.5.0 EXE and all live data: `MR-Backup-Before19` beside this checkout.
+- **Rollback:** `update off` in the relay console stops the offer. Then `stop`, move `ManchesterRide-Setup-19.exe` out of the live
+  `updates` folder, put the 1.5.0 EXE back and start it. Keep the current data folder.
+- **Next time, push the source first and the checksum on its own.** GitHub compares only the first 300 changed files with the
+  mirror's path filter. The Build 19 push held thousands of map files, so the mirror did not start until a second push.
+
+Known problems in it:
 
 - Bridges, underpasses and earthworks come from `Tools/geo_pipeline/raise_bridges.mjs`. Its rules and the in-game sweep are
   in `Tools/geo_pipeline/README.md`.
@@ -24,7 +32,7 @@ Its checksum is not published, and the live relay is still 1.5.0. Known problems
 - Raised slip roads and paths by First Street, 53.47005,-2.24640, are untidy: pieces of parapet stand around the junction.
 - `-MROfflineCheck` with `-nullrhi` always fails "phone case and first-person view". Run it with `-MRPhoneShot -windowed`.
 
-## Build 18 is live on Windows
+## Build 18
 
 Released 28 December 2026 at 15:09 with the owner's approval. Use Build 19 or later for any changed installer.
 

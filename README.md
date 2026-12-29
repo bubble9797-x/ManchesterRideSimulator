@@ -1,5 +1,10 @@
 # Manchester Riding Simulator
 
+## Build 19
+
+Released 29 December 2026 (0.19.0, relay 1.6.0). Bridges and underpasses at their real heights, traffic on the motorways,
+reconnecting after a lost connection and safer saves. See `CHANGELOG.md`.
+
 ## Build 18
 
 Released 28 December 2026 (0.18.0, relay 1.5.0). Drive By between riders, on the main server or one you host, apart from free
