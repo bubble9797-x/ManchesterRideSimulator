@@ -2,6 +2,7 @@ name: Mirror Windows update checksum for Build 3
 on:
   push:
     branches: [ride/windows-update]
+    # GitHub compares only the first 300 changed files with these paths. Push big changes first and the checksum on its own.
     paths:
       - 'updates/*.sha256'
       - '.github/workflows/legacy-checksum.yml'
