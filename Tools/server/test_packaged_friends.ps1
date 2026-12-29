@@ -1,5 +1,5 @@
 # Two copies of the packaged game on a throwaway loopback relay. Key presses go only to those two windows:
-# Both join Drive By and leave it again, then Anna asks Ben to be friends through the menus and Ben accepts. The relay's own file is the evidence.
+# Both join Drive By, the relay is killed and started again and both must come back to the match. They leave it, then Anna asks Ben to be friends through the menus and Ben accepts. The relay's own file is the evidence.
 param([string]$Game='Saved\Package\Windows',[string]$Relay='Saved\Server\windows\ManchesterServer.exe',
     [ValidateRange(1024,65535)][int]$Port=19484,[string]$Pictures='')
 $ErrorActionPreference='Stop'
@@ -31,11 +31,14 @@ $dir=(New-Item -ItemType Directory "$env:TEMP\MRQA-Packaged-$([guid]::NewGuid().
 $data=(New-Item -ItemType Directory "$dir\data").FullName
 'server-ip=127.0.0.1' | Set-Content -Encoding ASCII "$data\server.properties"
 Copy-Item $Relay "$dir\relay.exe"
-$server=[Diagnostics.Process]::new()
-$server.StartInfo.FileName="$dir\relay.exe"; $server.StartInfo.Arguments="-port $Port -dir ""$data"""
-$server.StartInfo.UseShellExecute=$false; $server.StartInfo.CreateNoWindow=$true
-$server.StartInfo.RedirectStandardInput=$true; $server.StartInfo.RedirectStandardOutput=$true
-$null=$server.Start(); $text=$server.StandardOutput.ReadToEndAsync()
+function Start-TestRelay {
+    $p=[Diagnostics.Process]::new()
+    $p.StartInfo.FileName="$dir\relay.exe"; $p.StartInfo.Arguments="-port $Port -dir ""$data"""
+    $p.StartInfo.UseShellExecute=$false; $p.StartInfo.CreateNoWindow=$true
+    $p.StartInfo.RedirectStandardInput=$true; $p.StartInfo.RedirectStandardOutput=$true
+    $null=$p.Start(); $p
+}
+$server=Start-TestRelay; $text=$server.StandardOutput.ReadToEndAsync()
 $games=@{}
 function Send($Who,[int[]]$Keys){ $games[$Who].Refresh(); foreach($k in $Keys){[MRKeys]::Press($games[$Who].MainWindowHandle,$k)} }
 function Save-Picture($Who,$Name){ if($Pictures){ New-Item -ItemType Directory -Force $Pictures | Out-Null; [MRKeys]::Save($games[$Who].MainWindowHandle,(Join-Path $Pictures "$Name.png")) } }
@@ -61,12 +64,22 @@ try{
     Start-Sleep 12
     # Home, Drive By, Play online. The relay says who is where.
     function Get-Riders { $server.StandardInput.WriteLine('status'); Start-Sleep 2
-        $line=Select-String -LiteralPath "$data\logs\latest.log" -Pattern '"Drive By".*: (\d+)/' | Select-Object -Last 1; if($line){[int]$line.Matches[0].Groups[1].Value}else{-1} }
+        $line=Select-String -LiteralPath "$data\logs\latest.log" -Pattern 'Drive By[^:]*: (\d+)/\d+ riders' | Select-Object -Last 1; if($line){[int]$line.Matches[0].Groups[1].Value}else{-1} }
     foreach($who in 'Anna','Ben'){ Send $who @($escape,$down,$enter,$enter) }
     Start-Sleep 6
     Save-Picture 'Anna' 'Packaged-0-DriveBy'
     if(($n=Get-Riders) -ne 2){throw "Expected both riders in Drive By, found $n. See $dir"}
     Write-Host 'PASS both packaged games joined the Drive By match'
+    # The relay dies without a goodbye and starts again half a minute later.
+    $server.Kill(); $null=$server.WaitForExit(5000); $text.Result | Set-Content "$dir\relay-before.log"
+    Start-Sleep 25
+    Save-Picture 'Anna' 'Packaged-0-Returning'
+    $server=Start-TestRelay; $text=$server.StandardOutput.ReadToEndAsync()
+    $watch=[Diagnostics.Stopwatch]::StartNew(); $n=0
+    while($watch.Elapsed.TotalSeconds -lt 90 -and $n -ne 2){ Start-Sleep 1; $n=Get-Riders }
+    if($n -ne 2){throw "Expected both riders back in Drive By after the relay restarted, found $n. See $dir"}
+    Write-Host "PASS both came back to the match by themselves, $([int]$watch.Elapsed.TotalSeconds) s after the relay restarted"
+    Start-Sleep 5
     # Home, Drive By, Leave the match
     foreach($who in 'Anna','Ben'){ Send $who @($escape,$down,$enter,$down,$enter) }
     Start-Sleep 4

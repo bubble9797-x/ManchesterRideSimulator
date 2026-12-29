@@ -2,14 +2,22 @@
 
 Updated 28 December 2026. Branch `ride/menus-friends`, draft pull request 3.
 
-## Not released yet
+## Build 19 is ready but not released
 
-Build 19 in CHANGELOG.md is on this branch only. A release needs the owner's approval, build
-number 19 and relay 1.6.0, swapped before the installer is offered.
+Version 19 / 0.19.0, relay 1.6.0. A release needs the owner's approval. Swap the relay before offering the installer: Two real
+Build 18 games joined Drive By on relay 1.6.0. The relay makes a `backups` folder in the data folder and adds no settings.
+
+Frozen candidate in `Saved/Deploy19` (not in Git), built from `eb44f858`. Do not rebuild it:
+
+- `ManchesterRide-Setup-19.exe`, 491,640,628 bytes, SHA-256 `5136C7A116CC99047B8FC270DC3656C3BC20D27B3C1DDB534EC34D6D382C833F`
+- `ManchesterServer.exe` 1.6.0, 4,235,264 bytes, SHA-256 `D26936EE07CBBAD0159997282DF05E6F25D3C27F0FEC9629780628118ACDDB68`
+- `rehearse.ps1` repeats the relay swap and rollback on a copy of the live data
+
+Its checksum is not published, and the live relay is still 1.5.0. Known problems in it:
 
 - Bridges, underpasses and earthworks come from `Tools/geo_pipeline/raise_bridges.mjs`. Its rules and the in-game sweep are
   in `Tools/geo_pipeline/README.md`.
-- The sweep still reports places, so it does not pass. All underpasses (1,325 roads, 24 km): 23 places, mostly footpaths, tracks
+- The sweep still reports places, so it does not pass. All underpasses (1,328 roads, 24 km): 23 places, mostly footpaths, tracks
   and car park ramps; about seven are small streets. Travis Street 53.47620,-2.22747 is the worst: the railway starts 4 m
   after the junction, so its ramp is too steep. One twelfth of the raised roads (529 roads, 13 km): 13 places, mostly car
   park decks that the map draws inside their building.

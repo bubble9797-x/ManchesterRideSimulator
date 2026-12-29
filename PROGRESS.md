@@ -1,3 +1,21 @@
+# Build 19, candidate, not released
+
+Bridges and underpasses, motorway traffic, reconnecting, safer saves and relay 1.6.0. Game source `eb44f858`. Files and hashes are in `HANDOVER.md`.
+
+| Test | Observed result |
+|---|---|
+| `Tools/Test-OfflineOverhaul.ps1` | All pass: 26,807 and 26,811 simulation checks, Heroes 23, Garage 13, City 8, Phone 82 rendered |
+| Three game clients on a throwaway relay, same source before the version number | Friends 19, player servers 16, online fights 14, Drive By 13 and a full match 16, reconnecting 12 |
+| Rides and traffic, same source before the version number | Motorway traffic 5. Chapel Street, Eccles Old Road and Store Street both ways 5 each |
+| Map tests, Go tests and vet, Windows relay test | pass |
+| Things in the way, `-MRSunkCheck` | does not pass: 23 places on 1,328 sunk roads; 13 on 529 raised roads in one twelfth of the county. See `HANDOVER.md` |
+| Packaged game | All 21,147 map files identical, responsive for 30 samples, exit 0, real profile unchanged. Pictures at five places |
+| Two packaged games on relay 1.6.0 | Joined Drive By through the menus. The relay was killed and started again 25 s later: both came back to the match by themselves. Then free roam and friends |
+| Two Build 18 games on relay 1.6.0 | Joined free roam and Drive By. After the relay restarted they did not come back, as expected of Build 18 |
+| Upgrade | Installers 4, 5, 6 and 9 to 18 each become Build 19 with matching files and player files kept |
+| Relay 1.6.0 on a copy of the live data | Offers Build 19 to builds 1 to 18. Full download with the Build 3 protocol matched. All 8 accounts, identity and settings kept, and backed up at the start. Relay 1.5.0 reads the data afterwards |
+
+Not tested: a real internet connection, a physical controller, sound by ear, a signed-in rider on the live server, installers 7 and 8 (not on this PC).
 # Build 18, released 28 December 2026
 
 Drive By between riders. Game source `d943cee6`. Files and hashes are in `HANDOVER.md`.
