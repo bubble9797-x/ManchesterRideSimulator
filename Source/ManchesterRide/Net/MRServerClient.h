@@ -124,6 +124,9 @@ public:
 	FString GetAddress() const;
 
 	void SendChat(const FString& Text);
+	/** Fast travel to a spot already found clear. The server may refuse, and says why in the chat. False when one is already on its way. */
+	bool AskToTravel(const FVector2D& Site, float Yaw);
+	bool IsTravelling() const { return Travel && FPlatformTime::Seconds() < Travel->Until; }
 	void SetPushToTalk(bool bDown) { bPushToTalk = bDown; }
 	/** Call after changing voice settings in the profile. */
 	void ApplyVoiceSettings();
@@ -240,6 +243,8 @@ private:
 	UMRSaveGame* Profile() const;
 	AMRRideVehicle* LocalVehicle() const;
 	void SendLook();
+	struct FTravel { FVector2D Site; float Yaw; double Until; };
+	TOptional<FTravel> Travel;
 	void HandleSocial(MRNet::FReader& R);
 	void HandleRoom(MRNet::FReader& R);
 	void ForgetRooms();

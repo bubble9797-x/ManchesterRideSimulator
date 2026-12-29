@@ -105,6 +105,12 @@ func TestTeleportRules(t *testing.T) {
 	if !moved(a, "tp Ben") || !moved(a, "tp 53.48 -2.24") {
 		t.Fatal("teleporting in free roam stopped working")
 	}
+	// The game's fast travel sends the same command, so the owner's setting covers both.
+	s.cfg.vals["allow-player-teleport"] = "false"
+	if moved(a, "tp 53.4785000 -2.2550000") {
+		t.Fatal("teleported with teleporting switched off")
+	}
+	s.cfg.vals["allow-player-teleport"] = "true"
 	for _, bad := range []string{"tp nan nan", "tp 53.48 nan", "tp inf 0", "tp 53.48 -2.9"} {
 		if moved(a, bad) {
 			t.Fatal(bad, "moved a rider")

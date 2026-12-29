@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Fast travel to your waypoint works in multiplayer free roam: T on the map, or Fast travel in Map & activities. It lands on a clear road near the marker. Matches and timed routes still refuse it, and a server with `allow-player-teleport=false` does too. No server update is needed.
+- Your garage is marked on both maps, and Map & activities has a row that sets a waypoint to it.
+
 ## 0.19.0, Build 19 (29 December 2026)
 
 - Bridges have room under them. Roads and railways climb to them on banks and ramps, and underpasses and tunnels go under the street with lit, walled ramps. No road is under water any more.

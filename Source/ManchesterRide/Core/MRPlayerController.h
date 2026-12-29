@@ -70,6 +70,7 @@ struct FMRMenuItem
 	TOptional<FVector2D> Point;  // shown on the map page
 	FString PointName;
 	bool bPinned = false;        // the map label shows even when the row is not selected
+	bool bAbove = false;         // the label stands above its spot on a stem, so the streets there can still be seen and clicked
 	TArray<FLinearColor> Swatches;
 	int32 Swatch = -1;
 	TFunction<void(int32)> OnSwatch;
@@ -264,6 +265,8 @@ private:
 	bool TryRoadTravel(FVector2D Point, bool bMapMarker);
 	/** Puts the rider on a clear road near a point. */
 	bool ArriveNear(FVector2D Point, bool bMapMarker);
+	/** Finds that place on the road without moving anyone. */
+	bool FindArrival(FVector2D Point, bool bMapMarker, FVector2D& Site, float& Yaw);
 	void CheckOfflineSystems();
 	void CheckLocalRelay();
 	void CheckCityTraffic();

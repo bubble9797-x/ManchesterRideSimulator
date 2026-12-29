@@ -261,3 +261,10 @@ Status: implemented with stated limitation.
 - First measured frame times: docs/PERFORMANCE.md. Street detail was slimmed after its first version cost 650 MB in dense terraces.
 - The native host and client test passes for the first time after its join address was corrected.
 - Requirement by requirement state: MASTER_CHECKLIST.md. Known issues and next steps: docs/OVERHAUL-NEXT.md.
+
+### 29 December 2026 | Multiplayer fast travel and the garage on the map
+
+- Implemented and verified in the editor build. Online, the game finds a clear road, sends the relay's own `/tp <lat> <lon>`, and moves only when the relay answers. The relay's setting and match rules decide, so relay 1.6.0 works unchanged. Hosted native sessions travel directly and refuse during a competition. That native path was compiled, not run.
+- Final checks: relay 11 of 11 with teleports on, 11 of 11 with `allow-player-teleport=false` (`Tools/server/test_editor_relay.ps1 -NoTravel`), offline 82 of 82, menus 44 of 44, garage 13 of 13, 26,812 simulation checks, Go tests. Owner save hash unchanged.
+- The first map tag covered the city centre and broke clicking there; the menu check caught it. The tag now stands above its spot.
+- Not done: packaged build, live relay, two riders travelling together.

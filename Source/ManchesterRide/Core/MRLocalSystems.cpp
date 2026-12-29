@@ -728,11 +728,27 @@ void AMRPlayerController::CheckLocalRelay()
 		OpenMenu(EMRMenuScreen::Trainer);
 		Check(!IsMenuOpen() && !LocalKey(EKeys::F5) && !bSoloDrive && TuneTime==1,TEXT("online blocks trainer and ring"));
 		const FVector Before=Ride->GetActorLocation();
-		SetWaypoint(FVector2D(-70500,52000)); TeleportToWaypoint();
-		Check(bHasWaypoint && Before.Equals(Ride->GetActorLocation()),TEXT("online blocks map travel"));
-		ClearWaypoint();
+		SetWaypoint(FVector2D(-70500,52000));
+		bActivityActive=true; TeleportToWaypoint(); bActivityActive=false;
+		Check(bHasWaypoint && !Relay->IsTravelling() && Before.Equals(Ride->GetActorLocation()),TEXT("timed route online blocks map travel"));
+		TeleportToWaypoint();
+		Check(bHasWaypoint && Relay->IsTravelling(),TEXT("online map travel asks the server"));
 		CheckPhase=3;
 		return;
+	}
+	// The relay answers in real time, and frames here can run faster than that.
+	static const bool bRefused=FParse::Param(FCommandLine::Get(),TEXT("MRNoTravel"));
+	static bool bAnswered=false;
+	if (!bAnswered)
+	{
+		static const double Began=FPlatformTime::Seconds();
+		bAnswered=bRefused?Relay->GetChat().ContainsByPredicate([](const FMRChatLine& L){return L.Text.Contains(TEXT("Teleporting is switched off"));}):!bHasWaypoint;
+		if (!bAnswered && FPlatformTime::Seconds()-Began<4) return;
+		const bool bThere=FVector2D::Distance(FVector2D(Ride->GetActorLocation()),FVector2D(-70500,52000))<30000;
+		if (bRefused) Check(bAnswered && bHasWaypoint && !bThere,TEXT("a server without teleports keeps the rider in place"));
+		else Check(bAnswered && bThere,TEXT("online map travel arrives and clears the marker"));
+		bAnswered=true;
+		ClearWaypoint();
 	}
 	if (++CheckPhase<40) return;
 	auto* Geo=AMRGeoWorld::Find(this);

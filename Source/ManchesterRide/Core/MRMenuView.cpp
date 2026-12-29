@@ -597,7 +597,8 @@ void AMRHUD::DrawMenu(AMRPlayerController* PC)
 				const FVector2D P = (MapArea.GetCenter() + (*I.Point - PC->HubCentre) / PC->HubCmPerPixel) / M;
 				const float TagW = 80.f + float(MRMenuArt::Measure(I.PointName, MRMenuArt::Font(EWeight::Bold, 26.f * M)).X) / M;
 				if (P.X < X0 || P.X > X1 || P.Y < Y0 || P.Y > Y1) continue;
-				const float TX = FMath::Clamp(float(P.X) - TagW * .5f, X0 + 14.f, X1 - TagW - 14.f), TY = FMath::Clamp(float(P.Y) - 28.f, Y0 + 14.f, Y1 - 71.f);
+				const float TX = FMath::Clamp(float(P.X) - TagW * .5f, X0 + 14.f, X1 - TagW - 14.f), TY = FMath::Clamp(float(P.Y) - (I.bAbove ? 92.f : 28.f), Y0 + 14.f, Y1 - 71.f);
+				if (I.bAbove && P.Y > TY + 57.f) Box(float(P.X) - 2.5f, TY + 50.f, 5.f, float(P.Y) - TY - 50.f, 2.f, Pass ? Lime : Colour(0x171A21));
 				Box(TX, TY, TagW, 57.f, 11.f, Pass ? Lime : Colour(0x171A21));
 				Glyph(I.Icon, TX + 17.f, TY + 28.f, 33.f, Pass ? Ink : Paper);
 				Word(I.PointName, TX + 63.f, TY + 28.f, 26.f, EWeight::Bold, Pass ? Ink : Paper);

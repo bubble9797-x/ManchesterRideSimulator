@@ -2,6 +2,7 @@
 
 #include "ManchesterRide.h"
 #include "Core/MRGameInstance.h"
+#include "Core/MRPlayerController.h"
 #include "Core/MRRiderLook.h"
 #include "Core/MRSaveGame.h"
 #include "GeoProjection.h"
@@ -272,6 +273,7 @@ void UMRServerClient::ResetSession()
 	UpdateRequestUntil = 0;
 	bCheckingOffer = false;
 	bUpdVerifying = false;
+	Travel.Reset();
 	for (TPair<uint16, FMRServerRider>& P : Riders) DestroyRider(P.Value);
 	Riders.Reset();
 	LastLook.Reset();
@@ -408,6 +410,17 @@ void UMRServerClient::SendChat(const FString& Text)
 	}
 	FWriter W; W.U8(CChat); W.Str(Utf8(S));
 	Link->SendReliable(W.B);
+}
+
+bool UMRServerClient::AskToTravel(const FVector2D& Site, float Yaw)
+{
+	const double Now = FPlatformTime::Seconds();
+	if (!IsOnline() || (Travel && Now < Travel->Until - 3.)) return false;
+	Travel = FTravel{ Site, Yaw, Now + 5. };
+	// The same command riders can type, so every server version and its settings apply.
+	const MRGeo::FLatLon LL = MRGeo::ToLatLon(MRGeo::UnrealToLocal(Site.X, Site.Y));
+	SendChat(FString::Printf(TEXT("/tp %.7f %.7f"), LL.Lat, LL.Lon));
+	return true;
 }
 
 FString UMRServerClient::RiderCount() const
@@ -596,7 +609,16 @@ void UMRServerClient::HandleMessage(const std::vector<uint8_t>& M)
 			MRGeo::LocalToUnreal(MRGeo::ToLocal(MRGeo::FLatLon{ A, B }), X, Y);
 			Where = FVector2D(X, Y);
 		}
-		V->TeleportRider(Where, Yaw >= 0.f ? Yaw : V->GetActorRotation().Yaw);
+		float Facing = Yaw >= 0.f ? Yaw : float(V->GetActorRotation().Yaw);
+		// The answer to fast travel: the exact spot, facing along the road.
+		const bool bMine = Mode == 1 && Travel && FPlatformTime::Seconds() < Travel->Until && FVector2D::Distance(Where, Travel->Site) < 200.;
+		if (bMine) { Where = Travel->Site; Facing = Travel->Yaw; }
+		V->TeleportRider(Where, Facing);
+		if (bMine)
+		{
+			Travel.Reset();
+			if (auto* PC = Cast<AMRPlayerController>(V->GetController())) PC->ClearWaypoint();
+		}
 		break;
 	}
 	case SEnv:

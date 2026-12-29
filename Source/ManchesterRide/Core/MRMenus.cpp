@@ -18,6 +18,7 @@
 #include "Vehicles/MRStunts.h"
 #include "Vehicles/MRVehicleLibrary.h"
 #include "World/MRDriveByArena.h"
+#include "World/MRGarage.h"
 #include "World/MRGeoWorld.h"
 #include "World/MRHeroMatch.h"
 #include "World/MRMapData.h"
@@ -292,6 +293,8 @@ void AMRPlayerController::RebuildMenu()
 		};
 		Venue(TEXT("flag"), TEXT("Western race circuit"), TEXT("Race circuit"), FVector2D(-3059200, -268800)).bPinned = true;
 		Venue(TEXT("park"), TEXT("Eastern dirt & skate park"), TEXT("Dirt park"), FVector2D(2163200, -755200)).bPinned = true;
+		FMRMenuItem& Home = Venue(TEXT("home"), TEXT("My garage"), TEXT("My garage"), AMRGarage::Entrance());
+		Home.bPinned = Home.bAbove = true;
 		if (CanPlaySolo())
 		{
 			const int32 StopCount = UE_ARRAY_COUNT(MRService::Stops), ClinicCount = UE_ARRAY_COUNT(MRService::Clinics);
@@ -313,7 +316,7 @@ void AMRPlayerController::RebuildMenu()
 		Add(TEXT("pin"), TEXT("Set waypoint"), FString(), [this]() { SetWaypoint(HubCentre); }).bRule = true;
 		if (bHasWaypoint)
 		{
-			if (GetRules().Travel) Add(TEXT("play"), TEXT("Fast travel to waypoint"), FString(), [this]() { TeleportToWaypoint(); }).Extra = TEXT("Solo");
+			if (GetRules().Travel && !bActivityActive) Add(TEXT("play"), TEXT("Fast travel to waypoint"), FString(), [this]() { TeleportToWaypoint(); });
 			Add(TEXT("close"), TEXT("Clear waypoint"), FString(), [this]() { ClearWaypoint(); });
 		}
 		if (bActivityActive) Add(TEXT("timer"), TEXT("Cancel timed route"), FString(), [this]() { bActivityActive = false; });

@@ -728,7 +728,8 @@ static void TestPlayModes()
 	CHECK(Combat==2, "combat modes %d", Combat);
 	const FPlayRules Duel=RulesFor(EPlayMode::DriveByOnline);
 	CHECK(!Duel.Trainer && !Duel.Travel && !Duel.FreeCamera && !Duel.Crowd && !Duel.Condition, "Drive By against riders allows solo systems");
-	CHECK(!Online.Trainer && !Online.Travel && !Online.FreeCamera && !Online.Condition, "online allows solo systems");
+	CHECK(Online.Travel, "online free roam has fast travel");
+	CHECK(!Online.Trainer && !Online.FreeCamera && !Online.Condition, "online allows solo systems");
 	CHECK(!Timed.Trainer && !Timed.Travel && !Timed.FreeCamera, "timed route allows shortcuts");
 }
 

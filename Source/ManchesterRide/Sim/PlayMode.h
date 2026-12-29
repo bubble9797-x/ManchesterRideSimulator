@@ -34,6 +34,6 @@ namespace MRSim
 		case EPlayMode::TimedRoute: return { false, false, false, false, true,  true,  true,  false };
 		case EPlayMode::Online:     break;
 		}
-		return { false, false, false, false, true, true, true, false };
+		return { false, false, true, false, true, true, true, false }; // the server has the last word on travel
 	}
 }

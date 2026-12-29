@@ -14,6 +14,7 @@
 #include "Vehicles/MRStunts.h"
 #include "Vehicles/MRVehicleLibrary.h"
 #include "VehicleCatalog.h"
+#include "World/MRGarage.h"
 #include "World/MRGeoWorld.h"
 #include "World/MRMapData.h"
 #include "CanvasItem.h"
@@ -747,13 +748,15 @@ void AMRHUD::DrawFullMap(AMRPlayerController* PC)
 	{
 		const FVector2D P = ToScreen(FVector2f(World));
 		if (P.X < -80.f || P.X > W + 80.f || P.Y < -80.f || P.Y > H + 80.f) return;
-		DrawRect(FLinearColor(0.02f,0.03f,0.05f,0.86f), P.X - 42.f*S, P.Y - 42.f*S, 84.f*S, 30.f*S);
+		const float NameW = float(MRMenuArt::Measure(Name, MRMenuArt::Font(MRMenuArt::EWeight::Semibold, 21.f * .7f * S * S)).X);
+		DrawRect(FLinearColor(0.02f,0.03f,0.05f,0.86f), P.X - 42.f*S, P.Y - 42.f*S, FMath::Max(84.f*S, 46.f*S + NameW), 30.f*S);
 		DrawRect(Colour, P.X - 36.f*S, P.Y - 36.f*S, 24.f*S, 24.f*S);
 		Text(Glyph, P.X - 30.f*S, P.Y - 34.f*S, FLinearColor::White, 0.9f*S, false, true);
 		Text(Name, P.X - 4.f*S, P.Y - 34.f*S, Colour, 0.7f*S, false, false);
 	};
 	Venue(FVector2D(-3059200.f,-268800.f), TEXT("RACE TRACK"), UI::Route, TEXT("R"));
 	Venue(FVector2D(2163200.f,-755200.f), TEXT("DIRT PARK"), FLinearColor(0.68f,0.38f,0.12f), TEXT("D"));
+	Venue(AMRGarage::Entrance(), TEXT("MY GARAGE"), FLinearColor(0.45f,0.75f,0.05f), TEXT("H"));
 
 	// Frame: title, where you are, scale bar, north arrow, controls.
 	Panel(0, 0, W, 70.f * S, FLinearColor(0.02f, 0.025f, 0.03f, 0.85f));
@@ -776,7 +779,7 @@ void AMRHUD::DrawFullMap(AMRPlayerController* PC)
 		Text(Msg, 32.f * S, 86.f * S, UI::RouteText, 0.9f);
 	}
 	Panel(0, H - 28.f * S, W, 28.f * S, FLinearColor(0.02f, 0.025f, 0.03f, 0.75f));
-	Text(TEXT("WASD / arrows: move     Wheel, Q / E: zoom     Space / A: centre on you     Click / Enter / X: set waypoint     T / L3: solo travel     Right-click / Backspace / Y: clear     M / Esc: close"),
+	Text(TEXT("WASD / arrows: move     Wheel, Q / E: zoom     Space / A: centre on you     Click / Enter / X: set waypoint     T / L3: fast travel     Right-click / Backspace / Y: clear     M / Esc: close"),
 		W * 0.5f, H - 24.f * S, UI::Dim, 0.75f, false, true);
 	Text(TEXT("Map data (c) OpenStreetMap contributors"), W - 20.f * S, H - 52.f * S, FLinearColor(0.3f, 0.3f, 0.3f), 0.65f, true);
 }

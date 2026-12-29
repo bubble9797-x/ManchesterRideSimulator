@@ -291,15 +291,41 @@ void AMRPlayerController::ClearWaypoint()
 bool AMRPlayerController::TryRoadTravel(FVector2D Point, bool bMapMarker)
 {
 	auto* Ride=GetVehicle();
-	if (!GetRules().Travel || !Ride || Ride->IsReplayPlaying() || Ride->IsOnFoot())
+	if (!GetRules().Travel || bActivityActive || !Ride || Ride->IsReplayPlaying() || Ride->IsOnFoot())
 	{
-		LocalNotice(TEXT("Fast travel requires solo free roam and a mounted rider"));
+		LocalNotice(TEXT("Fast travel works in free roam, on your bike and outside timed routes"));
 		return false;
 	}
-	return ArriveNear(Point,bMapMarker);
+	if (IsOfflineSession()) return ArriveNear(Point,bMapMarker);
+	auto* Relay=GetServer();
+	if (Relay && Relay->GetState()!=EMRServerState::Offline)
+	{
+		// The relay decides (allow-player-teleport, matches), then moves the rider. See UMRServerClient::AskToTravel.
+		FVector2D Site; float Yaw=0;
+		if (!Relay->IsOnline()) LocalNotice(TEXT("Wait until you are connected"));
+		else if (Relay->GetRoom().Id && Relay->GetRoom().Mode!=0) LocalNotice(TEXT("No fast travel during a match"));
+		else if (FindArrival(Point,bMapMarker,Site,Yaw)) return Relay->AskToTravel(Site,Yaw);
+		return false;
+	}
+	const auto* GS=GetWorld()->GetGameState<AMRGameState>();
+	const auto* GI=GetMRGameInstance();
+	if (!GS || GS->Competition!=EMRCompetition::None || !GI || GI->IsSessionPending())
+	{
+		LocalNotice(TEXT("No fast travel right now"));
+		return false;
+	}
+	return ArriveNear(Point,bMapMarker); // a session hosted from the game
 }
 
 bool AMRPlayerController::ArriveNear(FVector2D Point, bool bMapMarker)
+{
+	FVector2D Site; float Yaw=0;
+	if (!FindArrival(Point,bMapMarker,Site,Yaw)) return false;
+	GetVehicle()->TeleportRider(Site,Yaw);
+	return true;
+}
+
+bool AMRPlayerController::FindArrival(FVector2D Point, bool bMapMarker, FVector2D& Site, float& Yaw)
 {
 	auto* Ride=GetVehicle();
 	if (!Ride) return false;
@@ -318,9 +344,9 @@ bool AMRPlayerController::ArriveNear(FVector2D Point, bool bMapMarker)
 			if (FVector2D::Distance(Point,Hub)>12000.) continue;
 			for (const double X : {-9400.,9400.,0.})
 			{
-				const FVector2D Site=Hub+FVector2D(X,0.);
+				Site=Hub+FVector2D(X,0.);
 				if (!Geo->CanArriveAt(Site,Ride)) continue;
-				Ride->TeleportRider(Site,X<0?-90.f:90.f);
+				Yaw=X<0?-90.f:90.f;
 				return true;
 			}
 		}
@@ -332,11 +358,11 @@ bool AMRPlayerController::ArriveNear(FVector2D Point, bool bMapMarker)
 		FMRRouteGraph::FSnap Snap;
 		if (!Graph->Snap(Sample,bMapMarker?30000.f:12000.f,Snap)) continue;
 		const auto& E=Graph->Edges[Snap.Edge];
-		const FVector2D Site(Snap.P);
+		Site=FVector2D(Snap.P);
 		const auto Dir=Graph->Points[E.First+Snap.Seg+1]-Graph->Points[E.First+Snap.Seg];
 		if (((E.Flags>>8)&255)>3 || Dir.IsNearlyZero() || FVector2D::Distance(Point,Site)>30000. ||
 			!Geo->CanArriveAt(Site,Ride)) continue;
-		Ride->TeleportRider(Site,FMath::RadiansToDegrees(FMath::Atan2(Dir.Y,Dir.X)));
+		Yaw=FMath::RadiansToDegrees(FMath::Atan2(Dir.Y,Dir.X));
 		return true;
 	}
 	LocalNotice(TEXT("No clear road found. Try a nearby street."));
@@ -346,7 +372,8 @@ bool AMRPlayerController::ArriveNear(FVector2D Point, bool bMapMarker)
 void AMRPlayerController::TeleportToWaypoint()
 {
 	if (!bHasWaypoint || !TryRoadTravel(Waypoint,true)) return;
-	ClearWaypoint();
+	// Online the marker stays until the server has agreed and the rider is there.
+	if (const auto* Relay=GetServer(); !Relay || !Relay->IsOnline()) ClearWaypoint();
 	if (bMapOpen) CloseMap();
 	if (IsMenuOpen()) CloseMenu();
 }
