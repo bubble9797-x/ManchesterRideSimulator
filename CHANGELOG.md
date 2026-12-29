@@ -4,6 +4,7 @@
 
 - Fast travel to your waypoint works in multiplayer free roam: T on the map, or Fast travel in Map & activities. It lands on a clear road near the marker. Matches and timed routes still refuse it, and a server with `allow-player-teleport=false` does too. No server update is needed.
 - Your garage is marked on both maps, and Map & activities has a row that sets a waypoint to it.
+- Trams stop at the real stops across the county, at 152 mapped platforms instead of four, with people waiting on them.
 
 ## 0.19.0, Build 19 (29 December 2026)
 

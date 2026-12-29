@@ -110,8 +110,10 @@ and `node make_tram_lines.mjs` (tram services over the whole county).
 Append `--check` to any of them to compare against committed data without writing.
 The overlay selects explicit left/right lanes by OSM way and cell, checks direction
 and allows 75 cm positional drift. It skips bridge and tunnel roads. Platform rings
-near the pilot tracks are adjusted for the game tram width, sampled at most 25 cm
-apart, and rejected below 135 cm clearance. Inspect the resulting mesh and both
+along every tram line are adjusted for the game tram width, sampled at most 25 cm
+apart, and rejected below 135 cm clearance, on bridges, in tunnels and under a road.
+Tracks come from the committed tram_lines.json. make_tram_lines.mjs then takes its stops
+from transit.json, so after a change to the tracks run the two again, in that order. Inspect the resulting mesh and both
 stop positions visually when changing route geometry. Stops are measured along
 each directed track in cm and the service timings are fictional.
 

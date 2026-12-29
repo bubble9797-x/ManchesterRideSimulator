@@ -33,7 +33,7 @@ feature looks good on every machine. "Verified" never means tested by a second p
 - [V] Manholes and drainage grates: picture. A few manholes per central cell are invented
 - [V] British road signs and street nameplates: city, picture
 - [V] Metrolink tracks and overhead cables: picture
-- [~] Tram stops and platforms: four platforms on the central section only
+- [~] Tram stops and platforms: 152 mapped platforms, city, picture. None on viaducts, bridges or in tunnels
 - [V] Data and licence limits respected: OSM attribution kept, public exteriors only
 
 ### Northern Quarter and Ancoats

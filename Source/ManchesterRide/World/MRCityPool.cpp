@@ -55,6 +55,8 @@ struct FMRCityPool
 	FRandomStream Random{583};
 	TMap<int32,int32> BusSides;
 	TArray<TArray<FVector2D>> Platforms;
+	struct FRoofed { uint32 Slots=0,Seen=0; double Until=0; };
+	TMap<int32,FRoofed> Roofed; // by platform: waiting places with a low roof through them, looked at again now and then
 	void LoadLanes(const FMRRouteGraph& Graph)
 	{
 		FString Text;
@@ -104,13 +106,16 @@ struct FMRCityPool
 	int32 WaitingPassengers(AMRGeoWorld* World,const FVector& View,int32 Percent)
 	{
 		int32 Shown=0;
-		for (const auto& Ring:Platforms)
+		for (int32 Index=0;Index<Platforms.Num();++Index)
 		{
+			const auto& Ring=Platforms[Index];
 			FVector2D C(0,0);
 			for (const auto& P:Ring) C+=P/Ring.Num();
 			if (FVector2D::DistSquared(C,FVector2D(View))>FMath::Square(15000.)) continue;
 			const bool Boarding=TramSections.ContainsByPredicate([&](const FVector& Tram){return FVector2D::Distance(FVector2D(Tram),C)<900;});
 			const int32 People=FMath::DivideAndRoundUp((Boarding?4:9)*Percent,100);
+			FRoofed& Roof=Roofed.FindOrAdd(Index);
+			if (Now>=Roof.Until) Roof={0,0,Now+3};
 			for (int32 I=0;I<People;++I)
 			{
 				// Spread along the ring, well inside the edge line.
@@ -123,6 +128,11 @@ struct FMRCityPool
 				A.Code=I*2; A.Model=I%4;
 				A.Pos=FVector(P,Ground+57);
 				if (!World->IsGroundReadyAt(A.Pos)) continue;
+				// Some stations are mapped as one solid building over the platforms.
+				FHitResult Hit;
+				if (!(Roof.Seen&(1u<<I)) && World->GetWorld()->LineTraceSingleByChannel(Hit,A.Pos+FVector(0,0,400),A.Pos+FVector(0,0,70),ECC_Visibility,FCollisionQueryParams(SCENE_QUERY_STAT(MRPlatformRoof),false))) Roof.Slots|=1u<<I;
+				Roof.Seen|=1u<<I;
+				if (Roof.Slots&(1u<<I)) continue;
 				A.Forward=FRotator(0,I*77.+12*FMath::Sin(Now*.2+I),0).Vector();
 				A.Far=FVector::DistSquared(A.Pos,View)>FMath::Square(9000.);
 				Draw(A,true);

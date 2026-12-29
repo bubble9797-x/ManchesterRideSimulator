@@ -1,19 +1,21 @@
 // Tram services over every mapped light rail track in the county, no network access.
 // The two central routes (tram_routes.json) are carried on outwards along the same track; the other
 // tracks get their own through services. Each point is [x,y], or [x,y,deckZ] on a bridge, or
-// [x,y,null] in a tunnel, where the game hides the tram. Stops are places of the game, about where a
-// platform would be, not travel information.
+// [x,y,null] in a tunnel, where the game hides the tram. Stops are the mapped ones that make_transit.mjs
+// puts in transit.json. A line without any gets one about every 900 m. The times are the game's own.
 import {readFileSync,writeFileSync,readdirSync} from 'node:fs';
+import {readFile} from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
 import {join} from 'node:path';
 import assert from 'node:assert/strict';
 const dir=fileURLToPath(new URL('../../Content/GeoData/',import.meta.url));
 const pieces=[];
-for(const file of readdirSync(dir)) {
-  if(!/^cell_-?\d+_-?\d+\.json$/.test(file)) continue;
-  const text=readFileSync(join(dir,file),'utf8');
-  if(!/railway:(light_rail|tram)"/.test(text)) continue;
-  for(const r of JSON.parse(text).roads) if(/^railway:(light_rail|tram)$/.test(r.kind) && r.pts.length>1) pieces.push(r);
+const names=readdirSync(dir).filter(file=>/^cell_-?\d+_-?\d+\.json$/.test(file));
+for(let i=0;i<names.length;i+=32) { // the disk is the slow part: 32 at a time, kept in order
+  for(const raw of await Promise.all(names.slice(i,i+32).map(file=>readFile(join(dir,file))))) {
+    if(!raw.includes('railway:light_rail"') && !raw.includes('railway:tram"')) continue; // most cells: look before decoding
+    for(const r of JSON.parse(raw.toString('utf8')).roads) if(/^railway:(light_rail|tram)$/.test(r.kind) && r.pts.length>1) pieces.push(r);
+  }
 }
 const distance=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1]);
 const key=p=>Math.round(p[0]/100)+','+Math.round(p[1]/100);
@@ -65,7 +67,9 @@ const nearest=(points,c,stop)=>{
   }
   return [best,where];
 };
-const routes=[];
+const mapped=JSON.parse(readFileSync(join(dir,'transit.json'),'utf8')).tramStops;
+assert(mapped.length>100,'Run make_transit.mjs first');
+const routes=[], met=new Set();
 function add(rough,fixed,anchor=0) {
   // Long straights are mapped as two points; the game wants one at least every 200 m.
   const points=[rough[0]];
@@ -77,7 +81,14 @@ function add(rough,fixed,anchor=0) {
   const c=chain(points),length=c.at(-1);
   if(length<60000) return;
   const keep=fixed.map(s=>Math.round(s)),stops=[...keep];
-  // A stop about every 900 m, on open ground and clear of the two fixed ones.
+  // Mapped stops on this very track, clear of each other, the ends and the two fixed ones.
+  const found=mapped.map((q,i)=>[...nearest(points,c,q),i]).filter(([d,s])=>d<150 && s>15000 && s<length-15000).sort((a,b)=>a[1]-b[1]);
+  for(const [,s,i] of found) {
+    met.add(i);
+    if(stops.every(k=>Math.abs(k-s)>=15000)) stops.push(Math.round(s));
+  }
+  // Without any: one about every 900 m, on open ground.
+  if(!found.length)
   for(let s=45000;s<length-30000;s+=90000) {
     const i=c.findIndex(v=>v>s);
     if(points[i].length>2 || points[i-1].length>2 || keep.some(k=>Math.abs(k-s)<50000)) continue;
@@ -113,6 +124,7 @@ for(const r of routes) {
   console.log(Math.round(c.at(-1)/100),'m',r.stops.length,'stops',r.points.length,'points from',r.points[0].slice(0,2).join(','),'to',r.points.at(-1).slice(0,2).join(','));
 }
 const all=pieces.reduce((n,p)=>n+size(p),0);
+console.log(met.size,'of',mapped.length,'mapped stops are on a line');
 console.log(routes.length,'lines cover',Math.round(far/1e5),'of',Math.round(all/1e5),'km of track');
 assert(far>all*.8);
 const json=JSON.stringify({credit:'\u00a9 OpenStreetMap contributors, ODbL 1.0',routes})+'\n';

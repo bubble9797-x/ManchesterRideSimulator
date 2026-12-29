@@ -268,3 +268,12 @@ Status: implemented with stated limitation.
 - Final checks: relay 11 of 11 with teleports on, 11 of 11 with `allow-player-teleport=false` (`Tools/server/test_editor_relay.ps1 -NoTravel`), offline 82 of 82, menus 44 of 44, garage 13 of 13, 26,812 simulation checks, Go tests. Owner save hash unchanged.
 - The first map tag covered the city centre and broke clicking there; the menu check caught it. The tag now stands above its spot.
 - Not done: packaged build, live relay, two riders travelling together.
+
+### 29 December 2026 | Real tram stops and platforms
+
+- Status: implemented with stated limitation. Geofabrik extract of the owner's approved download, 50.1 MB, MD5 f1bfc6e412244203df30f7e398c5c8f1 matches the published one. Kept in Tools/geo_pipeline/data/pbf (not in Git).
+- transit.json: 152 platforms (was 4, those four are byte-identical), 208 tram stops, bus lanes and reservations unchanged. tram_lines.json: 180 stops at mapped places instead of one every 900 m; tracks unchanged. 140 platforms have a tram stop within 40 m of their middle. Both scripts pass --check.
+- Left out: 33 platforms beside a bridge or tunnel, 12 too far from a line, 8 too tight, 1 under a road. 29 mapped stops are not on one of the 23 lines.
+- Waiting passengers no longer stand through a low station roof (seen at Victoria, fixed and seen again).
+- Checks: city 31 of 32 at four places. "pedestrians use crossings" fails at 53.40466,-2.33856, a suburb with two signal heads, and fails the same with the old tram data. Offline 82 of 82. Pictures of Weaste and Victoria. Owner save hash unchanged.
+- Not done: packaged build, frame times.
