@@ -1,3 +1,20 @@
+# Build 20 candidate, 29 December 2026, not released
+
+Multiplayer fast travel, the garage on both maps, real tram stops and platforms. Game source `af5c5e1a`. File and hash are in `HANDOVER.md`.
+
+| Test | Observed result |
+|---|---|
+| `Tools/Test-OfflineOverhaul.ps1` | All pass: 26,808 and 26,812 simulation checks, Heroes 23, Garage 13, City 8, Phone 82 rendered, relay 11 |
+| Relay with `allow-player-teleport=false` | 11 pass |
+| Menu check | First run 42 of 44: up and down from the first row. Then 44 of 44 three times. The menu follows a moving mouse, which is the likely cause but was not proven |
+| Go tests and vet, both transit scripts with `--check` | pass |
+| Game unpacked from the installer | All 21,136 map cell sizes and the other map files match, responsive for 30 samples, exit 0, real profile unchanged |
+| Two of those games on a throwaway relay 1.6.0 | Both joined free roam as 0.20.0 and left cleanly. No keys were pressed |
+| Upgrade | Installers 4, 5, 6 and 9 to 19 each become Build 20 with matching files and player files kept |
+| Relay 1.6.0 on a copy of the live data | Offers Build 20 to builds 1 to 19. Full download with the Build 3 protocol matched. All 8 accounts kept |
+
+Not tested: fast travel inside the packaged game (the checks exist only in editor builds), the setup window itself, the live server, two PCs over the internet, frame times, installers 7 and 8 (not on this PC).
+
 # Build 19, released 29 December 2026
 
 Bridges and underpasses, motorway traffic, reconnecting, safer saves and relay 1.6.0. Game source `eb44f858`. Files and hashes are in `HANDOVER.md`.

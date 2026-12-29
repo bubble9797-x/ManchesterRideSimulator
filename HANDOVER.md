@@ -2,6 +2,16 @@
 
 Updated 29 December 2026. Branch `ride/menus-friends`, draft pull request 3.
 
+## Build 20 candidate, not released
+
+Version 20 / 0.20.0. Relay 1.6.0 is unchanged, so only the installer would be offered. A release needs the owner's approval.
+
+Frozen candidate in `Saved/Deploy20` (not in Git), built from `af5c5e1a`. Do not rebuild it:
+
+- `ManchesterRide-Setup-20.exe`, 491,655,554 bytes, SHA-256 `4E95A4203521CD318FF18E83153AAAB59F27C2A325BAB74B9DE929E926A82A25`
+- Its checksum is not published and the live server does not hold it. Evidence is at the top of `PROGRESS.md`.
+- Leave the mouse still while `-MRMenuCheck` runs: moving it changes the selected row.
+
 ## Build 19 is live on Windows
 
 Released 29 December 2026 at 00:35 with the owner's approval. Use Build 20 or later for any changed installer.

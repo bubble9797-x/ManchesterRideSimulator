@@ -222,6 +222,8 @@ asked for the online part on 28 December 2026, which replaces the earlier "stric
 - [V] Build 19 candidate: packaged, upgraded from 13 older installers, relay swap and rollback rehearsed: `PROGRESS.md`
 - [V] Build 19 released 29 December 2026 with the owner's approval; live offers checked from builds 1 to 18
 - [B] Build 19 between two PCs over the internet, and a signed-in rider on the live server: not tested
+- [V] Build 20 candidate: packaged, upgraded from 14 older installers, offered by relay 1.6.0 on a copy of the live data: `PROGRESS.md`
+- [B] Build 20 release: waits for the owner's approval
 
 Extra evidence words: **heroes**, **garage**, **models**, **park** = headless checks in `Tools/Test-OfflineOverhaul.ps1` or the
 `-RideCheck` park run; **three clients** = `Tools/server/test_friends.ps1` on a throwaway relay.
