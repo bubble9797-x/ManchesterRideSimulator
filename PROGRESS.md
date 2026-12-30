@@ -1,6 +1,7 @@
 # Build 21 candidate, 30 December 2026, not released
 
 Motorways, kerbs and floating road parts. Reported by the owner: things blocking the motorway, floating roads and kerbs, and the bike floating at kerbs.
+Game source `cd268478`. File and hash are in `HANDOVER.md`.
 
 What was wrong:
 
@@ -20,9 +21,16 @@ What was wrong:
 | Pictures at seven motorway places | looked at: no walls across lanes, no floating kerbs |
 | `Tools/Test-OfflineOverhaul.ps1` | All pass: 26,960 and 26,964 simulation checks, Heroes 23, Garage 13, City 8, Phone 82 rendered, relay 11 |
 | Menu check, and the relay with `allow-player-teleport=false` | 44 pass, 11 pass |
+| Go tests and vet | pass |
+| Game unpacked from the installer | All 21,136 map cell sizes and the other map files match, responsive for 30 samples, exit 0, real profile unchanged |
+| Two of those games on a throwaway relay 1.6.0 | Both joined free roam as 0.21.0 and left cleanly. No keys were pressed |
+| Upgrade | Installers 4, 5, 6 and 9 to 20 each become Build 21 with matching files and player files kept |
+| Relay 1.6.0 on a copy of the live data | Offers Build 21 to builds 1 to 20. Full download with the Build 3 protocol matched. All 8 accounts kept |
 
 Left: the slip road under the M6 at 53.50664,-2.66460 has a bridge about 1.5 m above one side of it. Embankments start with short steep ramps, which are felt as bumps at speed.
 The check now accepts a road surface up to 1.9 m below the middle at the edge of a wide carriageway, as it reported 8 holes where there was road.
+
+Not tested: riding the motorways in the packaged game (the sweeps exist only in editor builds), the other 11 twelfths of raised roads and underpasses, frame times, the setup window itself, the live server, two PCs over the internet.
 # Build 20 candidate, 29 December 2026, not released
 
 Multiplayer fast travel, the garage on both maps, real tram stops and platforms. Game source `af5c5e1a`. File and hash are in `HANDOVER.md`.

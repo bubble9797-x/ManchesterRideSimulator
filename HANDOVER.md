@@ -1,8 +1,28 @@
 # Handover
 
-Updated 29 December 2026. Branch `ride/menus-friends`, draft pull request 3.
+Updated 30 December 2026. Branch `ride/menus-friends`, draft pull request 3.
 
-## Build 20 candidate, not released
+## Build 21 candidate, not released
+
+Version 21 / 0.21.0. Build 20 plus clear motorways and no floating at kerbs. Relay 1.6.0 is unchanged, so only the installer would be
+offered. A release needs the owner's approval.
+
+Frozen candidate in `Saved/Deploy21` (not in Git), built from `cd268478`. Do not rebuild it:
+
+- `ManchesterRide-Setup-21.exe`, 491,651,434 bytes, SHA-256 `32CAC2A9F95BA47D425533E12A94F57AE39467D33E1C3FFAEA491F555DC9BD8E`
+- Its checksum is not published and the live server does not hold it. Evidence is at the top of `PROGRESS.md`.
+
+How the roads work now, all in `World/MRGeoWorld.cpp`:
+
+- A cell asks the road network (`FMRRouteGraph::Wait`) for the roads of the cells next door. `Street` holds roads on the ground,
+  `Passing` those with heights of their own. Kerbs, lamps, trees, signs and walls keep off both.
+- `FBody::Bed` limits how far a road leans towards falling ground. `Level` with `Agree` makes motorways that meet join level.
+- `CityPool` repeats the lean rule for traffic and, near the player, measures the road that was built. Change both together.
+
+Known problems in it: a bridge over the M6 slip road at 53.50664,-2.66460 is too low on one side, and embankments start with short
+steep ramps. The raised roads and underpasses below are as in Build 19.
+
+## Build 20 candidate, not released, replaced by Build 21
 
 Version 20 / 0.20.0. Relay 1.6.0 is unchanged, so only the installer would be offered. A release needs the owner's approval.
 
