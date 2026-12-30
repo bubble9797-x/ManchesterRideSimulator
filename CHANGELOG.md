@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.22.0, Build 22
+## 0.22.0, Build 22 (30 December 2026)
 
 - Motorways are smooth to ride. They climb gently to bridges and embankments instead of starting with a short steep ramp, and lanes that run beside another carriageway no longer have a step along the edge.
 - The bridge over the M6 slip road near North Ashton no longer hangs over the lane, and the walls of raised motorways keep out of the roads beside them.
@@ -9,7 +9,7 @@
 - Streets blend into the raised roads they join instead of ending at a ledge.
 - Trees no longer stand on paths that cross from one map square into the next, and pavements stop where a road goes down into an underpass.
 
-## 0.21.0, Build 21 (not released)
+## 0.21.0, Build 21 (not released on its own, part of Build 22)
 
 - Motorways are far clearer to ride. Bridge ends, parapets, walls, lamp posts and trees no longer stand in the lanes, and where two carriageways or a slip road meet they join level instead of with a wall or a drop. Some short steep bumps are left.
 - Roads that cross from one map square into the next know about each other, so a bridge or slip road no longer stops or floats at the border.
@@ -17,7 +17,7 @@
 - The bike no longer hangs in the air when you ride on or off a kerb or park across one. One wheel can drop over an edge, and the bike tips with it.
 - Traffic drives on the road surface that is really there.
 
-## 0.20.0, Build 20 (not released)
+## 0.20.0, Build 20 (not released on its own, part of Build 22)
 
 - Fast travel to your waypoint works in multiplayer free roam: T on the map, or Fast travel in Map & activities. It lands on a clear road near the marker. Matches and timed routes still refuse it, and a server with `allow-player-teleport=false` does too. No server update is needed.
 - Your garage is marked on both maps, and Map & activities has a row that sets a waypoint to it.
