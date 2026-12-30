@@ -26,9 +26,13 @@ struct MANCHESTERRIDE_API FMRRouteGraph
 	FVector2f GridMin = FVector2f::ZeroVector;
 	int32 GridW = 0, GridH = 0;
 	TArray<TArray<int32>> Buckets;
+	TArray<int32> Stray; // edges that are not part of the main network
 
 	/** Starts loading on first call; returns null until ready (or if routes.bin is missing). */
 	static TSharedPtr<const FMRRouteGraph> Get();
+
+	/** The same, but waits for it (worker threads only). Null after Seconds, or at once if routes.bin is missing. */
+	static TSharedPtr<const FMRRouteGraph> Wait(double Seconds);
 
 	/** Loads and indexes a routes.bin file (used by Get and the tests). */
 	bool Load(const FString& Path);

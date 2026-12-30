@@ -1889,6 +1889,18 @@ void AMRRideVehicle::SimStep(float Dt)
 	}
 	else if (Rear.bHit) Env.SlopePitch = Sim.GroundPitch + NormalSlope(NR);
 	else if (Front.bHit) Env.SlopePitch = Sim.GroundPitch + NormalSlope(NF);
+	if (Rear.bHit != Front.bHit)
+	{
+		const FVector Mount = T.TransformPosition(Origin + (Rear.bHit ? MountF : MountR));
+		const float Rest = Rear.bHit ? Params.Front.RestLength : Params.Rear.RestLength;
+		FHitResult Far;
+		if (GetWorld()->LineTraceSingleByChannel(Far, Mount, Mount - Up * ((Rest + 0.6f) * 100.f), ECC_Visibility, FCollisionQueryParams(SCENE_QUERY_STAT(MRWheelDrop), false, this)))
+		{
+			const FVector D = Rear.bHit ? Far.ImpactPoint - HitR : HitF - Far.ImpactPoint;
+			Env.bDrop = true;
+			Env.DropPitch = Sim.GroundPitch + FMath::Atan2(FVector::DotProduct(D, Up), FMath::Max(10.f, FVector::DotProduct(D, Fwd)));
+		}
+	}
 
 	if(bKnockedOut){Sim.Speed=Sim.LateralSpeed=0; StuntId=0; return;}
 	In.Throttle*=1.f-.14f*DriveHits;
@@ -1903,6 +1915,10 @@ void AMRRideVehicle::SimStep(float Dt)
 	StepAssist=LocalRide.Assists(Assist);
 #endif
 	const MRSim::FStepResult R = MRSim::FRideSimulator::Step(Effective, StepAssist, In, Front, Rear, Env, Sim, Dt);
+	#if WITH_EDITOR
+	static const bool bLogSteps = FParse::Param(FCommandLine::Get(), TEXT("MRKerbLog"));
+	if (bLogSteps) UE_LOG(LogTemp, Display, TEXT("Step z%.2f R%d %.1f F%d %.1f slope %.3f drop%d %.3f -> ground %.3f vz%.3f up %.3f tip %.4f%s air%d comp %.1f %.1f landed%d"), GetActorLocation().Z, Rear.bHit, Rear.Distance * 100.f, Front.bHit, Front.Distance * 100.f, Env.SlopePitch, Env.bDrop, Env.DropPitch, Sim.GroundPitch, Sim.VerticalSpeed, R.Up * 100.f, R.Tip, R.bTipFront ? TEXT("f") : TEXT("r"), Sim.bAirborne, Sim.CompressionRear * 100.f, Sim.CompressionFront * 100.f, R.bLanded);
+#endif
 	Tricks.Update(Params, Sim, In, R, Dt);
 	if (R.bLanded)
 	{
@@ -1925,6 +1941,13 @@ void AMRRideVehicle::SimStep(float Dt)
 
 	FHitResult Hit;
 	AddActorWorldOffset(Delta, true, &Hit);
+	if (Hit.bStartPenetrating)
+	{
+		// The box turned into a wall or a bank with the bike. No swept move works from there, not even falling, and the
+		// bike would hang where it is: out first, then on.
+		AddActorWorldOffset(Hit.Normal * (Hit.PenetrationDepth + 0.5f), false);
+		AddActorWorldOffset(Delta, true, &Hit);
+	}
 	if (Hit.bBlockingHit)
 	{
 		HandleWallHit(Hit);
@@ -1935,11 +1958,17 @@ void AMRRideVehicle::SimStep(float Dt)
 
 	const float NewYaw = GetActorRotation().Yaw + FMath::RadiansToDegrees(R.Yaw);
 	SetActorRotation(FRotator(FMath::RadiansToDegrees(Sim.GroundPitch), NewYaw, 0.f));
+	// The box turns about its middle, but the bike tips about the wheel that is on the ground.
+	if (R.Tip != 0.f) AddActorWorldOffset(FVector(0.f, 0.f, R.Tip * ContactToCenterFwdCm * (R.bTipFront ? -1.f : 1.f)), false);
 }
 
 void AMRRideVehicle::HandleWallHit(const FHitResult& Hit)
 {
 	const FVector N = Hit.ImpactNormal;
+#if WITH_EDITOR
+	static const bool bLogHits = FParse::Param(FCommandLine::Get(), TEXT("MRKerbLog"));
+	if (bLogHits) UE_LOG(LogTemp, Display, TEXT("Box hit %s/%s n(%.2f %.2f %.2f), %.0f cm above the wheels' line, speed %.1f"), *GetNameSafe(Hit.GetActor()), *GetNameSafe(Hit.GetComponent()), N.X, N.Y, N.Z, Hit.ImpactPoint.Z - (GetActorLocation().Z - ContactToCenterUpCm), Sim.Speed);
+#endif
 	if (N.Z > 0.65f)
 	{
 		// The box bottomed out on the ground (very steep transition): treat like a bump stop.
@@ -2083,6 +2112,22 @@ void AMRRideVehicle::DoRespawn(const FVector& Location, float YawDeg)
 	SimAccumulator = 0.f;
 	bServerAcceptNextTeleport = true;
 }
+
+#if WITH_EDITOR
+void AMRRideVehicle::TestWheelGaps(float& Rear, float& Front) const
+{
+	auto Gap = [this](const USceneComponent* Wheel, float Radius)
+	{
+		if (!Wheel) return 0.f;
+		const FVector Hub = Wheel->GetComponentLocation();
+		FHitResult Hit;
+		if (!GetWorld()->LineTraceSingleByChannel(Hit, Hub, Hub - FVector(0, 0, 400), ECC_Visibility, FCollisionQueryParams(NAME_None, false, this))) return 400.f;
+		return FMath::Max(0.f, float(Hit.Distance) - Radius * 100.f);
+	};
+	Rear = Gap(RearWheel, Params.WheelRadiusRear);
+	Front = Gap(FrontWheel, Params.WheelRadiusFront);
+}
+#endif
 
 void AMRRideVehicle::TeleportRider(const FVector2D& Where, float YawDeg)
 {

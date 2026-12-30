@@ -13,6 +13,7 @@ namespace
 	FCriticalSection GRouteLock;
 	TSharedPtr<const FMRRouteGraph> GRoutes;
 	bool GRoutesRequested = false;
+	TAtomic<bool> GRoutesMissing{ false };
 
 	float SegDist(const FVector2f& A, const FVector2f& B, const FVector2f& P, float& OutT)
 	{
@@ -43,11 +44,20 @@ TSharedPtr<const FMRRouteGraph> FMRRouteGraph::Get()
 			}
 			else
 			{
+				GRoutesMissing = true;
 				UE_LOG(LogManchesterRide, Warning, TEXT("Road network missing (%s): run Tools/geo_pipeline/make_routes.mjs"), *Path);
 			}
 		});
 	}
 	return GRoutes;
+}
+
+TSharedPtr<const FMRRouteGraph> FMRRouteGraph::Wait(double Seconds)
+{
+	const double Until = FPlatformTime::Seconds() + Seconds;
+	TSharedPtr<const FMRRouteGraph> G = Get();
+	while (!G && !GRoutesMissing && FPlatformTime::Seconds() < Until) { FPlatformProcess::Sleep(0.01f); G = Get(); }
+	return G;
 }
 
 bool FMRRouteGraph::Load(const FString& Path)
@@ -83,6 +93,7 @@ bool FMRRouteGraph::Load(const FString& Path)
 
 	// Optional extension. Legacy graphs end immediately after the edge records.
 	DeckZ.Reset();
+	Stray.Reset();
 	if (O<Bytes.Num())
 	{
 		if (O+8>Bytes.Num() || FMemory::Memcmp(Bytes.GetData()+O,"MRDZ",4)!=0) return false;
@@ -130,7 +141,7 @@ bool FMRRouteGraph::Load(const FString& Path)
 	for (int32 e = 0; e < Edges.Num(); ++e)
 	{
 		const FEdge& E = Edges[e];
-		if (Find(E.A) != Main) continue;
+		if (Find(E.A) != Main) { Stray.Add(e); continue; }
 		TSet<int32> Seen;
 		for (int32 i = 0; i < E.Num; ++i)
 		// Straights can be mapped as two points far apart: visit every bucket on the way.

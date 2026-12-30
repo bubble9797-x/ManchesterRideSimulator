@@ -63,6 +63,9 @@ on) has to be made again. In the game, `-MRCityCheck -MRSunkCheck [-MRPart=0/2]`
 rider-sized box along the surface of every sunk road both ways, half a metre at a time: no step
 over 35 cm and nothing in the way. With `-MRRaised` it does every road that climbs to a bridge,
 `-MREvery=12` looks at every twelfth cell, `-MROffset=5` picks another twelfth, and `-MRCells=3_0,-1_-3` looks at those only.
+With `-MRMotorways` it rides every lane of the motorways and reports steps over 10 cm. `-MRCityCheck -MRKerbCheck
+-StartLatLon=<place>` rides on and off the kerbs there, parks across them and times how long a wheel hangs in the air.
+`-MRMotorwayCheck` watches the traffic; use `-StartLatLon=53.52840,-2.69950 -benchmarkseconds=125`, other places have fewer cars.
 `-MRUnderpassCheck` rides one underpass.
 
 Rules it follows: ways that run side by side within 2.5 m of height share one height, so there is no

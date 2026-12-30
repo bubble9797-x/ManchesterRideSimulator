@@ -176,6 +176,11 @@ public:
 	bool IsOnFoot() const { return bOnFoot; }
 	/** Puts the rider on the ground at Where (Unreal cm), facing YawDeg, stopped. Used by the map's teleport-to-waypoint. */
 	void TeleportRider(const FVector2D& Where, float YawDeg);
+#if WITH_EDITOR
+	/** Tests: sets off at this speed, and how far each wheel as drawn hangs above what is under it (cm). */
+	void TestRoll(float SpeedMps) { Sim.Speed = SpeedMps; }
+	void TestWheelGaps(float& Rear, float& Front) const;
+#endif
 
 	// ---- Read-only state for HUD / audio ----
 	void ApplyDriveDamage(uint8 Hits,bool Down);

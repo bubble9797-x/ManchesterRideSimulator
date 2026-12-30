@@ -1,3 +1,28 @@
+# Build 21 candidate, 30 December 2026, not released
+
+Motorways, kerbs and floating road parts. Reported by the owner: things blocking the motorway, floating roads and kerbs, and the bike floating at kerbs.
+
+What was wrong:
+
+- A road is built by one map square only. The square next door did not know it was there and put bridge ends, walls, lamp posts, trees and kerbs on it.
+- Bridge approaches were solid walls down to the ground, also where a street passes under them, and had parapets across the lanes that join them.
+- Carriageways and slip roads that run into each other lay at different heights. The lower one now rises to the higher one.
+- The bike stayed level when one wheel lost the ground, so it hung over the edge until it was moved.
+
+| Test | Observed result |
+|---|---|
+| Motorways, same two samples before and after (51 km, 52 squares) | Places with a step or obstacle: 558 before, 97 now. Of 40 cm and more: 218 before, 2 now. Without a road surface: 20 before, 0 now |
+| Motorways, all four samples (91 km) | 147 places, 103 of them 10 to 14 cm. **The check still fails**, as it wants none |
+| Kerbs, 72 rides and 12 times parked in Ancoats | All 4 checks pass. Longest a wheel hung: 0.25 s. Before: it stayed up for 2 to 4 s |
+| Raised roads, one twelfth of the county | 41 places, 45 before. 16 readings without a surface, 13 before, all on one car park ramp at 53.42358,-2.32306 |
+| Underpasses, one twelfth | 18 places, 18 before |
+| Motorway traffic beside the M6 | 5 of 5. 14 cars at once, none touching. At Worsley and on the M56 only 5 cars were in sight, and the check wants 6 |
+| Pictures at seven motorway places | looked at: no walls across lanes, no floating kerbs |
+| `Tools/Test-OfflineOverhaul.ps1` | All pass: 26,960 and 26,964 simulation checks, Heroes 23, Garage 13, City 8, Phone 82 rendered, relay 11 |
+| Menu check, and the relay with `allow-player-teleport=false` | 44 pass, 11 pass |
+
+Left: the slip road under the M6 at 53.50664,-2.66460 has a bridge about 1.5 m above one side of it. Embankments start with short steep ramps, which are felt as bumps at speed.
+The check now accepts a road surface up to 1.9 m below the middle at the edge of a wide carriageway, as it reported 8 holes where there was road.
 # Build 20 candidate, 29 December 2026, not released
 
 Multiplayer fast travel, the garage on both maps, real tram stops and platforms. Game source `af5c5e1a`. File and hash are in `HANDOVER.md`.

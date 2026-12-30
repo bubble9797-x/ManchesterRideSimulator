@@ -108,7 +108,14 @@ struct FHarness
 		if (CR.bHit && CF.bHit) Env.SlopePitch = std::atan2(G.Height(FX) - G.Height(RX), std::max(0.1f, FX - RX));
 		else if (CR.bHit) Env.SlopePitch = SlopeAt(RX);
 		else if (CF.bHit) Env.SlopePitch = SlopeAt(FX);
+		Env.bDrop = false;
+		if (CR.bHit != CF.bHit && (CR.bHit ? FZ - G.Height(FX) - P.Front.RestLength : RZ - G.Height(RX) - P.Rear.RestLength) < 0.6f)
+		{
+			Env.bDrop = true;
+			Env.DropPitch = std::atan2(G.Height(FX) - G.Height(RX), std::max(0.1f, FX - RX));
+		}
 		const FStepResult R = FRideSimulator::Step(P, A, In, CF, CR, Env, S, Dt);
+		if (R.bTipFront) Z -= R.Tip * P.Wheelbase; // here the body turns about the rear contact
 		if (!S.bAirborne && !R.bLanded)
 		{
 			X += R.Forward * std::cos(S.GroundPitch);
@@ -149,6 +156,15 @@ struct FHarness
 		S.Speed = Speed;
 	}
 
+	/** How far each wheel hangs above the ground under it (m). */
+	void Gaps(float& Rear, float& Front) const
+	{
+		float RX, RZ, FX, FZ;
+		MountPositions(RX, RZ, FX, FZ);
+		Rear = std::max(0.f, RZ - G.Height(RX) - P.Rear.RestLength);
+		Front = std::max(0.f, FZ - G.Height(FX) - P.Front.RestLength);
+	}
+
 	bool HasEvent(ETrick T) const
 	{
 		for (auto& E : Events) if (E.Trick == T) return true;
@@ -183,6 +199,44 @@ static void TestRest()
 	CHECK(Sag > 0.15f && Sag < 0.40f, "front sag %.2f", Sag);
 	CHECK(std::fabs(H.S.VerticalSpeed) < 0.05f, "vz %.3f", H.S.VerticalSpeed);
 	CHECK(!H.bEverCrashed, "crashed");
+}
+
+static void TestKerbs()
+{
+	std::printf("[kerbs] stopping half way off a kerb, and riding on and off one, leaves no wheel in the air\n");
+	for (const char* Id : { "ebike_fullsus", "bmx_street", "moto_sport1000", "escooter_commuter" })
+	{
+		// Front wheel over the edge, and stopped there.
+		FHarness Half(V(Id));
+		Half.Run(1.f, FRiderInput());
+		const float Edge = Half.X + Half.P.Wheelbase * 0.6f;
+		Half.G.Height = [Edge](float X) { return X < Edge ? 0.f : -0.16f; };
+		Half.Run(2.f, FRiderInput());
+		float Rear = 0.f, Front = 0.f;
+		Half.Gaps(Rear, Front);
+		CHECK(Front < 0.02f && Rear < 0.02f, "%s stopped off a kerb: front %.2f m, rear %.2f m in the air", Id, Front, Rear);
+		CHECK(!Half.bEverCrashed && Finite(Half.S), "%s crashed at a kerb", Id);
+		for (const float Speed : { 2.f, 5.f, 10.f })
+			for (const float Rise : { -0.16f, -0.12f, 0.12f, 0.16f })
+			{
+				FHarness H(V(Id));
+				H.G.Height = [Rise](float X) { return X < 4.f ? 0.f : X < 4.08f ? Rise * (X - 4.f) / 0.08f : Rise; };
+				H.Launch(Speed);
+				float Longest = 0.f, Hung = 0.f;
+				for (int i = 0; i < 480; ++i)
+				{
+					H.S.Speed = std::max(H.S.Speed, H.S.bCrashed ? 0.f : Speed * 0.9f);
+					H.Step(FRiderInput());
+					H.Gaps(Rear, Front);
+					Hung = std::max(Rear, Front) > 0.04f ? Hung + 1.f / 120.f : 0.f;
+					Longest = std::max(Longest, Hung);
+				}
+				CHECK(!H.bEverCrashed && Finite(H.S), "%s crashed on a %.2f m kerb at %.0f m/s", Id, Rise, Speed);
+				// A hop up a 16 cm ledge takes about half a second at speed. What must not happen is a bike that stays up.
+				CHECK(Longest < 0.55f, "%s hung %.2f s over a %.2f m kerb at %.0f m/s", Id, Longest, Rise, Speed);
+				CHECK(std::fabs(H.S.Pitch) < 0.03f && !H.S.bAirborne, "%s not level after a %.2f m kerb at %.0f m/s: pitch %.2f", Id, Rise, Speed, H.S.Pitch);
+			}
+	}
 }
 
 static void TestReverse()
@@ -1187,6 +1241,7 @@ int main(int Argc, char** Argv)
 	}
 	TestRest();
 	TestEBikeAssist();
+	TestKerbs();
 	TestReverse();
 	TestBraking();
 	TestCasualWheelie();

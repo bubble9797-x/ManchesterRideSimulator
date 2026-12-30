@@ -692,17 +692,25 @@ struct FMRCityPool
 				float Ground=0;
 				if (!World->GetGroundHeight(XY.X,XY.Y,Ground)) break;
 				{
+					// The same rules as the road itself (Ribbon and Bed in MRGeoWorld.cpp).
 					const float* Z0=G.DeckZ.Find(E.First+A.Segment);
 					const float* Z1=G.DeckZ.Find(E.First+Next);
+					const FVector2D Mid=P+Dir*A.Along;
+					float Centre=Ground;
+					World->GetGroundHeight(Mid.X,Mid.Y,Centre);
+					if (!Walk && !SegmentRoad.Sunk() && (SegmentRoad.Kind()<=3 || SegmentRoad.Motorway())) Ground=FMath::Max(Ground,Centre-float(FVector2D::Distance(XY,Mid))*(SegmentRoad.Motorway()?.05f:.12f));
 					if (Z0 && Z1)
 					{
-						// The same rule as the road itself (Ribbon in MRGeoWorld.cpp).
-						const FVector2D Mid=P+Dir*A.Along;
-						float Deck=FMath::Lerp(*Z0,*Z1,A.Along/Len),Centre=Ground;
-						World->GetGroundHeight(Mid.X,Mid.Y,Centre);
+						float Deck=FMath::Lerp(*Z0,*Z1,A.Along/Len);
 						if (!SegmentRoad.Sunk()) Deck=FMath::Max(Deck,Centre);
 						Ground=MRDeckSurface(Deck,Centre,Ground);
 					}
+				}
+				if (!Walk && (SegmentRoad.Kind()<=3 || SegmentRoad.Motorway()) && Dist<12000)
+				{
+					// Where roads meet or lie on a slope the surface is no plain matter: drive on what is there.
+					FHitResult Top;
+					if (World->GetWorld()->LineTraceSingleByObjectType(Top,FVector(XY,Ground+210),FVector(XY,Ground-210),FCollisionObjectQueryParams(ECC_WorldStatic)) && Top.ImpactNormal.Z>.85) Ground=float(Top.ImpactPoint.Z)-12;
 				}
 				A.Far=Dist>(A.Far?8500.:10000.);
 				A.Pos=FVector(XY,Ground+5);

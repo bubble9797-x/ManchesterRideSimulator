@@ -889,8 +889,10 @@ void AMRPlayerController::CheckCityTraffic()
 		if (Next<0) Ways.SetNumZeroed(G->Nodes.Num());
 		if (Next<0) for (const auto& E:G->Edges) { if (Ways[E.A]<9) ++Ways[E.A]; if (Ways[E.B]<9) ++Ways[E.B]; }
 		static const bool bRaised=FParse::Param(FCommandLine::Get(),TEXT("MRRaised"));
+		// With -MRMotorways it is every motorway and slip road, in strips across its whole width, and a step of 10 cm counts.
+		static const bool bFast=FParse::Param(FCommandLine::Get(),TEXT("MRMotorways"));
 		if (Next<0) for (int32 e=0;e<G->Edges.Num();++e)
-			if (bRaised ? !MRCity::FRoad{G->Edges[e].Flags}.Sunk() && (G->DeckZ.Contains(G->Edges[e].First) || G->DeckZ.Contains(G->Edges[e].First+G->Edges[e].Num-1)) : MRCity::FRoad{G->Edges[e].Flags}.Sunk())
+			if (bFast ? G->Edges[e].Motorway() : bRaised ? !MRCity::FRoad{G->Edges[e].Flags}.Sunk() && (G->DeckZ.Contains(G->Edges[e].First) || G->DeckZ.Contains(G->Edges[e].First+G->Edges[e].Num-1)) : MRCity::FRoad{G->Edges[e].Flags}.Sunk())
 			{
 				const FVector2f M=G->Points[G->Edges[e].First];
 				Places.FindOrAdd(FIntPoint(FMath::FloorToInt32(M.X/25600),FMath::FloorToInt32(M.Y/25600))).Add(e);
@@ -931,13 +933,19 @@ void AMRPlayerController::CheckCityTraffic()
 				for (int32 i=0;i+1<E.Num;++i)
 				{
 					const float* Z0=G->DeckZ.Find(E.First+i); const float* Z1=G->DeckZ.Find(E.First+i+1);
-					if (!Z0 || !Z1) continue;
-					const FVector A(FVector2D(G->Points[E.First+i]),*Z0),B(FVector2D(G->Points[E.First+i+1]),*Z1);
+					if (!bFast && (!Z0 || !Z1)) continue;
+					const FVector2D Pa(G->Points[E.First+i]),Pb(G->Points[E.First+i+1]);
+					float Ga=0,Gb=0;
+					AMRGeoWorld::GetGroundHeight(Pa.X,Pa.Y,Ga); AMRGeoWorld::GetGroundHeight(Pb.X,Pb.Y,Gb);
+					const FVector A(Pa,Z0?*Z0:Ga),B(Pb,Z1?*Z1:Gb);
+					if (FVector::Dist2D(A,B)<1) continue;
 					const FVector Dir=(B-A).GetSafeNormal2D(), Left(Dir.Y,-Dir.X,0);
 					Metres+=FVector::Dist(A,B)/100;
-					for (const float Lane:{-Side,Side})
+					TArray<float,TInlineAllocator<12>> Strips;
+					if (bFast) { const int32 N=FMath::Max(2,FMath::CeilToInt32((Half*2-160)/250)); for (int32 k=0;k<=N;++k) Strips.Add(FMath::Lerp(80-Half,Half-80,float(k)/N)); }
+					else { Strips.Add(-Side); if (Side!=0) Strips.Add(Side); }
+					for (const float Lane:Strips)
 					{
-						if (Lane==Side && Side==0) break;
 						for (const bool Back:{false,true})
 						{
 							const double Stop0=i==0 && Ways[E.A]<2?100:0,Stop1=i+2==E.Num && Ways[E.B]<2?100:0;
@@ -958,29 +966,32 @@ void AMRPlayerController::CheckCityTraffic()
 									if (Blocked<=400) UE_LOG(LogTemp,Display,TEXT("Sunk: blocked at (%.0f, %.0f) %s, kind %u, group %s, %.0f cm up, normal %.2f %.2f %.2f%s"),At.X,At.Y,Back?TEXT("backwards"):TEXT("forwards"),MRCity::FRoad{E.Flags}.Kind(),*Group(H),Up,H.ImpactNormal.X,H.ImpactNormal.Y,H.ImpactNormal.Z,H.bStartPenetrating?TEXT(" (inside it)"):TEXT(""));
 								};
 								// What a wheel stands on: the highest surface not above Top. It is a ball, as a line would fall through the hair between two pieces of road.
+								bool bOn=false;
 								auto Road=[&](const FVector& On,double Top,FHitResult& Out)
 								{
 									TArray<FHitResult> Hits;
-									GetWorld()->SweepMultiByObjectType(Hits,FVector(On.X,On.Y,Top+12),FVector(On.X,On.Y,Top-300),FQuat::Identity,FCollisionObjectQueryParams(ECC_WorldStatic),FCollisionShape::MakeSphere(12),FCollisionQueryParams(NAME_None,false,V));
-									for (const auto& H:Hits) if (Stops(H) && !H.bStartPenetrating) { Out=H; return true; }
+									GetWorld()->SweepMultiByObjectType(Hits,FVector(On.X,On.Y,Top+12),FVector(On.X,On.Y,Top-(bFast && !bOn?400:300)),FQuat::Identity,FCollisionObjectQueryParams(ECC_WorldStatic),FCollisionShape::MakeSphere(12),FCollisionQueryParams(NAME_None,false,V));
+									// The edge of a wide carriageway may lie well below its middle, next to a lower one; down there only a road counts.
+									for (const auto& H:Hits) if (Stops(H) && !H.bStartPenetrating) { Out=H; const int32 Kind=FCString::Atoi(*Group(H)); return H.ImpactPoint.Z>=Top-300 || (Kind>=1 && Kind<=6); }
 									return false;
 								};
 								// Along the surface itself, half a metre at a time: no step over 35 cm, and nothing in the way of the rider above it.
 								const int32 Steps=FMath::Max(1,FMath::CeilToInt32(FVector::Dist2D(From,To)/50));
 								double Z=From.Z;
-								bool bOn=false;
+								double Rise=0;
 								for (int32 k=0;k<=Steps;++k)
 								{
 									const FVector Here=FMath::Lerp(From,To,double(k)/Steps),Q=FMath::Lerp(From,To,double(FMath::Max(0,k-1))/Steps);
 									FHitResult Floor;
-									if (!Road(Here,bOn?Z+60:Here.Z+110,Floor))
+									if (!Road(Here,bOn?Z+60:Here.Z+(bFast?210:110),Floor)) // roads drawn into each other take the higher one, up to 2 m above their own line
 									{
 										if (bOn || k==0) { ++NoFloor; if (NoFloor<=20) UE_LOG(LogTemp,Display,TEXT("Sunk: no road surface at (%.0f, %.0f), kind %u"),Here.X,Here.Y,MRCity::FRoad{E.Flags}.Kind()); }
 										bOn=false;
 										continue;
 									}
 									const double Now=Floor.ImpactPoint.Z,Was=bOn?Z:Now;
-									if (Now-Was>35) Report(Here,Floor,Now-Was);
+									if (Now-Was-(bFast?FMath::Clamp(Rise,0.,10.):0.)>(bFast?10:35)) Report(Here,Floor,Now-Was);
+									Rise=Now-Was;
 									TArray<FHitResult> Hits;
 									GetWorld()->SweepMultiByObjectType(Hits,FVector(Q.X,Q.Y,Was+110),FVector(Here.X,Here.Y,Now+110+(k?0:1)),Dir.ToOrientationQuat(),FCollisionObjectQueryParams(ECC_WorldStatic),FCollisionShape::MakeBox(FVector(40,28,50)),FCollisionQueryParams(NAME_None,false,V));
 									for (const auto& H:Hits)
@@ -1005,8 +1016,99 @@ void AMRPlayerController::CheckCityTraffic()
 			else { UE_LOG(LogTemp,Error,TEXT("CityCheck FAIL %s"),Test); }
 		};
 		Check(((Edges>50 && Metres>1000) || FCString::Strifind(FCommandLine::Get(),TEXT("MRCells="))) && Edges && !Unsettled,TEXT("sunk roads looked at"));
-		Check(!Blocked,bRaised?TEXT("nothing stands in the way on a raised road"):TEXT("nothing stands in the way in an underpass"));
+		Check(!Blocked,bFast?TEXT("nothing stands in the way on a motorway"):bRaised?TEXT("nothing stands in the way on a raised road"):TEXT("nothing stands in the way in an underpass"));
 		Check(!NoFloor,TEXT("a road surface all the way through"));
+		FPlatformMisc::RequestExit(false);
+		return;
+	}
+	if (FParse::Param(FCommandLine::Get(),TEXT("MRKerbCheck")))
+	{
+		// Rides on and off the kerbs of the streets near -StartLatLon, and parks across them: how long does a wheel hang in the air?
+		struct FSpot { FVector2D Edge,Along,Out; };
+		static TArray<FSpot> Spots; static int32 Case=-1,Crashes=0,Rides=0,Floating=0,Parked=0,Badly=0; static double Since=0,Hung=0,Longest=0,Worst=0,WorstPark=0;
+		constexpr int32 PerSpot=14;
+		static const float Speeds[3]={3,7,12},Angles[2]={30,70};
+		const auto G=FMRRouteGraph::Get(); auto* V=GetVehicle();
+		const double Now=GetWorld()->GetTimeSeconds();
+		if (!G || !V || Now<4) return;
+		if (Case<0)
+		{
+			if (!Geo->SettleStreaming(60)) return;
+			const FVector2D Here(V->GetActorLocation());
+			auto Height=[&](const FVector2D& P){ FHitResult H; float Z=0; AMRGeoWorld::GetGroundHeight(P.X,P.Y,Z); return GetWorld()->LineTraceSingleByChannel(H,FVector(P,Z+150),FVector(P,Z-100),ECC_Visibility,FCollisionQueryParams(NAME_None,false,V))?H.ImpactPoint.Z:-1e9; };
+			for (const auto& E:G->Edges)
+			{
+				const MRCity::FRoad Way{E.Flags};
+				if (Way.Kind()>2 || Way.Roundabout() || Way.Bridge() || Way.Width()<500 || Spots.Num()>=6) continue;
+				for (int32 i=0;i+1<E.Num;++i)
+				{
+					const FVector2D A(G->Points[E.First+i]),B(G->Points[E.First+i+1]),M=(A+B)*.5,D=(B-A).GetSafeNormal();
+					if (FVector2D::Distance(A,B)<4000 || FVector2D::Distance(M,Here)>45000 || Spots.ContainsByPredicate([&](const FSpot& S){ return FVector2D::Distance(S.Edge,M)<6000; })) continue;
+					const FVector2D Out(D.Y,-D.X),Edge=M+Out*(Way.Width()*.5);
+					bool bKerb=true; // for the whole ride, with nothing standing on it
+					for (int32 k=-1;k<=4;++k)
+					{
+						const FVector2D At=Edge+D*(k*400.); const double Low=Height(At-Out*60.),High=Height(At+Out*60.);
+						FHitResult H;
+						bKerb&=High-Low>7 && High-Low<18 && !GetWorld()->SweepSingleByChannel(H,FVector(At-Out*760.,High+80),FVector(At+Out*360.,High+80),FQuat::Identity,ECC_Pawn,FCollisionShape::MakeSphere(35),FCollisionQueryParams(NAME_None,false,V));
+					}
+					if (bKerb) { Spots.Add({Edge,D,Out}); break; }
+				}
+			}
+			UE_LOG(LogTemp,Display,TEXT("Kerbs: %d places"),Spots.Num());
+			Case=0; Since=0;
+		}
+		if (Case<Spots.Num()*PerSpot)
+		{
+			static bool bRolling=false;
+const FSpot& S=Spots[Case/PerSpot]; const int32 K=Case%PerSpot; const bool bPark=K>=12,bOff=K%2==0;
+			const float Speed=bPark?0:Speeds[(K/2)%3],Angle=bPark?90:Angles[K/6];
+			if (Since<=0)
+			{
+				const FVector2D To=bOff?-S.Out:S.Out;
+				const FVector2D Dir=(S.Along*FMath::Cos(FMath::DegreesToRadians(Angle))+To*FMath::Sin(FMath::DegreesToRadians(Angle))).GetSafeNormal();
+				const FVector2D From=bPark?S.Edge:S.Edge-To*(bOff?110.:220.);
+				V->TeleportRider(From,FMath::RadiansToDegrees(FMath::Atan2(Dir.Y,Dir.X)));
+				V->TestRoll(0); V->SetRiderInput(MRSim::FRiderInput());
+				Since=Now; Hung=Longest=0; bRolling=bPark; return;
+			}
+			// It arrives half a metre up. Let it come to rest first, or its bounce is taken for the kerb's.
+			if (!bRolling)
+			{
+				if (Now-Since<.8) return;
+				V->TestRoll(Speed); bRolling=true; Since=Now; return;
+			}
+			const FVector2D Here(V->GetActorLocation()); const double Side=(Here-S.Edge)|S.Out,Time=Now-Since;
+			float Rear=0,Front=0; V->TestWheelGaps(Rear,Front);
+			static const bool bLog=FParse::Param(FCommandLine::Get(),TEXT("MRKerbLog"));
+			if (bLog) { const auto& B=V->GetSimState(); UE_LOG(LogTemp,Display,TEXT("Kerb case %d %s t%.2f side %.0f z%.1f v%.1f vz%.2f ground %.3f pitch %.3f air%d F%d R%d gaps %.0f %.0f"),Case,bPark?TEXT("park"):bOff?TEXT("off"):TEXT("on"),Time,Side,V->GetActorLocation().Z,B.Speed,B.VerticalSpeed,B.GroundPitch,B.Pitch,B.bAirborne,B.bFrontGrounded,B.bRearGrounded,Rear,Front); }
+			if (!bPark && !V->GetSimState().bCrashed) { Hung=FMath::Max(Rear,Front)>6?Hung+GetWorld()->GetDeltaSeconds():0; Longest=FMath::Max(Longest,Hung); }
+			const bool bDone=bPark?Time>2:Time>1.8 || Side>210 || Side<-600 || V->GetSimState().bCrashed;
+			if (!bDone) return;
+			if (bPark)
+			{
+				++Parked; const float Gap=FMath::Max(Rear,Front); WorstPark=FMath::Max(WorstPark,double(Gap));
+				if (Gap>4) { ++Badly; UE_LOG(LogTemp,Display,TEXT("Kerbs: parked at (%.0f, %.0f) facing %s, wheels %.0f and %.0f cm up"),S.Edge.X,S.Edge.Y,bOff?TEXT("the road"):TEXT("the pavement"),Rear,Front); }
+			}
+			else
+			{
+				++Rides; Crashes+=V->GetSimState().bCrashed; Worst=FMath::Max(Worst,Longest);
+				if (Longest>.4 || V->GetSimState().bCrashed) { Floating+=Longest>.4; UE_LOG(LogTemp,Display,TEXT("Kerbs: %s at (%.0f, %.0f), %.0f m/s, %.0f degrees: a wheel hung %.2f s%s"),bOff?TEXT("off"):TEXT("on"),S.Edge.X,S.Edge.Y,Speed,Angle,Longest,V->GetSimState().bCrashed?TEXT(", crashed"):TEXT("")); }
+			}
+			++Case; Since=0;
+			return;
+		}
+		CheckPhase=-1;
+		UE_LOG(LogTemp,Display,TEXT("Kerbs: %d rides, %d hung over 0.4 s, worst %.2f s, %d crashes; parked %d times, %d with a wheel up, worst %.1f cm"),Rides,Floating,Worst,Crashes,Parked,Badly,WorstPark);
+		auto Check=[](bool Passed,const TCHAR* Test)
+		{
+			if(Passed) { UE_LOG(LogTemp,Display,TEXT("CityCheck PASS %s"),Test); }
+			else { UE_LOG(LogTemp,Error,TEXT("CityCheck FAIL %s"),Test); }
+		};
+		Check(Rides>=36,TEXT("enough kerbs to ride over"));
+		Check(!Floating,TEXT("no wheel left hanging after a kerb"));
+		Check(!Badly,TEXT("both wheels down when parked across a kerb"));
+		Check(!Crashes,TEXT("a kerb does not throw the rider off"));
 		FPlatformMisc::RequestExit(false);
 		return;
 	}
