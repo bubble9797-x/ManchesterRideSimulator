@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.21.0, Build 21 (not released)
+
+- Motorways are far clearer to ride. Bridge ends, parapets, walls, lamp posts and trees no longer stand in the lanes, and where two carriageways or a slip road meet they join level instead of with a wall or a drop. Some short steep bumps are left.
+- Roads that cross from one map square into the next know about each other, so a bridge or slip road no longer stops or floats at the border.
+- Kerbs, pavements and the edges of roads follow the ground and the road beside them instead of hanging in the air.
+- The bike no longer hangs in the air when you ride on or off a kerb or park across one. One wheel can drop over an edge, and the bike tips with it.
+- Traffic drives on the road surface that is really there.
+
 ## 0.20.0, Build 20 (not released)
 
 - Fast travel to your waypoint works in multiplayer free roam: T on the map, or Fast travel in Map & activities. It lands on a clear road near the marker. Matches and timed routes still refuse it, and a server with `allow-player-teleport=false` does too. No server update is needed.
