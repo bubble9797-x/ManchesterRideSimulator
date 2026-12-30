@@ -240,6 +240,9 @@ namespace MRNet
 	void FServerLink::SendRaw(const uint8_t* D, int N)
 	{
 		if (Sock == ~uintptr_t(0)) return;
+#if WITH_EDITOR
+		if (bCut) return;
+#endif
 		sendto((SOCKET)Sock, (const char*)D, N, 0, (const sockaddr*)PeerAddr, sizeof(sockaddr_in));
 	}
 
@@ -353,6 +356,9 @@ namespace MRNet
 			int FromLen = sizeof(From);
 			const int N = recvfrom((SOCKET)Sock, (char*)Buf, sizeof(Buf), 0, (sockaddr*)&From, &FromLen);
 			if (N <= 0) break;
+#if WITH_EDITOR
+			if (bCut) continue;
+#endif
 			const sockaddr_in* Peer = (const sockaddr_in*)PeerAddr;
 			if (From.sin_addr.s_addr != Peer->sin_addr.s_addr || From.sin_port != Peer->sin_port) continue; // not our server
 			BytesIn += N;

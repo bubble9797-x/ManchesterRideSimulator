@@ -4,6 +4,7 @@
 #include "InputAction.h"
 #include "InputMappingContext.h"
 #include "InputModifiers.h"
+#include "InputTriggers.h"
 
 namespace
 {
@@ -65,6 +66,7 @@ void UMRInputConfig::CreateActions()
 	LookPad      = MakeAction(this, TEXT("IA_LookPad"), EInputActionValueType::Axis2D);
 	CameraToggle = MakeAction(this, TEXT("IA_Camera"), EInputActionValueType::Boolean);
 	Respawn      = MakeAction(this, TEXT("IA_Respawn"), EInputActionValueType::Boolean);
+	SelfDestruct = MakeAction(this, TEXT("IA_SelfDestruct"), EInputActionValueType::Boolean);
 	OpenMenu     = MakeAction(this, TEXT("IA_Menu"), EInputActionValueType::Boolean);
 	PlayerList   = MakeAction(this, TEXT("IA_PlayerList"), EInputActionValueType::Boolean);
 	Replay       = MakeAction(this, TEXT("IA_Replay"), EInputActionValueType::Boolean);
@@ -98,7 +100,7 @@ void UMRInputConfig::CreateActions()
 		{ TEXT("RearBrake"),  NSLOCTEXT("MR", "BRear", "Rear brake"),               RearBrake,    EKeys::X,           EKeys::Gamepad_LeftShoulder },
 		{ TEXT("Wheelie"),    NSLOCTEXT("MR", "BWheelie", "Wheelie"),               Wheelie,      EKeys::LeftShift,   EKeys::Gamepad_RightShoulder },
 		{ TEXT("Stand"), NSLOCTEXT("MR", "BStand", "Stand on pegs / sprint on foot"), Stand, EKeys::F, EKeys::Gamepad_LeftThumbstick },
-		{ TEXT("Dismount"), NSLOCTEXT("MR", "BDismount", "Dismount / walk"), Dismount, EKeys::G, EKeys::Gamepad_Special_Right },
+		{ TEXT("Dismount"), NSLOCTEXT("MR", "BDismount", "Get off / on (hold on a pad)"), Dismount, EKeys::G, EKeys::Gamepad_DPad_Down },
 		{ TEXT("Hop"),        NSLOCTEXT("MR", "BHop", "Bunny hop / jump"),          Hop,          EKeys::SpaceBar,    EKeys::Gamepad_FaceButton_Bottom },
 		{ TEXT("Clutch"),     NSLOCTEXT("MR", "BClutch", "Clutch (hold)"),          Clutch,       EKeys::LeftControl, EKeys::Gamepad_FaceButton_Right },
 		{ TEXT("GearUp"),     NSLOCTEXT("MR", "BGearUp", "Gear up"),                GearUp,       EKeys::E,           EKeys::Gamepad_FaceButton_Top },
@@ -107,6 +109,7 @@ void UMRInputConfig::CreateActions()
 		{ TEXT("AssistDown"), NSLOCTEXT("MR", "BAssistDown", "E-bike assist down"), AssistDown,   EKeys::PageDown,    EKeys::Gamepad_DPad_Down },
 		{ TEXT("Camera"),     NSLOCTEXT("MR", "BCamera", "Camera (1st / 3rd)"),     CameraToggle, EKeys::C,           FKey() },
 		{ TEXT("Respawn"),    NSLOCTEXT("MR", "BRespawn", "Respawn"),               Respawn,      EKeys::R,           EKeys::Gamepad_DPad_Left },
+		{ TEXT("SelfDestruct"), NSLOCTEXT("MR", "BSelfDestruct", "Self-destruct (hold)"), SelfDestruct, EKeys::K, FKey() },
 		{ TEXT("PlayerList"), NSLOCTEXT("MR", "BPlayers", "Player list"),           PlayerList,   EKeys::Tab,         EKeys::Gamepad_DPad_Right },
 		{ TEXT("Map"),        NSLOCTEXT("MR", "BMap", "Map (full screen)"),           OpenMap,      EKeys::M,           EKeys::Gamepad_RightThumbstick },
 		{ TEXT("Replay"),     NSLOCTEXT("MR", "BReplay", "Replay last 30 seconds"),   Replay,       EKeys::F9,          FKey() },
@@ -166,9 +169,25 @@ void UMRInputConfig::Rebuild(const TArray<FMRKeyBinding>& Overrides, bool bInver
 			if (Pad.IsValid()) CombatContext->MapKey(B.Action, Pad);
 			continue;
 		}
-		R->MapKey(B.Action, Kb);
+		FEnhancedActionKeyMapping& KeyMap = R->MapKey(B.Action, Kb);
+		const bool bFoot = B.Action == Dismount;
+		if (bFoot) KeyMap.Triggers.Add(NewObject<UInputTriggerPressed>(R));
+		if (B.Action == SelfDestruct) // held on purpose, never a slip
+		{
+			UInputTriggerHold* Hold = NewObject<UInputTriggerHold>(R);
+			Hold->HoldTimeThreshold = 0.9f;
+			Hold->bIsOneShot = true;
+			KeyMap.Triggers.Add(Hold);
+		}
 		if (!Pad.IsValid()) continue;
 		FEnhancedActionKeyMapping& PadMap = R->MapKey(B.Action, Pad);
+		if (bFoot) // a tap on the same button still does its riding job
+		{
+			UInputTriggerHold* Hold = NewObject<UInputTriggerHold>(R);
+			Hold->HoldTimeThreshold = 0.45f;
+			Hold->bIsOneShot = true;
+			PadMap.Triggers.Add(Hold);
+		}
 		if (Pad.IsAnalog()) AddDeadZone(R, PadMap, 0.05f);
 	}
 

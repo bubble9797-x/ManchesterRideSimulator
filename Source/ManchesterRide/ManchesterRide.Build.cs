@@ -14,7 +14,7 @@ public class ManchesterRide : ModuleRules
 		{
 			"Core",
 			"CoreUObject",
-			"Engine", "RHI",
+			"Engine", "RHI", "RenderCore",
 			"HTTP",
 			"InputCore",
 			"EnhancedInput",

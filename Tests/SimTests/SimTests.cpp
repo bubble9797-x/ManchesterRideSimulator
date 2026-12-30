@@ -14,6 +14,8 @@
 #include "RadioSynth.h"
 #include "DriveBy.h"
 #include "PlayMode.h"
+#include "Heroes.h"
+#include "Tuning.h"
 
 #include <algorithm>
 #include <cmath>
@@ -106,7 +108,14 @@ struct FHarness
 		if (CR.bHit && CF.bHit) Env.SlopePitch = std::atan2(G.Height(FX) - G.Height(RX), std::max(0.1f, FX - RX));
 		else if (CR.bHit) Env.SlopePitch = SlopeAt(RX);
 		else if (CF.bHit) Env.SlopePitch = SlopeAt(FX);
+		Env.bDrop = false;
+		if (CR.bHit != CF.bHit && (CR.bHit ? FZ - G.Height(FX) - P.Front.RestLength : RZ - G.Height(RX) - P.Rear.RestLength) < 0.6f)
+		{
+			Env.bDrop = true;
+			Env.DropPitch = std::atan2(G.Height(FX) - G.Height(RX), std::max(0.1f, FX - RX));
+		}
 		const FStepResult R = FRideSimulator::Step(P, A, In, CF, CR, Env, S, Dt);
+		if (R.bTipFront) Z -= R.Tip * P.Wheelbase; // here the body turns about the rear contact
 		if (!S.bAirborne && !R.bLanded)
 		{
 			X += R.Forward * std::cos(S.GroundPitch);
@@ -147,6 +156,15 @@ struct FHarness
 		S.Speed = Speed;
 	}
 
+	/** How far each wheel hangs above the ground under it (m). */
+	void Gaps(float& Rear, float& Front) const
+	{
+		float RX, RZ, FX, FZ;
+		MountPositions(RX, RZ, FX, FZ);
+		Rear = std::max(0.f, RZ - G.Height(RX) - P.Rear.RestLength);
+		Front = std::max(0.f, FZ - G.Height(FX) - P.Front.RestLength);
+	}
+
 	bool HasEvent(ETrick T) const
 	{
 		for (auto& E : Events) if (E.Trick == T) return true;
@@ -181,6 +199,44 @@ static void TestRest()
 	CHECK(Sag > 0.15f && Sag < 0.40f, "front sag %.2f", Sag);
 	CHECK(std::fabs(H.S.VerticalSpeed) < 0.05f, "vz %.3f", H.S.VerticalSpeed);
 	CHECK(!H.bEverCrashed, "crashed");
+}
+
+static void TestKerbs()
+{
+	std::printf("[kerbs] stopping half way off a kerb, and riding on and off one, leaves no wheel in the air\n");
+	for (const char* Id : { "ebike_fullsus", "bmx_street", "moto_sport1000", "escooter_commuter" })
+	{
+		// Front wheel over the edge, and stopped there.
+		FHarness Half(V(Id));
+		Half.Run(1.f, FRiderInput());
+		const float Edge = Half.X + Half.P.Wheelbase * 0.6f;
+		Half.G.Height = [Edge](float X) { return X < Edge ? 0.f : -0.16f; };
+		Half.Run(2.f, FRiderInput());
+		float Rear = 0.f, Front = 0.f;
+		Half.Gaps(Rear, Front);
+		CHECK(Front < 0.02f && Rear < 0.02f, "%s stopped off a kerb: front %.2f m, rear %.2f m in the air", Id, Front, Rear);
+		CHECK(!Half.bEverCrashed && Finite(Half.S), "%s crashed at a kerb", Id);
+		for (const float Speed : { 2.f, 5.f, 10.f })
+			for (const float Rise : { -0.16f, -0.12f, 0.12f, 0.16f })
+			{
+				FHarness H(V(Id));
+				H.G.Height = [Rise](float X) { return X < 4.f ? 0.f : X < 4.08f ? Rise * (X - 4.f) / 0.08f : Rise; };
+				H.Launch(Speed);
+				float Longest = 0.f, Hung = 0.f;
+				for (int i = 0; i < 480; ++i)
+				{
+					H.S.Speed = std::max(H.S.Speed, H.S.bCrashed ? 0.f : Speed * 0.9f);
+					H.Step(FRiderInput());
+					H.Gaps(Rear, Front);
+					Hung = std::max(Rear, Front) > 0.04f ? Hung + 1.f / 120.f : 0.f;
+					Longest = std::max(Longest, Hung);
+				}
+				CHECK(!H.bEverCrashed && Finite(H.S), "%s crashed on a %.2f m kerb at %.0f m/s", Id, Rise, Speed);
+				// A hop up a 16 cm ledge takes about half a second at speed. What must not happen is a bike that stays up.
+				CHECK(Longest < 0.55f, "%s hung %.2f s over a %.2f m kerb at %.0f m/s", Id, Longest, Rise, Speed);
+				CHECK(std::fabs(H.S.Pitch) < 0.03f && !H.S.bAirborne, "%s not level after a %.2f m kerb at %.0f m/s: pitch %.2f", Id, Rise, Speed, H.S.Pitch);
+			}
+	}
 }
 
 static void TestReverse()
@@ -592,6 +648,13 @@ static void TestLooseParts()
 	CHECK(WalkStep(1,0,0).Ahead==0 && WalkStep(1,0,0).Lift==0, "feet move while standing still");
 	CHECK(WalkStep(0,2,0).Ahead>.9f && WalkStep(0,2,1).Ahead<.6f && WalkStep(0,2,1).Ahead>.4f, "a sore leg takes shorter steps");
 	CHECK(WalkStep(4.71f,2,0).Lift>.9f && WalkStep(4.71f,2,1).Lift<.4f && WalkStep(1.57f,2,0).Lift==0, "feet lift only on the way forward");
+	CHECK(FootGait(1.4f).Run==0 && FootGait(5.6f).Run==1 && FootGait(5.6f).Stride>FootGait(1.4f).Stride*1.8f, "running needs longer strides");
+	CHECK(FootSpeed(true,false)>5 && FootSpeed(true,true)==FootSpeed(false,false), "a winded rider cannot sprint");
+	FFootJump Leap; Leap.Start(); float Peak=0, Aloft=0; bool Down=false;
+	while (!Down && Aloft<5) { Down=Leap.Tick(1/60.f,1,0); Peak=std::max(Peak,Leap.Height); Aloft+=1/60.f; }
+	CHECK(Down && Peak>.7f && Peak<1.f && Aloft>.7f && Aloft<1.f && Leap.Height==0 && Leap.Landed==0, "jump %.2f m for %.2f s", Peak, Aloft);
+	FFootJump Drop; Drop.Start(); Aloft=0; while (!Drop.Tick(1/60.f,1,-3) && Aloft<5) Aloft+=1/60.f;
+	CHECK(Drop.Height==-3 && Aloft>1.2f && Aloft<1.6f, "a jump off a ledge lands below it");
 	CHECK(LampOutput(0)==1 && LampOutput(.7f)>0 && LampOutput(.7f)<1 && LampOutput(1)==0, "headlight dims, then fails");
 	FPartWear Nose; Nose.Front=1;
 	CHECK(Nose.Panel(EPanel::Wheel,1)==1 && Nose.Panel(EPanel::Wheel,-1)==0, "a front impact buckles only the front wheel");
@@ -605,21 +668,205 @@ static void TestLooseParts()
 	CHECK(Left.Loose(EPanel::Mirror,-1) && !Left.Loose(EPanel::Mirror,1), "wrong mirror came off");
 }
 
+static void TestTuning()
+{
+	std::printf("[tuning] parts, conversion kits, and every combination stays rideable\n");
+	auto Top = [](const FVehicleParams& P, bool* Bad = nullptr, float* Early = nullptr)
+	{
+		FHarness H(P);
+		H.A.bAutoShift = true;
+		FRiderInput In; In.Throttle = 1.f; In.AssistLevel = 3;
+		H.Run(4.f, In);
+		if (Early) *Early = H.S.Speed;
+		H.Run(36.f, In);
+		if (Bad) *Bad = H.bEverCrashed || !Finite(H.S) || H.S.Speed > P.TopSpeed + 0.5f;
+		return H.S.Speed;
+	};
+	for (uint32_t C = 0; C < (1u << 15); C += 37) CHECK(FTune::FromCode(FTune::FromCode(C).Code()).Code() == FTune::FromCode(C).Code(), "code %u", C);
+	FTune Wild; Wild.Power = 99; Wild.Kit = -4; Wild.Gearing = 7;
+	CHECK(FTune::FromCode(Wild.Code()).Power == 3 && FTune::FromCode(Wild.Code()).Kit == 0 && FTune::FromCode(Wild.Code()).Gearing == 2, "out of range parts are clamped");
+
+	std::set<int> Seen;
+	int Kits = 0;
+	for (const FVehicleEntry& E : FVehicleCatalog::All())
+	{
+		const FVehicleParams Same = ApplyTune(E.Params, FTune());
+		CHECK(Same.Mass == E.Params.Mass && Same.TopSpeed == E.Params.TopSpeed && Same.Front.Stiffness == E.Params.Front.Stiffness && Same.LandingStrength == 1.f, "%s changed with no parts", E.Id.c_str());
+		if (E.Params.Powertrain.Type != EPowertrain::Pedal)
+		{
+			FTune K; K.Kit = 3;
+			CHECK(ApplyTune(E.Params, K).ConversionKit == 0 && ApplyTune(E.Params, K).Mass == E.Params.Mass, "%s took a bicycle kit", E.Id.c_str());
+		}
+		// The slow, full checks: the first four of each type cover every powertrain and frame.
+		const int Cat = int(E.Params.Category);
+		int Slot = 0;
+		while (Slot < 4 && Seen.count(Cat * 10 + Slot)) ++Slot;
+		if (Slot == 4) continue;
+		Seen.insert(Cat * 10 + Slot);
+		bool Bad = false;
+		float Quick0 = 0, Quick1 = 0;
+		const float Stock = Top(E.Params);
+		FTune Full; Full.Power = Full.Suspension = Full.Tyres = Full.Brakes = Full.Weight = 3; Full.Gearing = 2;
+		const float Fast = Top(ApplyTune(E.Params, Full), &Bad);
+		CHECK(!Bad, "%s unsafe with every part", E.Id.c_str());
+		CHECK(Fast > Stock * 1.04f, "%s no faster: %.1f to %.1f", E.Id.c_str(), Stock, Fast);
+		FTune Low; Low.Gearing = 1; Low.Power = 1;
+		Top(E.Params, nullptr, &Quick0); Top(ApplyTune(E.Params, Low), &Bad, &Quick1);
+		CHECK(!Bad && Quick1 > Quick0, "%s no quicker off the line: %.1f to %.1f", E.Id.c_str(), Quick0, Quick1);
+		if (!CanFitKit(E.Params)) continue;
+		float Last = 0;
+		for (int K = 1; K < int(EKit::Count); ++K)
+		{
+			FTune T; T.Kit = K;
+			const FVehicleParams P = ApplyTune(E.Params, T);
+			float Early = 0;
+			const float V = Top(P, &Bad, &Early);
+			CHECK(!Bad && P.ConversionKit == K, "%s kit %d unsafe", E.Id.c_str(), K);
+			CHECK(Early > Quick0 || K == 1, "%s kit %d is slower away: %.1f against %.1f", E.Id.c_str(), K, Early, Quick0);
+			CHECK(K < 3 || V > Last, "%s kit %d no faster than the one before", E.Id.c_str(), K);
+			CHECK(K < 4 || V * 2.237f > 45.f, "%s extreme kit only reaches %.0f mph", E.Id.c_str(), V * 2.237f);
+			Last = V;
+			// Full throttle with the balance held must not throw a casual rider off.
+			FHarness H(P);
+			H.Launch(5.f);
+			FRiderInput In; In.Throttle = 0.35f; In.bWheelie = true;
+			H.Run(6.f, In);
+			CHECK(!H.bEverCrashed && Finite(H.S), "%s kit %d loops out", E.Id.c_str(), K);
+			++Kits;
+		}
+	}
+	std::printf("    %d kit fittings ridden\n", Kits);
+
+	// Better suspension survives a drop that throws the standard bike.
+	const FVehicleEntry* Hard = FVehicleCatalog::Find("ebike_hardtail");
+	CHECK(Hard != nullptr, "default bike missing");
+	if (Hard)
+	{
+		auto Survives = [&](int Level, float Metres)
+		{
+			FTune T; T.Suspension = Level;
+			const FVehicleParams P = ApplyTune(Hard->Params, T);
+			FHarness H(P);
+			H.G.Height = [Metres](float X) { return X < 12.f ? Metres : 0.f; };
+			H.Z = Metres;
+			H.Launch(6.f);
+			FRiderInput In; In.Throttle = 0.3f;
+			H.Run(5.f, In);
+			return !H.bEverCrashed;
+		};
+		float Drop0 = 0, Drop3 = 0;
+		for (float M = 0.5f; M < 8.f; M += 0.25f) { if (Survives(0, M)) Drop0 = M; if (Survives(3, M)) Drop3 = M; }
+		std::printf("    biggest drop ridden out: standard %.2f m, best suspension %.2f m\n", Drop0, Drop3);
+		CHECK(Drop3 > Drop0 * 1.3f, "suspension %.2f m to %.2f m", Drop0, Drop3);
+	}
+}
+
 static void TestPlayModes()
 {
 	using namespace MRSim;
 	int Combat=0;
-	for (const EPlayMode M : { EPlayMode::FreeRoam, EPlayMode::TimedRoute, EPlayMode::DriveBy, EPlayMode::Online })
+	for (const EPlayMode M : { EPlayMode::FreeRoam, EPlayMode::TimedRoute, EPlayMode::DriveBy, EPlayMode::Online, EPlayMode::Heroes, EPlayMode::DriveByOnline })
 	{
 		const FPlayRules R=RulesFor(M);
+		const bool Guns=M==EPlayMode::DriveBy || M==EPlayMode::DriveByOnline;
+		CHECK(R.Powers==(M==EPlayMode::Heroes), "powers in mode %d", int(M));
+		CHECK(R.Crowd==(M==EPlayMode::Heroes || M==EPlayMode::DriveBy), "NPC gun in mode %d", int(M));
+		CHECK(!R.Crowd || !R.Dismount, "getting off in mode %d", int(M));
+		CHECK(!R.Powers || (!R.Records && !R.Condition && !R.Trainer), "powers must not touch riding progress");
 		Combat+=R.Combat;
-		CHECK(R.Combat==(M==EPlayMode::DriveBy), "combat in mode %d", int(M));
+		CHECK(R.Combat==Guns, "combat in mode %d", int(M));
+		CHECK(!Guns || !R.Dismount, "getting off in Drive By");
 		CHECK(!R.Combat || !R.Records, "combat must not write riding records");
 	}
 	const FPlayRules Online=RulesFor(EPlayMode::Online), Timed=RulesFor(EPlayMode::TimedRoute);
-	CHECK(Combat==1, "combat modes %d", Combat);
-	CHECK(!Online.Trainer && !Online.Travel && !Online.FreeCamera && !Online.Condition, "online allows solo systems");
+	CHECK(Combat==2, "combat modes %d", Combat);
+	const FPlayRules Duel=RulesFor(EPlayMode::DriveByOnline);
+	CHECK(!Duel.Trainer && !Duel.Travel && !Duel.FreeCamera && !Duel.Crowd && !Duel.Condition, "Drive By against riders allows solo systems");
+	CHECK(Online.Travel, "online free roam has fast travel");
+	CHECK(!Online.Trainer && !Online.FreeCamera && !Online.Condition, "online allows solo systems");
 	CHECK(!Timed.Trainer && !Timed.Travel && !Timed.FreeCamera, "timed route allows shortcuts");
+}
+
+static void TestHeroes()
+{
+	using namespace MRHero;
+	std::printf("[heroes] an even cast, fair fights and a match that ends\n");
+	std::set<std::string> Names, Moves;
+	int Villains = 0;
+	for (int I = 0; I < Count; ++I)
+	{
+		const FHero& H = Hero(I);
+		Villains += H.Villain;
+		CHECK(Names.insert(H.Name).second, "%s twice", H.Name);
+		CHECK(H.Health >= 100 && H.Speed >= 5 && H.Jump >= 2, "%s has no chance", H.Name);
+		CHECK(H.Powers[0].Damage > 0 && H.Powers[0].Wait < 1, "%s has no quick attack", H.Name);
+		for (const FPower& P : H.Powers) CHECK(Moves.insert(P.Name).second && P.Cost <= 100 && P.Wait > 0, "%s: %s", H.Name, P.Name);
+	}
+	CHECK(Villains == PerSide && Count == 2 * PerSide, "%d villains of %d", Villains, Count);
+
+	// Everyone against everyone, standing in reach: no fight is instant or endless, nobody always wins.
+	int Wins[Count] = {}, Fights = 0;
+	float Quickest = 1e9f, Longest = 0;
+	for (int A = 0; A < Count; ++A) for (int B = 0; B < Count; ++B)
+	{
+		if (Hero(A).Villain == Hero(B).Villain) continue;
+		const FHero* Who[2] = { &Hero(A), &Hero(B) };
+		FState S[2]; S[0].Reset(*Who[0]); S[1].Reset(*Who[1]);
+		float T = 0;
+		for (; T < 120 && S[0].Alive() && S[1].Alive(); T += .05f)
+			for (int N = 0; N < 2; ++N)
+			{
+				S[N].Tick(*Who[N], .05f);
+				const int P = Choose(*Who[N], S[N], 2.5f, 1);
+				if (S[N].Use(*Who[N], P)) S[1 - N].Hurt(Who[N]->Powers[P].Damage);
+				CHECK(S[N].Energy >= 0 && S[N].Energy <= 100 && S[N].Health <= Who[N]->Health, "%s broke a limit", Who[N]->Name);
+			}
+		CHECK(T > 2.f && T < 60.f, "%s against %s took %.1f s", Who[0]->Name, Who[1]->Name, T);
+		Quickest = std::min(Quickest, T); Longest = std::max(Longest, T);
+		++Fights; ++Wins[S[0].Alive() ? A : B];
+	}
+	for (int I = 0; I < Count; ++I) CHECK(Wins[I] > 0 && Wins[I] < 2 * PerSide, "%s won %d of %d", Hero(I).Name, Wins[I], 2 * PerSide);
+	std::printf("    %d duels, %.1f to %.1f s\n", Fights, Quickest, Longest);
+
+	const FHero& H = Hero(0);
+	FState S; S.Reset(H);
+	CHECK(S.Use(H, 0) && !S.Use(H, 0), "a power ignored its wait");
+	CHECK(!S.Use(H, 7) && !S.Use(H, -1), "no such power");
+	S.Hurt(1e6f);
+	CHECK(!S.Alive() && !S.Use(H, 1) && !S.Hurt(5), "the fallen keep fighting");
+	FMatch M;
+	for (int I = 0; I < WinScore + 5; ++I) M.Down(true);
+	CHECK(M.Over() && M.HeroesWon() && M.Score[0] == WinScore, "a match must stop at its score");
+}
+
+static void TestGunMods()
+{
+	using namespace MRDrive;
+	std::printf("[gun parts] every part changes the gun and none is simply better\n");
+	for (int T = 0; T < ToolCount; ++T)
+	{
+		const FTool& Base = Tool(T);
+		const FTool Same = Fit(Base, 0);
+		CHECK(Same.Damage == Base.Damage && Same.Wait == Base.Wait && Same.Cost == Base.Cost && Same.Cone == Base.Cone && Same.Range == Base.Range, "%s changed with no parts", Base.Name);
+		for (int Slot = 0; Slot < GunSlots; ++Slot) for (int P = 1; P < GunParts; ++P)
+		{
+			const FTool F = Fit(Base, WithPart(0, Slot, P));
+			const bool Better = F.Damage > Base.Damage || F.Wait < Base.Wait || F.Cost < Base.Cost || F.Cone > Base.Cone || F.Range > Base.Range || F.Targets > Base.Targets || F.Slow > Base.Slow;
+			const bool Worse = F.Damage < Base.Damage || F.Wait > Base.Wait || F.Cost > Base.Cost || F.Cone < Base.Cone || F.Range < Base.Range;
+			CHECK(Better && Worse, "%s %s has no trade-off", Base.Name, PartName(Slot, P));
+		}
+		for (int Code = 0; Code < 64; ++Code)
+		{
+			const FTool F = Fit(Base, Code);
+			CHECK(F.Damage > 0 && F.Wait > .05f && F.Cost > 0 && F.Cost <= 100 && F.Range > 5 && F.Targets >= Base.Targets, "%s parts %d", Base.Name, Code);
+			CHECK(F.Damage / F.Wait < 2.6f * Base.Damage / Base.Wait, "%s parts %d is far too strong", Base.Name, Code);
+		}
+	}
+	FArena A; A.Mods[0] = WithPart(0, 0, 1);
+	FDrone D; D.Type = EDrone::Guard; D.Health = 4; D.Pos = { Tool(0).Range * 1.1, 0, 1 };
+	A.Drones.push_back(D);
+	CHECK(A.Fire(0, { 0, 0, 1 }, { 1, 0, 0 }) == 1, "a long barrel must reach further");
+	CHECK(PartOf(WithPart(WithPart(0, 2, 3), 0, 1), 2) == 3, "parts share a slot");
 }
 
 static void TestDriveBy()
@@ -872,6 +1119,15 @@ int main(int Argc, char** Argv)
 		CHECK(Dual.TrafficLane(-1,true,false,lane) && lane==-150,"one way bypass");
 		CHECK(Street.TrafficLane(0,true,false,lane) && lane==Street.Offset(false),"unmarked street unchanged");
 		CHECK(FRoad{1}.Offset(false)==0 && FRoad{0}.Cruise(true)==720,"legacy road defaults");
+		// M60 as the map has it: three lanes, 15.25 m with its hard shoulder, 70 mph. Then a slip road of one lane and one of two.
+		const FRoad M60{1u|(3u<<3)|(8u<<8)|(153u<<16)|(70u<<24)}, Slip{1u|(1u<<3)|(8u<<8)|(70u<<16)}, Slip2{1u|(2u<<3)|(8u<<8)|(70u<<16)};
+		CHECK(M60.Motorway() && Slip.Motorway() && !Dual.Motorway() && !M60.Sunk() && FRoad{M60.Flags|(1u<<31)}.Sunk(),"motorway and underpass flags");
+		CHECK(M60.Cruise(false)==2700 && M60.Cruise(true)==2350 && Slip.Cruise(false)==1500 && FRoad{M60.Flags|(1u<<31)}.Cruise(false)==2700,"motorway speeds");
+		CHECK(M60.MotorwayLane(0)>M60.MotorwayLane(1) && M60.MotorwayLane(1)>M60.MotorwayLane(2),"the slow lane is on the left");
+		CHECK(M60.MotorwayLane(0)==365 && M60.MotorwayLane(1)==0 && M60.MotorwayLane(2)==-365 && M60.MotorwayLane(0)+182+200<M60.Width()*.5f,"in the middle of the carriageway, clear of its edge");
+		CHECK(Slip.MotorwayLane(0)==0 && Slip2.MotorwayLane(0)==175 && Slip2.MotorwayLane(1)==-175,"slip road lanes fit the road");
+		CHECK(M60.MotorwayLane(2)==M60.MotorwayLane(5) && Slip.MotorwayLane(0)==Slip.MotorwayLane(2),"no lane that is not there");
+		CHECK(M60.Rank()<Slip.Rank() && Slip.Rank()<=FRoad{0}.Rank(),"slip roads give way to the motorway");
 		const FApproach Enter{1,2,520,1}, Circle{1,0,850,2}, Equal{1,2,520,2}, Remote{3,0,50,3};
 		CHECK(Enter.YieldsTo(Circle) && !Circle.YieldsTo(Enter),"give way to circulating traffic");
 		CHECK(Equal.YieldsTo(Enter) && !Enter.YieldsTo(Equal),"stable merge order");
@@ -955,6 +1211,19 @@ int main(int Argc, char** Argv)
 			Smooth=Smooth && Step>=0 && Step<90.1f;
 		}
 		CHECK(Smooth && Two.Position(Two.TripTime()+1)==Two.Length,"two-stop tram speed and terminus");
+		const FTramLine Same(109000,{13000,71500}), Long(900000,{45000,135000,225000,400000,860000});
+		bool Equal=std::abs(Same.TripTime()-Two.TripTime())<.01f, Steady=true;
+		for (int i=0;i<Two.TripTime()*10;++i) Equal=Equal && std::abs(Same.Position(i*.1f)-Two.Position(i*.1f))<1.f;
+		CHECK(Equal,"a line with two stops keeps the old timetable");
+		for (int i=0;i<Long.TripTime()*10;++i)
+		{
+			const float Step=Long.Position((i+1)*.1f)-Long.Position(i*.1f);
+			Steady=Steady && Step>-.1f && Step<90.6f;
+		}
+		CHECK(Steady && Long.Position(-5)==0 && Long.Position(Long.TripTime()+1)==Long.Length,"long line speed and terminals");
+		bool Served=true;
+		for (size_t i=0;i<Long.Stops.size();++i) Served=Served && std::abs(Long.Position(Long.Arrivals[i]+6)-Long.Stops[i])<.5f;
+		CHECK(Served,"every stop of a long line is served");
 	}
 	{
 		auto FreeFall=[](float Scale){
@@ -972,6 +1241,7 @@ int main(int Argc, char** Argv)
 	}
 	TestRest();
 	TestEBikeAssist();
+	TestKerbs();
 	TestReverse();
 	TestBraking();
 	TestCasualWheelie();
@@ -1051,7 +1321,10 @@ int main(int Argc, char** Argv)
 	TestRadio();
 	TestLooseParts();
 	TestPlayModes();
+	TestTuning();
 	TestDriveBy();
+	TestGunMods();
+	TestHeroes();
 	std::printf("\n%d checks, %d failures\n", GChecks, GFailures);
 	return GFailures == 0 ? 0 : 1;
 }

@@ -16,16 +16,28 @@ namespace MRNet
 	enum : uint8_t
 	{
 		// client -> server
-		CLogin = 0x01, CState = 0x02, CLook = 0x03, CChat = 0x04, CVoice = 0x05, CPing = 0x06, CFileReq = 0x07, CBye = 0x08, CLogout = 0x09, CDriveBy = 0x0A, CPulse = 0x0B, CFocus = 0x0C,
+		CLogin = 0x01, CState = 0x02, CLook = 0x03, CChat = 0x04, CVoice = 0x05, CPing = 0x06, CFileReq = 0x07, CBye = 0x08, CLogout = 0x09, CDriveBy = 0x0A, CPulse = 0x0B, CFocus = 0x0C, CSocial = 0x10, CRoom = 0x11, CFight = 0x12,
 		// server -> client
 		SLoginResult = 0x81, SPlayer = 0x82, SPlayerLeave = 0x83, SStates = 0x84, SChat = 0x85, SKick = 0x86, SVoice = 0x87,
-		SPong = 0x88, SFileChunk = 0x89, STeleport = 0x8A, SEnv = 0x8B, SUpdate = 0x8C, SPings = 0x8D, SPulse = 0x8E, SFocus = 0x8F,
+		SPong = 0x88, SFileChunk = 0x89, STeleport = 0x8A, SEnv = 0x8B, SUpdate = 0x8C, SPings = 0x8D, SPulse = 0x8E, SFocus = 0x8F, SSocial = 0x91, SRoom = 0x92, SFight = 0x93,
 	};
 	enum : uint8_t
 	{
 		LoginOK = 0, LoginBadPassword = 1, LoginNeedUpdate = 2, LoginBanned = 3, LoginFull = 4, LoginNotWhitelist = 5, LoginBadName = 6,
 		LoginSlowDown = 7, LoginTaken = 8, LoginNoAccount = 9, LoginRegClosed = 10, LoginBadToken = 11,
 	};
+	// Friends and ride-outs, same numbers as Server/social.go. Both sides only use these with build 15 and later.
+	enum : uint8_t { ActAdd = 1, ActAccept = 2, ActDecline = 3, ActCancel = 4, ActRemove = 5, ActBlock = 6, ActUnblock = 7, ActMeet = 8, ActInvite = 9, ActAnswer = 10, ActLeave = 11, ActUninvite = 12 };
+	enum : uint8_t { SocList = 0, SocSet = 1, SocResult = 2, SocNotice = 3, SocRide = 4, SocInvite = 5, SocGone = 6 };
+	// Player servers, same numbers as Server/rooms.go. Build 17 and later.
+	enum : uint8_t { RoomList = 0, RoomHost = 1, RoomJoin = 2, RoomLeave = 3, RoomKick = 4, RoomSky = 5, RoomClose = 6 };
+	enum : uint8_t { RoomPage = 0, RoomHere = 1, RoomAnswer = 2 };
+	// Heroes & Villains on a player server, same numbers as Server/fights.go.
+	enum : uint8_t { FightEnter = 0, FightQuit = 1, FightPose = 2, FightPower = 3, FightHit = 4, FightDown = 5 };
+	enum : uint8_t { FightWho = 0, FightPoses = 1, FightPowers = 2, FightHits = 3, FightFell = 4, FightScores = 5 };
+	// Drive By between riders, same numbers as Server/drive.go. Build 18 and later.
+	enum : uint8_t { DriveShot = 16 };
+	enum : uint8_t { DriveShots = 16, DriveShield = 17, DriveFell = 18, DriveTable = 19 };
 	enum : uint8_t { ChatPlayer = 0, ChatSystem = 1, ChatPrivate = 2, ChatServer = 3, ChatError = 4, ChatAction = 5 };
 	constexpr uint16_t ProtoVersion = 1;
 	constexpr int StateSize = 35;
@@ -101,6 +113,9 @@ namespace MRNet
 		std::string GetServerFingerprint() const;
 		float GetRttMs() const { return float(Srtt); }
 		uint64_t GetBytesIn() const { return BytesIn; }
+#if WITH_EDITOR
+		bool bCut = false; // tests: nothing gets in or out, as when the internet drops
+#endif
 
 	private:
 		void Fail(const std::string& Why);

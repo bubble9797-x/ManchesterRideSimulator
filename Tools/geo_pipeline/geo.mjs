@@ -59,6 +59,8 @@ export function toLatLon(east, north, lat0 = ORIGIN.lat, lon0 = ORIGIN.lon) {
 }
 
 /** Local metres -> Unreal centimetres (+X east, +Y south). */
+/** Width in metres of one carriageway of a motorway or dual carriageway, which OSM maps one by one: its lanes and a strip each side. */
+export const carriageway = (cls, lanes) => (cls === 'motorway' ? lanes * 3.65 + 4.3 : Math.min(14, lanes * 3.5 + 1.5));
 export const toUnreal = (east, north) => ({ x: east * 100, y: -north * 100 });
 
 /** Great-circle distance (m), used only for validation. */

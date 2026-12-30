@@ -9,8 +9,10 @@
 #include "Net/MRNetTypes.h"
 #include "RideSim.h"
 #include "TrickTracker.h"
+#include "Vehicles/MRBodyRig.h"
 #include "MRRideVehicle.generated.h"
 
+enum class EMRVisMat : uint8;
 class UBoxComponent;
 class UCapsuleComponent;
 class UPhysicsConstraintComponent;
@@ -74,6 +76,10 @@ public:
 	// ---- Configuration (server sets before FinishSpawning; replicated) ----
 	UFUNCTION(BlueprintCallable, Category = "Vehicle")
 	void InitVehicle(FName InVehicleId, FLinearColor InPaint, FLinearColor InJacket, FLinearColor InHelmet);
+	/** Workshop parts, as MRSim::FTune::Code(). The rider sets it; the host copies it to everyone. */
+	void SetTune(int32 Code);
+	int32 GetTune() const { return TuneCode; }
+	UFUNCTION(Server, Reliable) void ServerSetTune(int32 Code);
 	/** Character editor look; rebuilds the rider (server sets it, replicates to all). */
 	void SetRiderLook(const FMRRiderLook& InLook);
 	const FMRRiderLook& GetRiderLook() const { return RiderLook; }
@@ -93,6 +99,9 @@ public:
 
 	UFUNCTION(BlueprintCallable, Category = "Camera") void CycleCameraMode();
 	void SetCameraMode(EMRCameraMode Mode);
+	/** Menu camera: 0 home, 1 bike without the rider, 2 rider close-up, 3 from behind, 4 the other side. */
+	void SetPreview(int32 Style);
+	void TurnPreview(float Yaw, float Pitch) { PreviewTurn = FRotator(FMath::Clamp(PreviewTurn.Pitch + Pitch, -30.f, 6.f), FRotator::NormalizeAxis(PreviewTurn.Yaw + Yaw), 0.f); }
 	virtual void CalcCamera(float DeltaTime,FMinimalViewInfo& OutResult) override;
 	void BeginHandsetView();
 	void EndHandsetView();
@@ -117,10 +126,26 @@ public:
 	const MRSim::FRiderInput& GetRiderInput() const { return Input; }
 	void ClearPulse();
 	void FocusPulse(FRotator View, bool bLaunch);
+	/** Which Drive By gun is in the hand (MRDrive::ToolCount is the NPC gun) and the parts on it. */
+	void SetBlaster(int32 Tool, int32 Code) { BlasterTool = FMath::Clamp(Tool, 0, 6); BlasterCode = Code & 63; }
+	FVector GetMuzzle() const { return BlasterMuzzle; }
+	/** Stands the bike with its back wheel at Foot (on a floor or the ground), ready to ride. */
+	void PlaceAt(const FTransform& Foot);
+	static class UMaterialInstanceDynamic* MakeBikeMaterial(UObject* Outer, class UMaterialInterface* Base, EMRVisMat Kind,
+		const FLinearColor& Frame, const FLinearColor& Rim, const FLinearColor& Plastic, FName Id);
+	/** Unseen and untouchable while the player is somebody else (Heroes & Villains). */
+	void SetGhost(bool bOn);
+	void FollowGhost(const FVector& At, float YawDeg);
+	bool IsGhost() const { return bGhost; }
 	bool IsFocusingPulse() const { return PulseHold > 0.f; }
 private:
-	UPROPERTY(Transient) TObjectPtr<UStaticMeshComponent> PulseCore;
-	UPROPERTY(Transient) TObjectPtr<UStaticMeshComponent> PulseShell;
+	UPROPERTY(Transient) TObjectPtr<UProceduralMeshComponent> Blaster;
+	int32 BlasterTool = 0, BlasterCode = 0, BlasterKey = -1;
+	float BlasterLength = 30.f;
+	FVector BlasterMuzzle = FVector::ZeroVector;
+	void BuildBlaster();
+	bool bGhost = false;
+	FTransform GhostFrom;
 	UPROPERTY(Transient) TObjectPtr<UStaticMeshComponent> PulseTrail;
 	FRotator PulseView = FRotator::ZeroRotator, PulseFollow = FRotator::ZeroRotator;
 	float PulseHold = 0, PulseBlend = 0, PulseFlash = 0;
@@ -131,12 +156,31 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Vehicle") void RequestRespawn();
 	/** Toggles low-speed on-foot mode; G by default. */
 	void ToggleOnFoot();
+	void SelfDestruct();
+	/** Thrown off by another rider's shot. Gets up like after any other crash. */
+	void KnockOff();
+	bool IsBlown() const { return bBlown; }
+#if WITH_DEV_AUTOMATION_TESTS
+	const FMRBodyRig& GetRig() const { return Rig; }
+	int32 GetWreckPieces() const { return WreckPieces; }
+#endif
+	/** Why the rider cannot get on or off now. Empty: they can. */
+	FString FootProblem() const;
+	/** The bike left standing while the rider walks. */
+	bool HasParkedBike() const { return ParkedParts.Num() > 0; }
+	FVector GetParkedLocation() const { return ParkedAt.GetLocation(); }
 #if WITH_DEV_AUTOMATION_TESTS
 	bool CheckWalking();
+	int32 WalkShow = 0; // pictures: 1 walk, 2 sprint, 3 sprint and jump
 #endif
 	bool IsOnFoot() const { return bOnFoot; }
 	/** Puts the rider on the ground at Where (Unreal cm), facing YawDeg, stopped. Used by the map's teleport-to-waypoint. */
 	void TeleportRider(const FVector2D& Where, float YawDeg);
+#if WITH_EDITOR
+	/** Tests: sets off at this speed, and how far each wheel as drawn hangs above what is under it (cm). */
+	void TestRoll(float SpeedMps) { Sim.Speed = SpeedMps; }
+	void TestWheelGaps(float& Rear, float& Front) const;
+#endif
 
 	// ---- Read-only state for HUD / audio ----
 	void ApplyDriveDamage(uint8 Hits,bool Down);
@@ -148,6 +192,9 @@ public:
 	uint8 DisplayStunt = 0;
 	float StuntBlend = 0, StuntClock = 0;
 	const MRSim::FRideState& GetSimState() const { return Sim; }
+	// The HUD follows the simulation clock, including slow motion and instant recovery.
+	static constexpr float CrashRespawnDelay = 4.5f;
+	float GetCrashElapsed() const { return CrashRespawnTimer; }
 	const MRSim::FVehicleParams& GetParams() const { return Params; }
 	const MRSim::FTrickTracker& GetTricks() const { return Tricks; }
 	const TArray<FMRTrickPopup>& GetTrickPopups() const { return TrickPopups; }
@@ -193,7 +240,15 @@ protected:
 	FVector RigBarPivot=FVector::ZeroVector;
 	float WalkPace=0, WalkPhase=0; // on foot: m/s and step angle
 	FVector RideBox=FVector(80,25,45); // collision to put back when remounting
-	void WalkMove(float Dt, float Forward, float Turn);
+	void WalkMove(float Dt, float Forward, float Turn, bool bSprint = false, bool bJump = false);
+	MRSim::FFootJump FootJump;
+	float FootFloor=0;      // ground height at take-off, cm
+	bool bJumpHeld=false;
+	FTransform ParkedAt;
+	UPROPERTY(Transient) TArray<TObjectPtr<USceneComponent>> ParkedParts;
+	void ParkBike();
+	void ClearParkedBike();
+	void ShowBike(bool bShow);
 	UPROPERTY(Transient) TObjectPtr<UProceduralMeshComponent> DamageMist;
 	float MistDelay=0;
 	void UpdateDamageEffects(float Dt);
@@ -218,10 +273,12 @@ protected:
 	// Body movement (see UpdateRiderPose): weight shifts, foot down, standing, crash ragdoll.
 	FMRRiderPose LastRiderPose;           // body space, last IK pose
 	FMRRiderRagdoll Ragdoll;
-	UPROPERTY(Transient) TArray<TObjectPtr<UCapsuleComponent>> CrashBodies;
-	UPROPERTY(Transient) TArray<TObjectPtr<UPhysicsConstraintComponent>> CrashJoints;
+	UPROPERTY(Transient) FMRBodyRig Rig;
+	bool bBlown = false;     // blown up: no bike and no riding until the respawn
+	int32 WreckPieces = 0;
+	void BlowRiderApart(const FVector& From);
+	void ThrowWreck(const FVector& From);
 	UPROPERTY(Transient) TArray<TObjectPtr<UStaticMeshComponent>> CrashMarks;
-	TArray<FTransform> SegmentOffsets;
 	TSet<int32> MarkedParts;
 	FVector CrashEye;
 	void BeginCrashRig(const FMRRiderPose& Pose, FVector Velocity, FVector Spin);
@@ -253,6 +310,7 @@ protected:
 
 	// ---- Replicated configuration ----
 	UPROPERTY(ReplicatedUsing = OnRep_VehicleConfig) FName VehicleId;
+	UPROPERTY(ReplicatedUsing = OnRep_VehicleConfig) int32 TuneCode = 0;
 	UPROPERTY(ReplicatedUsing = OnRep_VehicleConfig) FLinearColor PaintColor = FLinearColor(0.8f, 0.1f, 0.1f);
 	FLinearColor BikeFrameColor = FLinearColor(0.8f, 0.1f, 0.1f);
 	FLinearColor BikeRimColor = FLinearColor(0.72f, 0.72f, 0.76f);
@@ -312,6 +370,7 @@ private:
 	MRSim::FAssistSettings Assist;
 	bool bConfigApplied = false;
 	FName AppliedVehicleId;
+	int32 AppliedTune = 0;
 	FString AppliedLookCode; // rider look the visuals were last built with
 	float SimAccumulator = 0.f;
 	int32 PendingGear = 0;
@@ -343,7 +402,8 @@ private:
 	FRotator LookOffset = FRotator::ZeroRotator;
 	float LookIdleTime = 0.f;
 	float CameraSensitivity = 1.f;
-	float GarageOrbitYaw = 0.f;
+	int32 PreviewStyle = 0;
+	FRotator PreviewTurn = FRotator::ZeroRotator;
 	static inline float ShowcaseYaw = 90.f;
 
 	// Display (shared by local and remote paths)

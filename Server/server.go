@@ -25,20 +25,25 @@ type Player struct {
 	name     string
 	op       bool
 	stuntState
-	vehicle string
-	paint   uint32
-	jacket  uint32
-	helmet  uint32
-	look    string
-	state   [StateSize]byte
-	hasPos  bool
-	dirty   bool
-	poseSeq uint32
-	chatLog []time.Time
-	voiceN  int
-	voiceAt time.Time
-	replyTo string
-	joined  time.Time
+	vehicle  string
+	paint    uint32
+	jacket   uint32
+	helmet   uint32
+	look     string
+	state    [StateSize]byte
+	hasPos   bool
+	dirty    bool
+	poseSeq  uint32
+	chatLog  []time.Time
+	voiceN   int
+	voiceAt  time.Time
+	replyTo  string
+	joined   time.Time
+	room     *Room // nil: the main server
+	roomLog  []time.Time
+	roomSeen time.Time
+	fightState
+	drive driveState
 }
 
 type Session struct {
@@ -65,6 +70,7 @@ type Server struct {
 	dir       string
 	cfg       *Config
 	store     *Store
+	social    *Social
 	conn      *net.UDPConn
 	identity  *ecdh.PrivateKey
 	pub       []byte
@@ -79,7 +85,7 @@ type Server struct {
 	started   time.Time
 	weather   int
 	hours     float32
-	fails     map[string][]time.Time
+	guard     guard
 	stopping  bool
 	bytesIn   uint64
 	bytesOut  uint64
@@ -87,6 +93,10 @@ type Server struct {
 	chunkBuf  []byte
 	lastPings time.Time
 	port      int
+	rooms     map[uint32]*Room
+	nextRoom  uint32
+	hashing   int // password checks running now
+	backedUp  time.Time
 }
 
 func (s *Server) post(f func()) { s.events <- f }
@@ -278,6 +288,24 @@ func (s *Server) handleHello(d []byte, addr *net.UDPAddr, real string) {
 	s.conn.WriteToUDP(w.b, addr)
 }
 
+// hostOf is where a rider connects from, without the port, for limits on guessing. Riders all come from this PC when the
+// tunnel does not pass on their address; then the port tells them apart.
+func (s *Server) hostOf(sess *Session) string {
+	if sess.realAddr != "" {
+		if host, _, err := net.SplitHostPort(sess.realAddr); err == nil {
+			return host
+		}
+		return sess.realAddr
+	}
+	if sess.addr == nil {
+		return ""
+	}
+	if sess.addr.IP.IsLoopback() {
+		return sess.addr.String()
+	}
+	return sess.addr.IP.String()
+}
+
 func (s *Server) addrOf(sess *Session) string {
 	if sess.realAddr != "" {
 		return sess.realAddr
@@ -290,6 +318,9 @@ func (s *Server) addrOf(sess *Session) string {
 // ---------------------------------------------------------------------------
 
 func (s *Server) handleMsg(sess *Session, m []byte) {
+	if sess.closing {
+		return // kicked: the connection only stays long enough to say why
+	}
 	r := &R{b: m, p: 1}
 	p := sess.player
 	switch m[0] {
@@ -308,7 +339,7 @@ func (s *Server) handleMsg(sess *Session, m []byte) {
 			s.setStunt(p, m[1], time.Now())
 		}
 	case 0x0E, CDriveBy, CPulse, CFocus:
-		// Reserved legacy message IDs. No combat state exists on this relay.
+		// Reserved: early builds sent these from anywhere. Drive By now uses CFight, in its own servers.
 		return
 	case CState:
 		if p == nil || len(m) != 1+StateSize {
@@ -337,7 +368,7 @@ func (s *Server) handleMsg(sess *Session, m []byte) {
 			s.setStunt(p, 0, time.Now())
 		}
 		p.vehicle, p.paint, p.jacket, p.helmet, p.look = veh, paint, jacket, helmet, look
-		s.broadcastReliable(s.playerMsg(p), nil)
+		s.broadcastRoom(p.room, s.playerMsg(p), nil)
 	case CChat:
 		if p == nil {
 			return
@@ -369,12 +400,12 @@ func (s *Server) handleMsg(sess *Session, m []byte) {
 		}
 		p.chatLog = append(p.chatLog, now)
 		if strings.HasPrefix(text, "/") {
-			Info("%s issued server command: %s", p.name, text)
+			Info("%s issued server command: %s", p.name, loggable(text))
 			s.runCommand(p, text[1:])
 			return
 		}
 		Info("<%s> %s", p.name, text)
-		s.broadcastChat(ChatPlayer, p.name, text)
+		s.chatFrom(p, ChatPlayer, text)
 	case CVoice:
 		if p == nil || !s.cfg.Bool("voice-chat") || len(m) < 4 || len(m) > 1100 {
 			return
@@ -391,9 +422,21 @@ func (s *Server) handleMsg(sess *Session, m []byte) {
 		w.U16(p.id)
 		w.Bytes(m[1:])
 		for _, o := range s.players {
-			if o != p {
+			if o != p && o.room == p.room && !s.muted(p, o) {
 				s.sendPlain(o.sess, o.sess.ch.Immediate(w.b))
 			}
+		}
+	case CSocial:
+		if p != nil {
+			s.handleSocial(p, r, time.Now())
+		}
+	case CRoom:
+		if p != nil {
+			s.handleRoom(p, r, time.Now())
+		}
+	case CFight:
+		if p != nil {
+			s.handleFight(p, r, time.Now())
 		}
 	case CPing:
 		t := r.U32()
@@ -508,16 +551,13 @@ func (s *Server) handleLogin(sess *Session, mode uint8, user, secret string, bui
 	}
 	k := key(user)
 	acc := s.store.Accounts[k]
-	// Lock an account for 10 minutes after 8 wrong passwords (stops guessing).
-	fl := s.fails[k][:0]
-	for _, t := range s.fails[k] {
-		if now.Sub(t) < 10*time.Minute {
-			fl = append(fl, t)
-		}
-	}
-	s.fails[k] = fl
-	if len(fl) >= 8 && mode != 2 {
+	from := s.hostOf(sess)
+	if mode == 0 && !s.guard.mayTry(k, from, now) {
 		s.loginResult(sess, LoginSlowDown, "Too many wrong passwords for this account. Wait 10 minutes.")
+		return
+	}
+	if mode != 2 && s.hashing >= 4 { // checking a password is slow on purpose
+		s.loginResult(sess, LoginSlowDown, "The server is busy. Try again in a moment.")
 		return
 	}
 	switch mode {
@@ -534,10 +574,16 @@ func (s *Server) handleLogin(sess *Session, mode uint8, user, secret string, bui
 			s.loginResult(sess, LoginBadPassword, "Passwords need 6 to 64 characters.")
 			return
 		}
+		if !s.guard.mayRegister(from, now) {
+			s.loginResult(sess, LoginSlowDown, "Too many new accounts from here. Wait an hour, or log in to one you have.")
+			return
+		}
 		sess.loginBusy = true
+		s.hashing++
 		go func() {
 			salt, hash := newPasswordRecord(secret)
 			s.post(func() {
+				s.hashing--
 				sess.loginBusy = false
 				if s.sessions[sess.link.id] != sess {
 					return
@@ -548,7 +594,9 @@ func (s *Server) handleLogin(sess *Session, mode uint8, user, secret string, bui
 				}
 				a := &Account{Name: user, Salt: salt, Hash: hash, Iter: pbkdfIterations, Created: time.Now()}
 				s.store.Accounts[k] = a
+				s.socialForget(k) // nothing carries over from an earlier account with this name
 				s.store.SaveAccounts()
+				s.guard.registered(from, time.Now())
 				Info("New account: %s (%s)", user, s.addrOf(sess))
 				s.finishLogin(sess, a, true)
 			})
@@ -559,22 +607,26 @@ func (s *Server) handleLogin(sess *Session, mode uint8, user, secret string, bui
 			return
 		}
 		sess.loginBusy = true
+		s.hashing++
 		snapshot := *acc
 		go func() {
 			ok := checkPassword(snapshot, secret)
 			s.post(func() {
+				s.hashing--
 				sess.loginBusy = false
+				a := s.store.Accounts[k]
+				if !ok || a == nil {
+					s.guard.wrong(k, from, time.Now()) // counted even if they have hung up
+				}
 				if s.sessions[sess.link.id] != sess {
 					return
 				}
-				a := s.store.Accounts[k]
 				if !ok || a == nil {
-					s.fails[k] = append(s.fails[k], time.Now())
 					Warn("Wrong password for %s from %s", user, s.addrOf(sess))
 					s.loginResult(sess, LoginBadPassword, "Wrong name or password.")
 					return
 				}
-				delete(s.fails, k)
+				s.guard.right(k, from)
 				s.finishLogin(sess, a, true)
 			})
 		}()
@@ -649,16 +701,18 @@ func (s *Server) finishLogin(sess *Session, a *Account, issueToken bool) {
 	w.U8(0) // reserved legacy capabilities
 	sess.ch.Reliable(w.b)
 	for _, o := range s.players {
-		if o != p {
+		if o != p && o.room == nil {
 			sess.ch.Reliable(s.playerMsg(o))
 		}
 	}
 	if s.weather >= 0 || s.hours >= 0 {
 		sess.ch.Reliable(s.envMsg())
 	}
-	s.broadcastReliable(s.playerMsg(p), p)
+	s.broadcastRoom(nil, s.playerMsg(p), p)
 	Info("%s joined the game (%s, game %s)", p.name, s.addrOf(sess), sess.version)
-	s.broadcastChat(ChatSystem, "", p.name+" joined the game")
+	s.broadcastRoom(nil, chatMsg(ChatSystem, "", p.name+" joined the game"), nil)
+	s.tellRoom(p)
+	s.socialJoin(p)
 }
 
 func b2u(b bool) uint8 {
@@ -721,6 +775,16 @@ func (s *Server) broadcastChat(kind uint8, from, text string) {
 	s.broadcastReliable(chatMsg(kind, from, text), nil)
 }
 
+// chatFrom is broadcastChat for something a rider wrote: riders who blocked them do not get it.
+func (s *Server) chatFrom(p *Player, kind uint8, text string) {
+	msg := chatMsg(kind, senderName(p), text)
+	for _, o := range s.players {
+		if (p == nil || o.room == p.room) && !s.muted(p, o) {
+			o.sess.ch.Reliable(msg)
+		}
+	}
+}
+
 func (s *Server) tell(p *Player, kind uint8, from, text string) {
 	if p == nil {
 		Info("%s", text)
@@ -738,9 +802,16 @@ func (s *Server) removePlayer(p *Player, why string) {
 	w := &W{}
 	w.U8(SPlayerLeave)
 	w.U16(p.id)
-	s.broadcastReliable(w.b, nil)
+	s.broadcastRoom(p.room, w.b, nil)
 	Info("%s left the game (%s)", p.name, why)
-	s.broadcastChat(ChatSystem, "", p.name+" left the game")
+	s.broadcastRoom(p.room, chatMsg(ChatSystem, "", p.name+" left the game"), nil)
+	if p.room.driveBy() {
+		s.sendDriveTable(p.room, false)
+	}
+	if p.room != nil && s.roomCount(p.room) == 0 {
+		p.room.emptied(time.Now())
+	}
+	s.socialLeave(p)
 }
 
 func (s *Server) drop(sess *Session, why string) {
@@ -788,6 +859,11 @@ func (s *Server) tick() {
 		}
 	}
 
+	s.socialTick(now)
+	s.roomTick(now)
+	s.guard.tidy(now)
+	s.backupTick(now)
+
 	// Ride states: everyone who moved since the last tick, to everyone else.
 	var dirty []*Player
 	for _, p := range s.players {
@@ -809,7 +885,7 @@ func (s *Server) tick() {
 				w, n = nil, 0
 			}
 			for _, p := range dirty {
-				if p == to {
+				if p == to || p.room != to.room {
 					continue
 				}
 				// Keep map pins current at ~2 Hz outside the visible area. Spread the
@@ -835,27 +911,25 @@ func (s *Server) tick() {
 
 	if now.Sub(s.lastPings) > time.Second && len(s.players) > 0 {
 		s.lastPings = now
-		w := &W{b: []byte{SPings, 0}}
-		flush := func() {
-			if w.b[1] == 0 {
-				return
-			}
-			for _, p := range s.players {
-				p.sess.ch.Unreliable(w.b)
-			}
-			w = &W{b: []byte{SPings, 0}}
-		}
+		// Everyone's ping, to the riders on the same server.
+		pages := map[*Room][]*W{}
 		for _, p := range s.players {
+			list := pages[p.room]
+			if len(list) == 0 || list[len(list)-1].b[1] == 255 {
+				list = append(list, &W{b: []byte{SPings, 0}})
+				pages[p.room] = list
+			}
+			w := list[len(list)-1]
 			w.U16(p.id)
 			w.U16(uint16(min(p.sess.ch.srtt, 9999)))
 			w.b[1]++
-			if w.b[1] == 255 {
-				flush()
+		}
+		for _, p := range s.players {
+			for _, w := range pages[p.room] {
+				p.sess.ch.Unreliable(w.b)
 			}
 		}
-		flush()
 	}
-
 	for _, sess := range s.sessions {
 		s.flush(sess, now)
 	}

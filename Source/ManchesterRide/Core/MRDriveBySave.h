@@ -17,6 +17,7 @@ public:
 	UPROPERTY() int32 BestWave=0;
 	UPROPERTY() int32 DronesCleared=0;
 	UPROPERTY() int32 Tool=0;
+	UPROPERTY() TArray<int32> GunParts;  // one code for each gun (MRDrive::Fit)
 	UPROPERTY() bool bSlowFocus=true;
 	UPROPERTY() float Effects=1;      // sparks and flashes, 0..1
 };

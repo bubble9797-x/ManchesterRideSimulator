@@ -57,7 +57,7 @@ public:
 	int32 StrikeCount() const { return Strikes; }
 	float StrikeDistanceKm() const { return StrikeKm; }
 	/** Local presentation. Flash: 0 none, 1 one soft glow, 2 bright. Effects: 0 off, 1 reduced, 2 full. */
-	void SetLocalView(int32 Flash,int32 Effects,bool bPhoneFocus);
+	void SetLocalView(int32 Flash,int32 Effects,bool bPhoneFocus,bool bMenuBlur=false);
 	bool Automatic() const {return !bWeatherLocked;}
 	float ClockRate() const { return TimeScale; }
 	void SetTimeScale(float GameMinutesPerRealSecond) { TimeScale = GameMinutesPerRealSecond; }
@@ -90,7 +90,7 @@ private:
 	float WeatherTimer = 0.f;
 	float SkyRecaptureTimer = 0.f;
 	int32 Strikes=0, FlashMode=0, EffectsMode=-1;
-	bool bPhoneFocused=false;
+	bool bPhoneFocused=false, bMenuBlurred=false;
 	float StrikeTimer=2.5f, StrikeKm=2, FlashAge=10;
 	void TickLightning(float Dt);
 	float FlashLevel() const;

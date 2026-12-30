@@ -65,6 +65,11 @@ $headless=@(
     foreach($group in 'Damage','Stunts') {
         ,@($group,@('-nullrhi',"-ExecCmds=Automation RunTests ManchesterRide.$group.Catalogue;Quit",'-TestExit=Automation Test Queue Empty'),"Result=\{Success\}.*ManchesterRide\.$group\.Catalogue",1)
     }
+    foreach($test in 'Models.Individual','World.TramLines') {
+        ,@($test,@('-nullrhi',"-ExecCmds=Automation RunTests ManchesterRide.$test;Quit",'-TestExit=Automation Test Queue Empty'),"Result=\{Success\}.*ManchesterRide\.$([regex]::Escape($test))",1)
+    }
+    ,@('Heroes',($common+@('-nullrhi','-MRHeroCheck','-benchmarkseconds=24','-fps=30')),'HeroCheck PASS',23)
+    ,@('Garage',($common+@('-nullrhi','-MRGarageCheck','-benchmarkseconds=140','-fps=30')),'GarageCheck PASS',13)
     ,@('Street',($common+@('-nullrhi','-MRCityCheck','-MRStreetCheck','-StartLatLon=53.485864,-2.229647','-benchmarkseconds=30','-fps=30')),'StreetCheck PASS',1)
     ,@('City',($common+@('-nullrhi','-MRCityCheck','-StartLatLon=53.48099,-2.2370','-benchmarkseconds=131','-fps=20')),'CityCheck PASS',8)
 )
@@ -78,7 +83,7 @@ foreach($job in $headless) {
 }
 foreach($check in $running){Complete-RideCheck $check}
 
-Complete-RideCheck (Start-RideCheck 'Phone' ($common+@('-MROfflineCheck','-MRPhoneShot','-windowed','-ResX=1280','-ResY=720','-benchmarkseconds=32','-fps=30')) 'OfflineCheck PASS' 77)
+Complete-RideCheck (Start-RideCheck 'Phone' ($common+@('-MROfflineCheck','-MRPhoneShot','-windowed','-ResX=1280','-ResY=720','-benchmarkseconds=32','-fps=30')) 'OfflineCheck PASS' 82)
 if(!$SkipRelay) {
     try { & "$PSScriptRoot/server/test_editor_relay.ps1" }
     catch { Write-Warning $_; $failed.Add('Relay') }

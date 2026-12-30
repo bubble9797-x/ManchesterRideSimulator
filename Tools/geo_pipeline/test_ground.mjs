@@ -25,15 +25,7 @@ const T = loadTerrain(join(GEO, 'terrain.bin'));
 if (!T) { console.error('terrain.bin missing'); process.exit(1); }
 const manifest = JSON.parse(readFileSync(join(GEO, 'manifest.json'), 'utf8'));
 const CELL = manifest.cellSizeM * 100, L = 800;
-
-// FMRTerrain::GroundZ
-function groundZ(x, y) {
-  const i = Math.floor(x / L), j = Math.floor(y / L), x0 = i * L, y0 = j * L, fx = (x - x0) / L, fy = (y - y0) / L;
-  const A = T.heightCm(x0, y0), B = T.heightCm(x0 + L, y0), C = T.heightCm(x0, y0 + L);
-  if (fx + fy <= 1) return A + (B - A) * fx + (C - A) * fy;
-  const D = T.heightCm(x0 + L, y0 + L);
-  return D + (C - D) * (1 - fx) + (B - D) * (1 - fy);
-}
+const groundZ = T.groundZ; // FMRTerrain::GroundZ, with the earthworks under bridge approaches
 
 // Deterministic RNG so failures reproduce.
 let seed = 12345;
@@ -52,15 +44,15 @@ const check = (ok, msg) => { console.log(`${ok ? 'PASS' : 'FAIL'}  ${msg}`); if 
   check(inside, `terrain grid (${((maxX - minX) / 1e5).toFixed(1)} x ${((maxY - minY) / 1e5).toFixed(1)} km) covers all ${rings.length} boundary points with >= 500 m margin`);
 }
 
-// 2. Shared cell edges: BuildCell samples SampleRaw at lattice points; neighbours use the same
+// 2. Shared cell edges: BuildCell samples LatticeZ; neighbours use the same
 //    world positions, so heights must match exactly. Check the arithmetic both ways round.
 {
   let worst = 0;
   for (let n = 0; n < 2000; n++) {
     const cx = Math.floor(rnd() * 200) - 120, cy = Math.floor(rnd() * 180) - 110, k = Math.floor(rnd() * 33);
     const xEdge = (cx + 1) * CELL, yAlong = cy * CELL + k * L;          // right edge of (cx,cy) = left edge of (cx+1,cy)
-    const a = T.heightCm(cx * CELL + 32 * L, yAlong), b = T.heightCm((cx + 1) * CELL + 0 * L, yAlong);
-    worst = Math.max(worst, Math.abs(a - b), Math.abs(T.heightCm(xEdge, yAlong) - a));
+    const a = T.latticeZ(cx * 32 + 32, cy * 32 + k), b = T.latticeZ((cx + 1) * 32, cy * 32 + k);
+    worst = Math.max(worst, Math.abs(a - b), Math.abs(groundZ(xEdge, yAlong) - a));
   }
   check(worst === 0, `2000 shared cell-edge vertices identical in both neighbours (max diff ${worst} cm)`);
 }
@@ -107,18 +99,14 @@ function ribbon(pts, width, offset) {
       grid.push([x, y, groundZ(x, y) + offset]);
     }
   }
-  // Port of the crest pass: lift vertices of any quad where the ground comes within 6 cm of the surface.
-  for (let pass = 0; pass < 2; pass++) {
+  // Port of the crest pass: lift the corners of any triangle where the ground comes within 6 cm of the surface.
+  {
     const lift = new Float64Array(grid.length);
     for (let i = 0; i + 1 < P.length; i++) for (let c = 0; c + 1 < cols; c++) {
       const ids = [i * cols + c, i * cols + c + 1, (i + 1) * cols + c + 1, (i + 1) * cols + c];
       for (const tri of [[ids[0], ids[1], ids[2]], [ids[0], ids[2], ids[3]]]) {
         const [A, B, C] = tri.map((k) => grid[k]);
-        let need = 0;
-        for (const [u, v] of CREST_SAMPLES) {
-          const x = A[0] + (B[0] - A[0]) * u + (C[0] - A[0]) * v, y = A[1] + (B[1] - A[1]) * u + (C[1] - A[1]) * v, z = A[2] + (B[2] - A[2]) * u + (C[2] - A[2]) * v;
-          need = Math.max(need, groundZ(x, y) + 6 - z);
-        }
+        const need = crest(A, B, C);
         if (need > 0) for (const k of tri) lift[k] = Math.max(lift[k], need);
       }
     }
@@ -131,15 +119,33 @@ function ribbon(pts, width, offset) {
   }
   return tris;
 }
-// 15 barycentric points per triangle (corners excluded), same as the crest pass in GeoBuild::Ribbon
-const CREST_SAMPLES = []; for (let i = 0; i <= 4; i++) for (let j = 0; i + j <= 4; j++) if (!((i === 0 && j === 0) || i === 4 || j === 4)) CREST_SAMPLES.push([i / 4, j / 4]);
+// Port of CrestLift: the ground is flat between its lattice lines, so it is closest where one crosses the edge of a triangle, or at a lattice point inside.
+function crest(A, B, C) {
+  let need = 0;
+  const at = (x, y, z) => { need = Math.max(need, groundZ(x, y) + 6 - z); };
+  for (const [U, V] of [[A, B], [B, C], [C, A]]) for (let f = 0; f < 3; f++) {
+    const u = (f === 0 ? U[0] : f === 1 ? U[1] : U[0] + U[1]) / L, v = (f === 0 ? V[0] : f === 1 ? V[1] : V[0] + V[1]) / L;
+    for (let k = Math.ceil(Math.min(u, v)); k <= Math.max(u, v); k++) {
+      if (u === v) break;
+      const t = (k - u) / (v - u);
+      at(U[0] + (V[0] - U[0]) * t, U[1] + (V[1] - U[1]) * t, U[2] + (V[2] - U[2]) * t);
+    }
+  }
+  const det = (B[0] - A[0]) * (C[1] - A[1]) - (B[1] - A[1]) * (C[0] - A[0]);
+  if (Math.abs(det) > 1) for (let i = Math.ceil(Math.min(A[0], B[0], C[0]) / L); i * L <= Math.max(A[0], B[0], C[0]); i++)
+    for (let j = Math.ceil(Math.min(A[1], B[1], C[1]) / L); j * L <= Math.max(A[1], B[1], C[1]); j++) {
+      const x = i * L - A[0], y = j * L - A[1], u = (x * (C[1] - A[1]) - y * (C[0] - A[0])) / det, v = ((B[0] - A[0]) * y - (B[1] - A[1]) * x) / det;
+      if (u >= 0 && v >= 0 && u + v <= 1) at(i * L, j * L, A[2] + (B[2] - A[2]) * u + (C[2] - A[2]) * v);
+    }
+  return need;
+}
 const norm = (x, y) => { const l = Math.hypot(x, y) || 1; return [x / l, y / l]; };
 
 let roadTris = 0, roadSamples = 0, worstPoke = -Infinity, pokes = 0, buildings = 0, buildingGaps = 0, worstSlope = 0;
 for (const f of picked) {
   const c = JSON.parse(readFileSync(join(GEO, f), 'utf8'));
   for (const r of c.roads || []) {
-    if (r.tunnel || (r.pts[0] && r.pts[0].length >= 3)) continue; // tunnels aren't built; bridge decks are deliberately above ground
+    if (r.tunnel || (r.pts[0] && r.pts[0].length >= 3)) continue; // these carry their own height: scan_bridges.mjs
     for (const [A, B, C] of ribbon(r.pts, widthFor(r), offsetFor(r))) {
       roadTris++;
       for (let s = 0; s < 6; s++) {

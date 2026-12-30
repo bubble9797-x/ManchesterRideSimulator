@@ -1,4 +1,5 @@
 #include "Core/MRPlayerController.h"
+#include "Core/MRGameInstance.h"
 #include "Camera/CameraActor.h"
 #include "Camera/CameraComponent.h"
 #include "ProfilingDebugging/CsvProfiler.h"
@@ -12,6 +13,7 @@
 #include "World/MRWorldEnvironment.h"
 #include "World/MRGeoWorld.h"
 #include "World/MRRouter.h"
+#include "Sim/TrafficRules.h"
 #include "World/MRServiceStops.h"
 #include "World/MRLandmarks.h"
 #include "World/MRSignals.h"
@@ -85,7 +87,8 @@ void AMRPlayerController::TickLocalSystems(float Dt)
 	}
 	TickRadio(Dt);
 	if (auto* Env=AMRWorldEnvironment::Get(this); Env && P)
-		Env->SetLocalView(P->LightningFlash,P->CameraEffects,Screen==EMRMenuScreen::Phone && P->bPhoneBlur);
+		Env->SetLocalView(P->LightningFlash,P->CameraEffects,Screen==EMRMenuScreen::Phone && P->bPhoneBlur,
+			P->GraphicsPreset>0 && (Screen==EMRMenuScreen::Settings || Screen==EMRMenuScreen::Controls || Screen==EMRMenuScreen::Trainer || Screen==EMRMenuScreen::Codes || Screen==EMRMenuScreen::Credits));
 	if (!V || !P || !CanPlaySolo())
 	{
 		if (bTrainerDirty) ResetTrainer();
@@ -116,9 +119,9 @@ void AMRPlayerController::TickLocalSystems(float Dt)
 		if (V->IsOnFoot())
 		{
 			const bool Moving=FMath::Abs(In.Throttle-In.FrontBrake)+FMath::Abs(In.Steer)>.1f;
-			const bool Sprint=Moving && In.bStand && Stamina.CanSprint();
+			T.Winded=!Stamina.CanSprint();
+			const bool Sprint=Moving && (In.bStand || In.bWheelie) && !T.Winded;
 			Effort=Sprint?1.3f:Moving?.35f:0.f;
-			if (Sprint) T.Walk*=1.9f;
 		}
 		else if (Drive==EPowertrain::Pedal || Drive==EPowertrain::PedalAssist)
 			Effort=In.Throttle*(Drive==EPowertrain::PedalAssist?.7f:1.f)*(In.bStand?1.15f:1.f);
@@ -195,7 +198,7 @@ FString AMRPlayerController::RadioBulletin() const
 		if (P->TramFrequency>0) return Name+TEXT("trams are running through Piccadilly Gardens");
 		return Name+TEXT("no trams in the centre at the moment");
 	case 2:
-		if (P->TrafficPercent>=70) return Name+TEXT("traffic is heavy, leave yourself some room");
+		if (P->bTraffic && P->TrafficPercent>=70) return Name+TEXT("traffic is heavy, leave yourself some room");
 		return Name+TEXT("traffic is moving well around the centre");
 	default:
 		return Name+FString::Printf(TEXT("it's %02d:%02d, this is %s"),int32(Hour)%24,int32(Hour*60)%60,UTF8_TO_TCHAR(MRRadio::Station(Station).Genre));
@@ -368,6 +371,49 @@ bool AMRPlayerController::LocalKey(const FKey& Key)
 	return false;
 }
 
+void AMRPlayerController::OpenWebPage()
+{
+	if (PhoneHome()) LastApp=Selected;
+	PhonePage=MRHandset::EPage::Web;
+	Selected=0;
+	// Automated checks look at the page itself, never at the internet.
+	bool bQuiet=FApp::IsUnattended();
+#if WITH_EDITOR
+	bQuiet&=!FParse::Param(FCommandLine::Get(),TEXT("MRWebCheck"));
+#endif
+	if (bQuiet || !MRPhone::BrowserAvailable()) return;
+	bWebShown=MRPhone::OpenBrowser(GetWorld());
+	if (!bWebShown) LocalNotice(TEXT("The phone browser could not open"));
+}
+
+void AMRPlayerController::TickPhone()
+{
+	// The browser sits on the phone's screen. When the rider leaves it, the phone goes back to its apps.
+#if WITH_EDITOR
+	// -MRWebCheck: back out while the browser is still starting, then open it and leave it on the phone for a picture.
+	static const bool bWebCheck=FParse::Param(FCommandLine::Get(),TEXT("MRWebCheck"));
+	static double Began=0; static int32 Step=0;
+	if (bWebCheck && GetVehicle())
+	{
+		if (Began==0) Began=FPlatformTime::Seconds();
+		const double T=FPlatformTime::Seconds()-Began;
+		auto Say=[](bool bGood,const TCHAR* What){UE_LOG(LogTemp,Display,TEXT("WebCheck %s %s"),bGood?TEXT("PASS"):TEXT("FAIL"),What);};
+		if (Step==0 && T>8) { ++Step; OpenPhone(); OpenWebPage(); Say(bWebShown,TEXT("the browser starts")); }
+		else if (Step==1 && T>8.5) { ++Step; OnMenuBack(FInputActionValue()); Say(PhonePage!=MRHandset::EPage::Web,TEXT("backing out while it starts")); }
+		else if (Step==2 && T>18) { ++Step; Say(!bWebShown && !MRPhone::BrowserShown(),TEXT("it stays away after backing out")); OpenWebPage(); }
+		else if (Step==3 && T>22) { ++Step; Say(bWebShown && MRPhone::BrowserShown(),TEXT("it opens again")); }
+		else if (Step==4 && T>30) { ++Step; OnMenuBack(FInputActionValue()); }
+		else if (Step==5 && T>33) { ++Step; Say(!bWebShown && !MRPhone::BrowserShown() && Screen==EMRMenuScreen::Phone,TEXT("back puts it away and keeps the phone")); }
+		else if (Step==6 && T>34) FPlatformMisc::RequestExit(false);
+	}
+#endif
+	// Backed out while the browser was still starting: put it away as soon as it appears.
+	if (bWebShown && !(Screen==EMRMenuScreen::Phone && PhonePage==MRHandset::EPage::Web)) MRPhone::HideBrowser();
+	if (!bWebShown || MRPhone::BrowserShown()) return;
+	bWebShown=false;
+	if (Screen==EMRMenuScreen::Phone && PhonePage==MRHandset::EPage::Web) ShowPhoneHome();
+}
+
 void AMRPlayerController::BuildLocalMenu()
 {
 	auto* P=GetProfile();
@@ -384,7 +430,7 @@ void AMRPlayerController::BuildLocalMenu()
 	auto Slider=[&](FString Name,float& Property,float Low,float High,float Step)
 	{
 		float* Ptr=&Property;
-		Row(Name,FString::Printf(TEXT("< %.2f >"),Property),{},[this,Ptr,Low,High,Step](int D){
+		Row(Name,(Screen==EMRMenuScreen::Phone?FString::Printf(TEXT("< %.2f >"),Property):FString::Printf(TEXT("%.2f"),Property)),{},[this,Ptr,Low,High,Step](int D){
 			*Ptr=FMath::Clamp(*Ptr+D*Step,Low,High);
 			if (Screen==EMRMenuScreen::Trainer) bTrainerDirty=true;
 		});
@@ -404,13 +450,22 @@ void AMRPlayerController::BuildLocalMenu()
 		Footer=FText::FromString(TEXT("Home"));
 		if (PhonePage==EPage::Home)
 		{
-			Row(TEXT("Map"),TEXT("Navigation"),[this](){CloseMenu();OnOpenMap(FInputActionValue());});
-			Row(TEXT("Apple Music"),TEXT("External player"),[this](){
+			// The order is MRHandset::EApp.
+			Row(TEXT("My ride"),TEXT("Ride details"),Page(EPage::Vehicle));
+			Row(TEXT("Music"),TEXT("Opens in Windows"),[this](){
 				Station=0; FPlatformProcess::LaunchURL(TEXT("https://music.apple.com/"),nullptr,nullptr);
 			});
-			Row(TEXT("Web"),TEXT("Browser"),Page(EPage::Web));
+			Row(TEXT("Camera"),TEXT("Photo mode"),[this](){
+				if (GetRules().FreeCamera) StartFreeCamera(true); else LocalNotice(TEXT("The camera works in solo free roam"));
+			});
+			Row(TEXT("Friends"),TEXT("Riders you know"),[this](){
+				if (const auto* Relay=GetServer(); Relay && Relay->IsOnline()) OpenMenu(EMRMenuScreen::Friends);
+				else LocalNotice(TEXT("Join a server to see your friends"));
+			});
+			Row(TEXT("Map"),TEXT("Navigation"),[this](){CloseMenu();OnOpenMap(FInputActionValue());});
+			Row(TEXT("Web"),TEXT("Browser"),[this](){OpenWebPage();});
 			Row(TEXT("Radio"),bRadioPause && Station?TEXT("Paused"):Channel,Page(EPage::Radio));
-			Row(TEXT("Vehicle"),TEXT("Ride details"),Page(EPage::Vehicle));
+			if (Station && !bRadioPause) Items.Last().Extra=TEXT("on air");
 			Row(TEXT("Settings"),P->bPhoneLight?TEXT("Day theme"):TEXT("Night theme"),Page(EPage::Settings));
 			Footer=FText::FromString(TEXT("Close phone"));
 		}
@@ -443,11 +498,8 @@ void AMRPlayerController::BuildLocalMenu()
 		else if (PhonePage==EPage::Web)
 		{
 			Title=FText::FromString(TEXT("Web"));
-			if (MRPhone::BrowserAvailable()) Row(TEXT("Phone browser"),TEXT("WebView2"),[this](){
-				if (GetVehicle() && FMath::Abs(GetVehicle()->GetSpeedMps())<.5f && MRPhone::OpenBrowser(GetWorld())) return;
-				LocalNotice(TEXT("Park first and close any open phone browser"));
-			});
-			Row(TEXT("System browser"),TEXT("External"),[](){FPlatformProcess::LaunchURL(TEXT("https://www.google.co.uk/"),nullptr,nullptr);});
+			if (MRPhone::BrowserAvailable()) Row(TEXT("Open browser"),TEXT("On this phone"),[this](){OpenWebPage();});
+			Row(TEXT("Windows browser"),TEXT("Outside the game"),[](){FPlatformProcess::LaunchURL(TEXT("https://www.google.co.uk/"),nullptr,nullptr);});
 		}
 		else
 		{
@@ -464,12 +516,12 @@ void AMRPlayerController::BuildLocalMenu()
 	#if SINGLE_PLAYER_OFFLINE
 	if (Screen==EMRMenuScreen::Codes)
 	{
-		Title=FText::FromString(TEXT("TRAINER   /   CODE PHRASES"));
+		Title=FText::FromString(TEXT("Cheat codes"));
 		Row(TEXT("Restore default codes"),TEXT("Reset all"),[P](){P->SoloCodes.Reset();});
 		for (auto* Code:Commands) P->SoloCodes.FindOrAdd(Code);
 		for (auto* Code:Commands)
 		{
-			Row(Code,Code,[](){});
+			Row(Code,Code,[this](){MoveSelection(1);});
 			auto& Item=Items.Last();
 			Item.EditText=P->SoloCodes.Find(Code);
 			Item.MaxLen=16;
@@ -479,7 +531,7 @@ void AMRPlayerController::BuildLocalMenu()
 	}
 #endif
 	const bool Trainer=Screen==EMRMenuScreen::Trainer;
-	Title=FText::FromString(Trainer?TEXT("OFFLINE   /   TRAINER"):TEXT("SERVICE   /   CONDITION"));
+	Title=FText::FromString(Trainer?TEXT("Offline trainer"):TEXT("Condition & repairs"));
 	auto Repair=[this,P,Id](){P->RepairBike(Id);SaveProfile();LocalNotice(TEXT("Vehicle repaired"));};
 	auto Heal=[this,P](){P->ResetCondition(); SaveProfile(); LocalNotice(TEXT("Recovered"));};
 	auto Clean=[this,P](){P->ClothingDirt=0; SaveProfile(); LocalNotice(TEXT("Clothing cleaned"));};
@@ -521,7 +573,7 @@ void AMRPlayerController::BuildLocalMenu()
 		else
 			Row(TEXT("Route to garage (G)"),FString::Printf(TEXT("%s / %.0f m"),Stop.Street,DistanceCm*.01),
 				[this,Target=Stop.Location](){SetWaypoint(Target);CloseMenu();});
-		const FVector2D Centres[]={{127000,186000},{48500,229000},{-55500,262000}};
+		const auto& Centres=MRService::Clinics;
 		int Nearest=0;
 		for(int I=1;I<3;++I) if(FVector2D::Distance(Here,Centres[I])<FVector2D::Distance(Here,Centres[Nearest])) Nearest=I;
 		const FVector2D Facility=Centres[Nearest];
@@ -538,6 +590,7 @@ void AMRPlayerController::BuildLocalMenu()
 		Switch(TEXT("Mechanical wear"),P->bWearEnabled);
 		Slider(TEXT("Visible bike damage"),P->DamageEffects,0,1,.1f);
 		Slider(TEXT("Recovery speed"),P->RecoveryRate,.25f,4.f,.25f);
+		Switch(TEXT("Traffic"),P->bTraffic);
 		Row(TEXT("Traffic density"),FString::Printf(TEXT("%d%%"),P->TrafficPercent),{},[P](int D){P->TrafficPercent=FMath::Clamp(P->TrafficPercent+5*D,0,100);});
 		const TCHAR* Intervals[]={TEXT("Off"),TEXT("Every 180 s"),TEXT("Every 120 s"),TEXT("Every 75 s")};
 		Row(TEXT("City tram service"),Intervals[FMath::Clamp(P->TramFrequency,0,3)],{},[P](int D){P->TramFrequency=(FMath::Clamp(P->TramFrequency,0,3)+4+D)%4;});
@@ -562,7 +615,7 @@ void AMRPlayerController::BuildLocalMenu()
 	Switch(TEXT("Infinite stamina"),bInfiniteStamina);
 	Slider(TEXT("Walk speed"),TuneWalk,.5f,3,.25f);
 	Slider(TEXT("Jump strength"),TuneJump,.5f,2,.1f);
-	if (IsSoloDrive())
+	if (HasDriveGuns())
 	{
 		Switch(TEXT("Drive By / full charge"),DriveAssist.FullCharge);
 		Switch(TEXT("Drive By / shield never drains"),DriveAssist.Shielded);
@@ -619,9 +672,9 @@ void AMRPlayerController::BuildLocalMenu()
 		if (Unknown) Row(TEXT("Undiscovered landmarks"),FString::Printf(TEXT("%d to find, ride near them"),Unknown));
 	}
 	Row(TEXT("World & damage"),TEXT("Density / recovery"),[this](){OpenMenu(EMRMenuScreen::Condition);});
-	FString Hints=TEXT("Solo");
-	for (auto* Default:Commands) Hints+=TEXT("   ")+Phrase(P,Default);
-	Footer=FText::FromString(Hints.Left(85));
+	FString Phrases=TEXT("Codes to type while riding:");
+	for (auto* Default:Commands) Phrases+=TEXT("  ")+Phrase(P,Default);
+	Footer=FText::FromString(Phrases.Left(160));
 #endif
 }
 
@@ -655,7 +708,7 @@ void AMRPlayerController::CheckLocalRelay()
 		ChangeClock(.5f); TuneGrip=1.45f; bNoFall=true;
 		bDriftMode=bStuntHelp=true;
 		Relay->Connect(EMRLoginMode::Register,TEXT("LocalRider"),FGuid::NewGuid().ToString(EGuidFormats::Digits),false);
-		Check(Relay->IsBusy() && !CanPlaySolo() && !IsSoloDrive(),TEXT("entering relay blocks solo"));
+		Check(Relay->IsBusy() && !CanPlaySolo() && !HasDriveGuns(),TEXT("entering relay blocks solo"));
 		CheckPhase=1;
 		return;
 	}
@@ -675,11 +728,27 @@ void AMRPlayerController::CheckLocalRelay()
 		OpenMenu(EMRMenuScreen::Trainer);
 		Check(!IsMenuOpen() && !LocalKey(EKeys::F5) && !bSoloDrive && TuneTime==1,TEXT("online blocks trainer and ring"));
 		const FVector Before=Ride->GetActorLocation();
-		SetWaypoint(FVector2D(-70500,52000)); TeleportToWaypoint();
-		Check(bHasWaypoint && Before.Equals(Ride->GetActorLocation()),TEXT("online blocks map travel"));
-		ClearWaypoint();
+		SetWaypoint(FVector2D(-70500,52000));
+		bActivityActive=true; TeleportToWaypoint(); bActivityActive=false;
+		Check(bHasWaypoint && !Relay->IsTravelling() && Before.Equals(Ride->GetActorLocation()),TEXT("timed route online blocks map travel"));
+		TeleportToWaypoint();
+		Check(bHasWaypoint && Relay->IsTravelling(),TEXT("online map travel asks the server"));
 		CheckPhase=3;
 		return;
+	}
+	// The relay answers in real time, and frames here can run faster than that.
+	static const bool bRefused=FParse::Param(FCommandLine::Get(),TEXT("MRNoTravel"));
+	static bool bAnswered=false;
+	if (!bAnswered)
+	{
+		static const double Began=FPlatformTime::Seconds();
+		bAnswered=bRefused?Relay->GetChat().ContainsByPredicate([](const FMRChatLine& L){return L.Text.Contains(TEXT("Teleporting is switched off"));}):!bHasWaypoint;
+		if (!bAnswered && FPlatformTime::Seconds()-Began<4) return;
+		const bool bThere=FVector2D::Distance(FVector2D(Ride->GetActorLocation()),FVector2D(-70500,52000))<30000;
+		if (bRefused) Check(bAnswered && bHasWaypoint && !bThere,TEXT("a server without teleports keeps the rider in place"));
+		else Check(bAnswered && bThere,TEXT("online map travel arrives and clears the marker"));
+		bAnswered=true;
+		ClearWaypoint();
 	}
 	if (++CheckPhase<40) return;
 	auto* Geo=AMRGeoWorld::Find(this);
@@ -798,6 +867,413 @@ void AMRPlayerController::CheckCityTraffic()
 		}
 		return;
 	}
+#if WITH_EDITOR
+	if (TickShotTour()) return;
+	if (FParse::Param(FCommandLine::Get(),TEXT("MRSunkCheck")))
+	{
+		// Every cutting, underpass and tunnel in the road network: a rider-sized box goes through it both ways.
+		// -MRPart=0/3 does the first third. One cell at a time, so that the cells behind can go.
+		// With -MRRaised it is every road that climbs to a bridge instead, and -MREvery=5 looks in every fifth cell only.
+		FString Part;
+		static int32 Mine=0,Of=1;
+		static TMap<FIntPoint,TArray<int32>> Places; // by cell
+		static TArray<FIntPoint> Keys;
+		static TArray<uint8> Ways; // roads per node: where one stops, a wall may stand
+		static int32 Edges=0,Blocked=0,Unsettled=0,NoFloor=0,Next=-1,Cells=0;
+		static double Metres=0,Start=0;
+		static TSet<FIntPoint> Seen;
+		if (Next<0 && FParse::Value(FCommandLine::Get(),TEXT("MRPart="),Part)) { FString A,B; if (Part.Split(TEXT("/"),&A,&B)) { Mine=FCString::Atoi(*A); Of=FMath::Max(1,FCString::Atoi(*B)); } }
+		const auto G=FMRRouteGraph::Get();
+		auto* V=GetVehicle();
+		if (!G || !V) return;
+		if (Next<0) Ways.SetNumZeroed(G->Nodes.Num());
+		if (Next<0) for (const auto& E:G->Edges) { if (Ways[E.A]<9) ++Ways[E.A]; if (Ways[E.B]<9) ++Ways[E.B]; }
+		static const bool bRaised=FParse::Param(FCommandLine::Get(),TEXT("MRRaised"));
+		// With -MRMotorways it is every motorway and slip road, in strips across its whole width, and a step of 10 cm counts.
+		static const bool bFast=FParse::Param(FCommandLine::Get(),TEXT("MRMotorways"));
+		if (Next<0) for (int32 e=0;e<G->Edges.Num();++e)
+			if (bFast ? G->Edges[e].Motorway() : bRaised ? !G->Edges[e].Motorway() && !MRCity::FRoad{G->Edges[e].Flags}.Sunk() && (G->DeckZ.Contains(G->Edges[e].First) || G->DeckZ.Contains(G->Edges[e].First+G->Edges[e].Num-1)) : MRCity::FRoad{G->Edges[e].Flags}.Sunk())
+			{
+				const FVector2f M=G->Points[G->Edges[e].First];
+				Places.FindOrAdd(FIntPoint(FMath::FloorToInt32(M.X/25600),FMath::FloorToInt32(M.Y/25600))).Add(e);
+			}
+		if (Next<0)
+		{
+			Places.GetKeys(Keys);
+			Keys.Sort([](const FIntPoint& A,const FIntPoint& B){ return A.X==B.X?A.Y<B.Y:A.X<B.X; });
+			// -MRCells=3_0,-1_-3 looks at those cells only.
+			if (FString Only; FParse::Value(FCommandLine::Get(),TEXT("MRCells="),Only,false))
+			{
+				TArray<FString> Names;
+				Only.ParseIntoArray(Names,TEXT(","));
+				Keys.RemoveAll([&](const FIntPoint& C){ return !Names.Contains(FString::Printf(TEXT("%d_%d"),C.X,C.Y)); });
+			}
+			if (int32 Every=1; FParse::Value(FCommandLine::Get(),TEXT("MREvery="),Every) && Every>1)
+			{
+				int32 K=0,Offset=0;
+				FParse::Value(FCommandLine::Get(),TEXT("MROffset="),Offset); Keys.RemoveAll([&](const FIntPoint&){ return K++%Every!=Offset; });
+			}
+			// Each process takes one stretch of the county, not every third cell: neighbours share what is loaded.
+			Next=Keys.Num()*Mine/Of; Cells=Keys.Num()*(Mine+1)/Of-Next; Mine=Next+Cells;
+			Start=FPlatformTime::Seconds();
+		}
+		if (Next<Mine)
+		{
+			static bool bThere=false;
+			const auto& List=Places[Keys[Next]];
+			if (!bThere) { V->TeleportRider(FVector2D(G->Points[G->Edges[List[0]].First]),0); bThere=true; return; }
+			bThere=false; ++Next;
+			if (Next%4==0) CollectGarbage(GARBAGE_COLLECTION_KEEPFLAGS);
+			if (!Geo->SettleStreaming(60)) { ++Unsettled; return; }
+			for (const int32 e:List)
+			{
+				const auto& E=G->Edges[e];
+				++Edges;
+				const float Half=MRCity::FRoad{E.Flags}.Width()*.5f, Side=FMath::Max(0.f,FMath::Min(150.f,Half-130.f));
+				for (int32 i=0;i+1<E.Num;++i)
+				{
+					const float* Z0=G->DeckZ.Find(E.First+i); const float* Z1=G->DeckZ.Find(E.First+i+1);
+					if (!bFast && (!Z0 || !Z1)) continue;
+					const FVector2D Pa(G->Points[E.First+i]),Pb(G->Points[E.First+i+1]);
+					float Ga=0,Gb=0;
+					AMRGeoWorld::GetGroundHeight(Pa.X,Pa.Y,Ga); AMRGeoWorld::GetGroundHeight(Pb.X,Pb.Y,Gb);
+					const FVector A(Pa,Z0?*Z0:Ga),B(Pb,Z1?*Z1:Gb);
+					if (FVector::Dist2D(A,B)<1) continue;
+					const FVector Dir=(B-A).GetSafeNormal2D(), Left(Dir.Y,-Dir.X,0);
+					Metres+=FVector::Dist(A,B)/100;
+					TArray<float,TInlineAllocator<12>> Strips;
+					if (bFast) { const int32 N=FMath::Max(2,FMath::CeilToInt32((Half*2-160)/250)); for (int32 k=0;k<=N;++k) Strips.Add(FMath::Lerp(80-Half,Half-80,float(k)/N)); }
+					else { Strips.Add(-Side); if (Side!=0) Strips.Add(Side); }
+					for (const float Lane:Strips)
+					{
+						for (const bool Back:{false,true})
+						{
+							const double Stop0=i==0 && Ways[E.A]<2?100:0,Stop1=i+2==E.Num && Ways[E.B]<2?100:0;
+							if (Stop0+Stop1>0 && FVector::Dist2D(A,B)<Stop0+Stop1+20) continue;
+							const FVector A1=A+(B-A).GetSafeNormal()*Stop0,B1=B-(B-A).GetSafeNormal()*Stop1;
+								const FVector From=(Back?B1:A1)+Left*Lane,To=(Back?A1:B1)+Left*Lane;
+								auto Group=[](const FHitResult& H)
+								{
+									if (H.GetComponent()) for (const FName& Tag:H.GetComponent()->ComponentTags) if (Tag.GetComparisonIndex()==FName(TEXT("MRGroup")).GetComparisonIndex()) return FString::FromInt(Tag.GetNumber()-1);
+									return FString();
+								};
+								auto Stops=[](const FHitResult& H){ return H.GetComponent() && H.GetComponent()->GetCollisionResponseToChannel(ECC_Pawn)==ECR_Block; };
+								auto Report=[&](const FVector& At,const FHitResult& H,double Up)
+								{
+									const FIntPoint Cell(FMath::FloorToInt32(At.X/300),FMath::FloorToInt32(At.Y/300));
+									if (Seen.Contains(Cell)) return;
+									Seen.Add(Cell); ++Blocked;
+									// -MRProbe prints the surface along and across the way at each spot, in cm from the height there.
+									static const bool bProbe=FParse::Param(FCommandLine::Get(),TEXT("MRProbe"));
+									if (bProbe && Blocked<=400)
+									{
+										const FVector D1=(Back?-Dir:Dir);
+										for (int32 Axis=0;Axis<2;++Axis)
+										{
+											FString Line;
+											for (int32 k=-16;k<=16;++k)
+											{
+												const FVector P=At+(Axis?Left:D1)*(k*50.0);
+												TArray<FHitResult> Hs; FString Mark=TEXT("--");
+												GetWorld()->LineTraceMultiByObjectType(Hs,FVector(P.X,P.Y,At.Z+140),FVector(P.X,P.Y,At.Z-300),FCollisionObjectQueryParams(ECC_WorldStatic),FCollisionQueryParams(NAME_None,false,V));
+												FString All; int32 Got=0;
+												for (const auto& X:Hs) if (Stops(X) && Got++<3) All+=FString::Printf(TEXT("%s%.0f:%s"),Got>1?TEXT("/"):TEXT(""),X.ImpactPoint.Z-At.Z,*Group(X));
+												Line+=TEXT(" ")+(Got?All:Mark);
+											}
+											UE_LOG(LogTemp,Display,TEXT("Probe %s%s"),Axis?TEXT("across"):TEXT("along"),*Line);
+										}
+										const double F0=FVector::Dist2D(A,FVector(At.X,At.Y,0))/FMath::Max(1.0,FVector::Dist2D(A,B));
+										UE_LOG(LogTemp,Display,TEXT("Probe way %d seg %d/%d half %.0f lane %.0f at %.2f of %.0f cm, line %.0f %.0f, ground %.0f %.0f, deck %d %d, ways %d %d"),e,i,E.Num-2,Half,Lane,F0,FVector::Dist2D(A,B),A.Z-At.Z,B.Z-At.Z,Ga-At.Z,Gb-At.Z,Z0?1:0,Z1?1:0,int32(Ways[E.A]),int32(Ways[E.B]));
+									}
+									if (Blocked<=400) UE_LOG(LogTemp,Display,TEXT("Sunk: blocked at (%.0f, %.0f) %s, kind %u, group %s, %.0f cm up, normal %.2f %.2f %.2f%s"),At.X,At.Y,Back?TEXT("backwards"):TEXT("forwards"),MRCity::FRoad{E.Flags}.Kind(),*Group(H),Up,H.ImpactNormal.X,H.ImpactNormal.Y,H.ImpactNormal.Z,H.bStartPenetrating?TEXT(" (inside it)"):TEXT(""));
+								};
+								// What a wheel stands on: the highest surface not above Top. It is a ball, as a line would fall through the hair between two pieces of road.
+								bool bOn=false;
+								auto Road=[&](const FVector& On,double Top,FHitResult& Out)
+								{
+									TArray<FHitResult> Hits;
+									GetWorld()->SweepMultiByObjectType(Hits,FVector(On.X,On.Y,Top+12),FVector(On.X,On.Y,Top-(bFast && !bOn?400:300)),FQuat::Identity,FCollisionObjectQueryParams(ECC_WorldStatic),FCollisionShape::MakeSphere(12),FCollisionQueryParams(NAME_None,false,V));
+									// The edge of a wide carriageway may lie well below its middle, next to a lower one; down there only a road counts.
+									for (const auto& H:Hits) if (Stops(H) && !H.bStartPenetrating) { Out=H; const int32 Kind=FCString::Atoi(*Group(H)); return H.ImpactPoint.Z>=Top-300 || (Kind>=1 && Kind<=6); }
+									return false;
+								};
+								// Along the surface itself, half a metre at a time: no step over 35 cm, and nothing in the way of the rider above it.
+								const int32 Steps=FMath::Max(1,FMath::CeilToInt32(FVector::Dist2D(From,To)/50));
+								double Z=From.Z;
+								double Rise=0;
+								for (int32 k=0;k<=Steps;++k)
+								{
+									const FVector Here=FMath::Lerp(From,To,double(k)/Steps),Q=FMath::Lerp(From,To,double(FMath::Max(0,k-1))/Steps);
+									FHitResult Floor;
+									if (!Road(Here,bOn?Z+60:Here.Z+(bFast?210:110),Floor)) // roads drawn into each other take the higher one, up to 2 m above their own line
+									{
+										if (bOn || k==0) { ++NoFloor; if (NoFloor<=20) UE_LOG(LogTemp,Display,TEXT("Sunk: no road surface at (%.0f, %.0f), kind %u"),Here.X,Here.Y,MRCity::FRoad{E.Flags}.Kind()); }
+										bOn=false;
+										continue;
+									}
+									const double Now=Floor.ImpactPoint.Z,Was=bOn?Z:Now;
+									if (Now-Was-(bFast?FMath::Clamp(Rise,0.,10.):0.)>(bFast?10:35)) Report(Here,Floor,Now-Was);
+									Rise=Now-Was;
+									TArray<FHitResult> Hits;
+									GetWorld()->SweepMultiByObjectType(Hits,FVector(Q.X,Q.Y,Was+110),FVector(Here.X,Here.Y,Now+110+(k?0:1)),Dir.ToOrientationQuat(),FCollisionObjectQueryParams(ECC_WorldStatic),FCollisionShape::MakeBox(FVector(40,28,50)),FCollisionQueryParams(NAME_None,false,V));
+									for (const auto& H:Hits)
+									{
+										if (!Stops(H) || (!H.bStartPenetrating && FMath::Abs(H.ImpactNormal.Z)>.65)) continue;
+										const FVector At=H.bStartPenetrating?Here:H.ImpactPoint;
+										Report(At,H,H.bStartPenetrating?110:At.Z-Now);
+									}
+									Z=Now; bOn=true;
+								}
+						}
+					}
+				}
+			}
+			return;
+		}
+		CheckPhase=-1;
+		UE_LOG(LogTemp,Display,TEXT("Sunk: %d roads, %.0f m in %d cells, %d blocked spots, %d without a surface, %d cells not loaded, %.0f s"),Edges,Metres,Cells,Blocked,NoFloor,Unsettled,FPlatformTime::Seconds()-Start);
+		auto Check=[](bool Passed,const TCHAR* Test)
+		{
+			if(Passed) { UE_LOG(LogTemp,Display,TEXT("CityCheck PASS %s"),Test); }
+			else { UE_LOG(LogTemp,Error,TEXT("CityCheck FAIL %s"),Test); }
+		};
+		Check(((Edges>50 && Metres>1000) || FCString::Strifind(FCommandLine::Get(),TEXT("MRCells="))) && Edges && !Unsettled,TEXT("sunk roads looked at"));
+		Check(!Blocked,bFast?TEXT("nothing stands in the way on a motorway"):bRaised?TEXT("nothing stands in the way on a raised road"):TEXT("nothing stands in the way in an underpass"));
+		Check(!NoFloor,TEXT("a road surface all the way through"));
+		FPlatformMisc::RequestExit(false);
+		return;
+	}
+	if (FParse::Param(FCommandLine::Get(),TEXT("MRKerbCheck")))
+	{
+		// Rides on and off the kerbs of the streets near -StartLatLon, and parks across them: how long does a wheel hang in the air?
+		struct FSpot { FVector2D Edge,Along,Out; };
+		static TArray<FSpot> Spots; static int32 Case=-1,Crashes=0,Rides=0,Floating=0,Parked=0,Badly=0; static double Since=0,Hung=0,Longest=0,Worst=0,WorstPark=0;
+		constexpr int32 PerSpot=14;
+		static const float Speeds[3]={3,7,12},Angles[2]={30,70};
+		const auto G=FMRRouteGraph::Get(); auto* V=GetVehicle();
+		const double Now=GetWorld()->GetTimeSeconds();
+		if (!G || !V || Now<4) return;
+		if (Case<0)
+		{
+			if (!Geo->SettleStreaming(60)) return;
+			const FVector2D Here(V->GetActorLocation());
+			auto Height=[&](const FVector2D& P){ FHitResult H; float Z=0; AMRGeoWorld::GetGroundHeight(P.X,P.Y,Z); return GetWorld()->LineTraceSingleByChannel(H,FVector(P,Z+150),FVector(P,Z-100),ECC_Visibility,FCollisionQueryParams(NAME_None,false,V))?H.ImpactPoint.Z:-1e9; };
+			for (const auto& E:G->Edges)
+			{
+				const MRCity::FRoad Way{E.Flags};
+				if (Way.Kind()>2 || Way.Roundabout() || Way.Bridge() || Way.Width()<500 || Spots.Num()>=6) continue;
+				for (int32 i=0;i+1<E.Num;++i)
+				{
+					const FVector2D A(G->Points[E.First+i]),B(G->Points[E.First+i+1]),M=(A+B)*.5,D=(B-A).GetSafeNormal();
+					if (FVector2D::Distance(A,B)<4000 || FVector2D::Distance(M,Here)>45000 || Spots.ContainsByPredicate([&](const FSpot& S){ return FVector2D::Distance(S.Edge,M)<6000; })) continue;
+					const FVector2D Out(D.Y,-D.X),Edge=M+Out*(Way.Width()*.5);
+					bool bKerb=true; // for the whole ride, with nothing standing on it
+					for (int32 k=-1;k<=4;++k)
+					{
+						const FVector2D At=Edge+D*(k*400.); const double Low=Height(At-Out*60.),High=Height(At+Out*60.);
+						FHitResult H;
+						bKerb&=High-Low>7 && High-Low<18 && !GetWorld()->SweepSingleByChannel(H,FVector(At-Out*760.,High+80),FVector(At+Out*360.,High+80),FQuat::Identity,ECC_Pawn,FCollisionShape::MakeSphere(35),FCollisionQueryParams(NAME_None,false,V));
+					}
+					if (bKerb) { Spots.Add({Edge,D,Out}); break; }
+				}
+			}
+			UE_LOG(LogTemp,Display,TEXT("Kerbs: %d places"),Spots.Num());
+			Case=0; Since=0;
+		}
+		if (Case<Spots.Num()*PerSpot)
+		{
+			static bool bRolling=false;
+const FSpot& S=Spots[Case/PerSpot]; const int32 K=Case%PerSpot; const bool bPark=K>=12,bOff=K%2==0;
+			const float Speed=bPark?0:Speeds[(K/2)%3],Angle=bPark?90:Angles[K/6];
+			if (Since<=0)
+			{
+				const FVector2D To=bOff?-S.Out:S.Out;
+				const FVector2D Dir=(S.Along*FMath::Cos(FMath::DegreesToRadians(Angle))+To*FMath::Sin(FMath::DegreesToRadians(Angle))).GetSafeNormal();
+				const FVector2D From=bPark?S.Edge:S.Edge-To*(bOff?110.:220.);
+				V->TeleportRider(From,FMath::RadiansToDegrees(FMath::Atan2(Dir.Y,Dir.X)));
+				V->TestRoll(0); V->SetRiderInput(MRSim::FRiderInput());
+				Since=Now; Hung=Longest=0; bRolling=bPark; return;
+			}
+			// It arrives half a metre up. Let it come to rest first, or its bounce is taken for the kerb's.
+			if (!bRolling)
+			{
+				if (Now-Since<.8) return;
+				V->TestRoll(Speed); bRolling=true; Since=Now; return;
+			}
+			const FVector2D Here(V->GetActorLocation()); const double Side=(Here-S.Edge)|S.Out,Time=Now-Since;
+			float Rear=0,Front=0; V->TestWheelGaps(Rear,Front);
+			static const bool bLog=FParse::Param(FCommandLine::Get(),TEXT("MRKerbLog"));
+			if (bLog) { const auto& B=V->GetSimState(); UE_LOG(LogTemp,Display,TEXT("Kerb case %d %s t%.2f side %.0f z%.1f v%.1f vz%.2f ground %.3f pitch %.3f air%d F%d R%d gaps %.0f %.0f"),Case,bPark?TEXT("park"):bOff?TEXT("off"):TEXT("on"),Time,Side,V->GetActorLocation().Z,B.Speed,B.VerticalSpeed,B.GroundPitch,B.Pitch,B.bAirborne,B.bFrontGrounded,B.bRearGrounded,Rear,Front); }
+			if (!bPark && !V->GetSimState().bCrashed) { Hung=FMath::Max(Rear,Front)>6?Hung+GetWorld()->GetDeltaSeconds():0; Longest=FMath::Max(Longest,Hung); }
+			const bool bDone=bPark?Time>2:Time>1.8 || Side>210 || Side<-600 || V->GetSimState().bCrashed;
+			if (!bDone) return;
+			if (bPark)
+			{
+				++Parked; const float Gap=FMath::Max(Rear,Front); WorstPark=FMath::Max(WorstPark,double(Gap));
+				if (Gap>4) { ++Badly; UE_LOG(LogTemp,Display,TEXT("Kerbs: parked at (%.0f, %.0f) facing %s, wheels %.0f and %.0f cm up"),S.Edge.X,S.Edge.Y,bOff?TEXT("the road"):TEXT("the pavement"),Rear,Front); }
+			}
+			else
+			{
+				++Rides; Crashes+=V->GetSimState().bCrashed; Worst=FMath::Max(Worst,Longest);
+				if (Longest>.4 || V->GetSimState().bCrashed) { Floating+=Longest>.4; UE_LOG(LogTemp,Display,TEXT("Kerbs: %s at (%.0f, %.0f), %.0f m/s, %.0f degrees: a wheel hung %.2f s%s"),bOff?TEXT("off"):TEXT("on"),S.Edge.X,S.Edge.Y,Speed,Angle,Longest,V->GetSimState().bCrashed?TEXT(", crashed"):TEXT("")); }
+			}
+			++Case; Since=0;
+			return;
+		}
+		CheckPhase=-1;
+		UE_LOG(LogTemp,Display,TEXT("Kerbs: %d rides, %d hung over 0.4 s, worst %.2f s, %d crashes; parked %d times, %d with a wheel up, worst %.1f cm"),Rides,Floating,Worst,Crashes,Parked,Badly,WorstPark);
+		auto Check=[](bool Passed,const TCHAR* Test)
+		{
+			if(Passed) { UE_LOG(LogTemp,Display,TEXT("CityCheck PASS %s"),Test); }
+			else { UE_LOG(LogTemp,Error,TEXT("CityCheck FAIL %s"),Test); }
+		};
+		Check(Rides>=36,TEXT("enough kerbs to ride over"));
+		Check(!Floating,TEXT("no wheel left hanging after a kerb"));
+		Check(!Badly,TEXT("both wheels down when parked across a kerb"));
+		Check(!Crashes,TEXT("a kerb does not throw the rider off"));
+		FPlatformMisc::RequestExit(false);
+		return;
+	}
+	if (FParse::Param(FCommandLine::Get(),TEXT("MRUnderpassCheck")))
+	{
+		// Rides the sat-nav route from -StartLatLon to -Waypoint, which leads under a street.
+		static double Began=-1,Deepest=0,Furthest=0,HeldAt=0; static int32 Below=0,Crashes=0,Rescued=0,Resets=0; static bool bWasCrashed=false,bStayed=false;
+		static FVector Last=FVector::ZeroVector,RescueAt=FVector::ZeroVector; static TArray<FVector2f> Way; static float WayLen=0;
+		auto* V=GetVehicle();
+		const double Now=GetWorld()->GetTimeSeconds();
+		auto Finish=[&](const TCHAR* Why)
+		{
+			CheckPhase=-1;
+			UE_LOG(LogTemp,Display,TEXT("Underpass: %s after %.0f s, %.0f of %.0f m ridden, %.1f m below the street at most, %d looks below, %d crashes, %d jumps, ended at (%.0f, %.0f)"),Why,Now-Began,Furthest/100,WayLen/100,-Deepest/100,Below,Crashes,Resets,V->GetActorLocation().X,V->GetActorLocation().Y);
+			auto Check=[](bool Passed,const TCHAR* Test)
+			{
+				if(Passed) { UE_LOG(LogTemp,Display,TEXT("CityCheck PASS %s"),Test); }
+				else { UE_LOG(LogTemp,Error,TEXT("CityCheck FAIL %s"),Test); }
+			};
+			Check(WayLen>0 && Furthest>WayLen-3000,TEXT("rode in one end of the underpass and out of the other"));
+			Check(Deepest<-300 && Below>20,TEXT("well below the street"));
+			Check(Crashes==0 && Resets==0,TEXT("without a crash or being put back on top"));
+			Check(bStayed,TEXT("a reset in the underpass leaves the rider in the underpass"));
+			float Ground=0;
+			const FVector Here=V->GetActorLocation();
+			Check(AMRGeoWorld::GetGroundHeight(Here.X,Here.Y,Ground) && FMath::Abs(Here.Z-Ground)<200,TEXT("back at street level"));
+		};
+		if (Began<0)
+		{
+			if (Now>40) { Began=Now; Finish(TEXT("no route")); return; }
+			if (Now<6 || Route.Num()<3) return;
+			Began=Now; Way=Route;
+			for (int32 i=1;i<Way.Num();++i) WayLen+=FVector2f::Distance(Way[i-1],Way[i]);
+			const FVector2f D=Way[1]-Way[0];
+			V->TeleportRider(FVector2D(Way[0]),FMath::RadiansToDegrees(FMath::Atan2(D.Y,D.X)));
+			Last=V->GetActorLocation();
+			return;
+		}
+		const FVector Here=V->GetActorLocation();
+		if (Now-Began<1.5) { Last=Here; return; }
+		if (RescueAt.IsZero() && FVector::Dist2D(Here,Last)>600) { ++Resets; }
+		Last=Here;
+		if (V->GetSimState().bCrashed && !bWasCrashed)
+		{
+			++Crashes;
+			float Under=0;
+			AMRGeoWorld::GetGroundHeight(Here.X,Here.Y,Under);
+			TArray<FHitResult> Hits;
+			GetWorld()->SweepMultiByObjectType(Hits,Here,Here+V->GetActorForwardVector()*150,FQuat::Identity,FCollisionObjectQueryParams(FCollisionObjectQueryParams::AllObjects),FCollisionShape::MakeSphere(60),FCollisionQueryParams(NAME_None,false,V));
+			FString What;
+			for (const auto& H:Hits) What+=FString::Printf(TEXT(" %s/%s n(%.1f %.1f %.1f)"),*GetNameSafe(H.GetActor()),*GetNameSafe(H.GetComponent()),H.ImpactNormal.X,H.ImpactNormal.Y,H.ImpactNormal.Z);
+			UE_LOG(LogTemp,Display,TEXT("Underpass: crash at (%.0f, %.0f), %.0f m along, %.1f m from the ground, heading %.0f:%s"),Here.X,Here.Y,Furthest/100,(Here.Z-Under)/100,V->GetActorRotation().Yaw,*What);
+		}
+		bWasCrashed=V->GetSimState().bCrashed;
+		int32 Seg=0; float T=0;
+		MRDistanceToPolyline(Way,FVector2D(Here),0,Way.Num()-2,Seg,T);
+		double Along=0;
+		for (int32 i=0;i<Seg;++i) Along+=FVector2f::Distance(Way[i],Way[i+1]);
+		Along+=T*FVector2f::Distance(Way[Seg],Way[Seg+1]);
+		Furthest=FMath::Max(Furthest,Along);
+		float Ground=0;
+		AMRGeoWorld::GetGroundHeight(Here.X,Here.Y,Ground);
+		Deepest=FMath::Min(Deepest,Here.Z-Ground);
+		Below+=Here.Z<Ground-250;
+		MRSim::FRiderInput In;
+		if (!Rescued && Here.Z<Ground-300)
+		{
+			// Stop at the bottom, ask to be put back, and see where that is.
+			In.FrontBrake=In.RearBrake=1;
+			if (!HeldAt) HeldAt=Now;
+			if (RescueAt.IsZero() && Now-HeldAt>4) { RescueAt=Here; V->RequestRespawn(); }
+			else if (!RescueAt.IsZero() && Now-HeldAt>8)
+			{
+				Rescued=1;
+				bStayed=FVector::Dist2D(Here,RescueAt)<4000 && Here.Z<Ground-100;
+				UE_LOG(LogTemp,Display,TEXT("Underpass: reset %.0f m away, %.1f m below the street"),FVector::Dist2D(Here,RescueAt)/100,(Ground-Here.Z)/100);
+				RescueAt=FVector::ZeroVector;
+			}
+			V->SetRiderInput(In);
+			return;
+		}
+		if (!RescueAt.IsZero() && Now-HeldAt>8) { Rescued=1; RescueAt=FVector::ZeroVector; } // put on the street instead: bStayed says so
+		// Aim for a point nine metres on along the route.
+		double Left=900; FVector2f Aim=Way.Last();
+		for (int32 i=Seg;i+1<Way.Num();++i)
+		{
+			const FVector2f A=i==Seg?FMath::Lerp(Way[i],Way[i+1],T):Way[i];
+			const double L=FVector2f::Distance(A,Way[i+1]);
+			if (L>=Left) { Aim=A+(Way[i+1]-A)*float(Left/L); break; }
+			Left-=L;
+		}
+		const double Want=FMath::RadiansToDegrees(FMath::Atan2(Aim.Y-Here.Y,Aim.X-Here.X));
+		const float Turn=float(FMath::FindDeltaAngleDegrees(double(V->GetActorRotation().Yaw),Want)),Speed=V->GetSimState().Speed;
+		const float Pace=FMath::GetMappedRangeValueClamped(FVector2f(8,40),FVector2f(6.5f,2.5f),FMath::Abs(Turn)); // slow down for bends
+		In.Steer=FMath::Clamp(Turn/30.f,-1.f,1.f)*FMath::Min(1.f,4.f/FMath::Max(1.f,Speed));
+		In.Throttle=Speed<Pace?.7f:0.f;
+		if (Speed>Pace+1) In.RearBrake=.4f;
+		V->SetRiderInput(In);
+		if (Furthest>WayLen-2500) Finish(TEXT("arrived"));
+		else if (Now-Began>150) Finish(TEXT("out of time"));
+		return;
+	}
+	if (FParse::Param(FCommandLine::Get(),TEXT("MRMotorwayCheck")))
+	{
+		// Start beside a motorway with -StartLatLon and watch it for a minute and a half.
+		static int32 Most=0,Samples=0,WrongWay=0,Touching=0,Lanes=0; static double Speeds=0,Fastest=0,Next=0;
+		const double Now=GetWorld()->GetTimeSeconds();
+		if (Now>25 && Now>=Next)
+		{
+			Next=Now+.5;
+			const auto Cars=Geo->GetCityCars();
+			int32 Here=0;
+			for (int32 i=0;i<Cars.Num();++i)
+			{
+				const auto& A=Cars[i];
+				WrongWay+=A.bWrongWay;
+				if (!A.bMotorway) continue;
+				++Here; ++Samples; Speeds+=A.Speed; Fastest=FMath::Max(Fastest,double(A.Speed)); Lanes|=1<<A.Lane;
+				for (int32 j=0;j<Cars.Num();++j)
+				{
+					const FVector D=Cars[j].Pos-A.Pos;
+					if (j!=i && FMath::Abs(D.Z)<200 && FMath::Abs(D|A.Forward)<(A.bBus || Cars[j].bBus?600:350) && FMath::Abs(D.X*A.Forward.Y-D.Y*A.Forward.X)<150) ++Touching;
+				}
+			}
+			Most=FMath::Max(Most,Here);
+		}
+		if (Now<115) return;
+		CheckPhase=-1;
+		const double Mph=Samples?Speeds/Samples/44.704:0;
+		UE_LOG(LogTemp,Display,TEXT("Motorway: %d cars at once, %.0f mph on average, %.0f at most, %d of %d looks touching"),Most,Mph,Fastest/44.704,Touching,Samples);
+		auto Check=[](bool Passed,const TCHAR* Test)
+		{
+			if(Passed) { UE_LOG(LogTemp,Display,TEXT("CityCheck PASS %s"),Test); }
+			else { UE_LOG(LogTemp,Error,TEXT("CityCheck FAIL %s"),Test); }
+		};
+		Check(Most>=6,TEXT("traffic on the motorway"));
+		Check(Mph>45 && Mph<72,TEXT("at motorway speed"));
+		Check(Lanes==7,TEXT("in all three lanes"));
+		Check(WrongWay==0,TEXT("nobody drives the wrong way"));
+		Check(Touching<=Samples/100,TEXT("cars keep apart"));
+		return;
+	}
+#endif
 	if (FParse::Param(FCommandLine::Get(),TEXT("MRCityShot")))
 	{
 		// Pictures only, for checking by eye. Combine with -ViewCam and -ShotWeather=0..6.
@@ -818,6 +1294,40 @@ void AMRPlayerController::CheckCityTraffic()
 			if (FParse::Param(FCommandLine::Get(),TEXT("MRShotFoot")) && !Ride->IsOnFoot() && GetWorld()->GetTimeSeconds()>6) Ride->ToggleOnFoot();
 		}
 		const int32 Shot=int32(GetWorld()->GetTimeSeconds())/12;
+		// Optional short editor-only recovery capture. The marker restricts output to a disposable profile.
+		if (FParse::Param(FCommandLine::Get(),TEXT("MRRecoveryCapture")) && CanPlaySolo() &&
+			FPaths::FileExists(FPaths::Combine(FPaths::ProjectSavedDir(),TEXT("recovery-test.marker"))))
+		{
+			const float Time = GetWorld()->GetTimeSeconds();
+			if (FParse::Param(FCommandLine::Get(),TEXT("MRRecoveryStatic")))
+			{
+				P->bMenuMotion = false;
+				P->MenuTextSize = 140;
+				bMenuPad = true;
+			}
+			const bool bSoloTest = FParse::Param(FCommandLine::Get(),TEXT("MRRecoverySolo"));
+			if (bSoloTest)
+			{
+				if (!bSoloDrive) SetSoloDrive(true);
+				if (Time > 6.1f && Time < 7.f && Arena && !Arena->Sim.Over) Arena->Sim.Hurt(100.f);
+			}
+			if (FParse::Param(FCommandLine::Get(),TEXT("MRRecoveryPress")) && CheckPhase >= 0)
+			{
+				if (CheckPhase == 60 || CheckPhase == 62)
+				{
+					const FName Action = bSoloTest ? TEXT("DriveFire") : TEXT("Respawn");
+					const auto* Keys = UMRInputConfig::Get();
+					const FKey Key = bMenuPad ? Keys->GetGamepadKey(Action) : Keys->GetKeyboardKey(Action);
+					InputKey(FInputKeyParams(Key, CheckPhase == 60 ? IE_Pressed : IE_Released, CheckPhase == 60 ? 1.0 : 0.0, Key.IsGamepadKey()));
+				}
+			}
+			if (Time >= 5 && Time < 12 && CheckPhase < 240)
+			{
+				const FString File = FString::Printf(TEXT("Recovery%03d.png"),CheckPhase++);
+				FScreenshotRequest::RequestScreenshot(FPaths::Combine(FPaths::ProjectSavedDir(),File),false,false);
+			}
+			return;
+		}
 		if (FParse::Param(FCommandLine::Get(),TEXT("MRDriveShot"))) { if (!bSoloDrive) SetSoloDrive(true); bDriveDemo=true; }
 		if (Shot>CheckPhase)
 		{
@@ -851,7 +1361,7 @@ void AMRPlayerController::CheckOfflineSystems()
 {
 	auto* P=GetProfile();
 	auto* V=GetVehicle();
-	if(!P || !V || CheckPhase>=822) return;
+	if(!P || !V || CheckPhase>=850) return;
 	auto Check=[](bool Passed,const TCHAR* Test)
 	{
 		if(Passed) { UE_LOG(LogTemp,Display,TEXT("OfflineCheck PASS %s"),Test); }
@@ -865,6 +1375,28 @@ void AMRPlayerController::CheckOfflineSystems()
 #if WITH_DEV_AUTOMATION_TESTS
 		if(Phase==815) Check(V->CheckPanelRepair(),TEXT("motorcycle deformation, mist and complete repair"));
 		if(Phase==818) Check(V->CheckWalking(),TEXT("get off, walk, turn and remount"));
+		if(Phase==824)
+		{
+			P->Injuries=2;
+			V->SelfDestruct();
+			Check(V->IsBlown() && V->GetWreckPieces()>=4,TEXT("self-destruct throws the bike apart"));
+		}
+		if(Phase==836)
+		{
+			const FMRBodyRig& Rig=V->GetRig();
+			Check(Rig.Bodies.Num()==15 && Rig.Lost.Num()>=2 && Rig.Wounds.Num()>=2*Rig.Lost.Num(),TEXT("the rider comes apart at the joints, with a wound on both ends"));
+			UE_LOG(LogTemp,Display,TEXT("Self-destruct check: %d pieces lost, %d broken bones, %d wounds"),Rig.Lost.Num(),Rig.Broken.Num(),Rig.Wounds.Num());
+			V->RequestRespawn();
+			P->Injuries=0;
+		}
+		if(Phase==839) Check(!V->IsBlown() && !V->GetRig().IsActive() && V->GetRig().Wounds.IsEmpty() && !V->GetSimState().bCrashed,TEXT("whole again after the respawn"));
+		if(Phase==841) V->SelfDestruct();
+		if(Phase==846)
+		{
+			Check(V->GetRig().IsActive() && V->GetRig().Lost.IsEmpty() && V->GetRig().Wounds.IsEmpty(),TEXT("injuries can be switched off"));
+			P->Injuries=2;
+			V->RequestRespawn();
+		}
 #endif
 		if (Phase==687) Env->SetWeather(EMRWeather::Storm,true);
 		if (Phase==796)
@@ -907,13 +1439,14 @@ void AMRPlayerController::CheckOfflineSystems()
 		{
 		case 591:
 		{
-			// Open it the way a controller player does, from the main menu.
+			// Open it the way a controller player does, from the More page.
 			OpenMenu(EMRMenuScreen::Main);
+			OpenMenu(EMRMenuScreen::More);
 			const auto* Row_=Items.FindByPredicate([](const FMRMenuItem& Item){return Item.Label.ToString()==TEXT("Smartphone");});
 			const auto Confirm=Row_?Row_->OnConfirm:TFunction<void()>();
 			if(Confirm) Confirm();
 			Check(Screen==EMRMenuScreen::Phone,TEXT("phone opens from the menu"));
-			Check(PhoneHome() && Items.Num()==6,TEXT("phone home grid"));
+			Check(PhoneHome() && Items.Num()==MRHandset::AppCount && Items[4].Label.ToString()==TEXT("Map") && Items[7].Label.ToString()==TEXT("Settings"),TEXT("phone home grid"));
 		}
 			break;
 		case 615:
@@ -922,24 +1455,25 @@ void AMRPlayerController::CheckOfflineSystems()
 				FScreenshotRequest::RequestScreenshot(FPaths::Combine(FPaths::ProjectSavedDir(),TEXT("PhoneQA.png")),false,false);
 			break;
 		case 620:
-			Check(Hit(52,272,true,6)==0 && Hit(302,623,true,6)==5 && Hit(236,273,true,6)==INDEX_NONE,TEXT("phone hit targets"));
-			OnMenuRight(FInputActionValue()); OnMenuDown(FInputActionValue()); OnMenuConfirm(FInputActionValue());
+			Check(Hit(80,540,true,8)==0 && Hit(400,750,true,8)==7 && Hit(80,300,true,8)==0 && Hit(300,300,true,8)==6 && Hit(239,300,true,8)==INDEX_NONE &&
+				Hit(132,540,true,8)==INDEX_NONE && Hit(400,750,true,7)==INDEX_NONE && Hit(80,180,false,3)==0 && Hit(80,241,false,3)==INDEX_NONE && Hit(80,250,false,3)==1,TEXT("phone hit targets"));
+			OnMenuRight(FInputActionValue()); OnMenuRight(FInputActionValue()); OnMenuDown(FInputActionValue()); OnMenuConfirm(FInputActionValue());
 			Check(PhonePage==EPage::Radio && Selected==0,TEXT("controller radio navigation"));
 			OnMenuConfirm(FInputActionValue());
 			Check(Station==1,TEXT("radio selected"));
 			break;
 		case 626:
 			OnMenuBack(FInputActionValue());
-			Check(PhoneHome() && Selected==3,TEXT("phone returns to selected app"));
+			Check(PhoneHome() && Selected==6,TEXT("phone returns to selected app"));
 			OnMenuLeft(FInputActionValue()); OnMenuConfirm(FInputActionValue());
 			Check(PhonePage==EPage::Web && Items.Num()>=2,TEXT("web menu and external fallback"));
 			break;
 		case 632:
-			OnMenuBack(FInputActionValue()); OnMenuDown(FInputActionValue()); OnMenuConfirm(FInputActionValue());
+			OnMenuBack(FInputActionValue()); OnMenuUp(FInputActionValue()); OnMenuLeft(FInputActionValue()); OnMenuConfirm(FInputActionValue());
 			Check(PhonePage==EPage::Vehicle && Items.Num()>=4,TEXT("phone shows current vehicle"));
 			break;
 		case 644:
-			OnMenuBack(FInputActionValue()); OnMenuRight(FInputActionValue()); OnMenuConfirm(FInputActionValue());
+			OnMenuBack(FInputActionValue()); OnMenuLeft(FInputActionValue()); OnMenuDown(FInputActionValue()); OnMenuConfirm(FInputActionValue());
 			OnMenuConfirm(FInputActionValue());
 			Check(PhonePage==EPage::Settings && P->bPhoneLight,TEXT("phone light theme"));
 			break;
@@ -965,6 +1499,9 @@ void AMRPlayerController::CheckOfflineSystems()
 		Check(TrafficHidden() && P->TrafficPercent==Original && ShortcutDue==0,TEXT("traffic override preserves settings"));
 		ResetTrainer();
 		Check(!TrafficHidden(),TEXT("traffic override reset"));
+		P->bTraffic=false;
+		Check(TrafficHidden() && P->TrafficPercent==Original,TEXT("traffic switch hides cars and keeps the amount"));
+		P->bTraffic=true;
 		{
 			const float WasStamina=Stamina.Level;
 			Stamina.Level=.1f; bInfiniteStamina=true; bTrainerDirty=true;
@@ -1096,7 +1633,7 @@ void AMRPlayerController::CheckOfflineSystems()
 	case 2: Check(Screen==EMRMenuScreen::Phone && V->GetCameraMode()==EMRCameraMode::FirstPerson,TEXT("phone camera"));
 		Check(!LocalKey(EKeys::N),TEXT("menu media suppression"));CloseMenu();break;
 	case 3: Check(V->GetCameraMode()==EMRCameraMode::ThirdPerson,TEXT("camera return"));SetSoloDrive(true);break;
-	case 4: Check(IsSoloDrive(),TEXT("ring challenge"));
+	case 4: Check(HasDriveGuns(),TEXT("ring challenge"));
 	{
 		auto* Input=GetLocalPlayer()->GetSubsystem<UEnhancedInputLocalPlayerSubsystem>();
 		const auto* Keys=UMRInputConfig::Get();
@@ -1113,8 +1650,8 @@ void AMRPlayerController::CheckOfflineSystems()
 		SetSoloDrive(false);
 		Check(!Arena && !DriveSave && (!Gone.IsValid() || Gone->IsActorBeingDestroyed()) && !Input->HasMappingContext(Keys->CombatContext) &&
 			!DriveAssist.FullCharge && UGameplayStatics::GetGlobalTimeDilation(this)==1.f,TEXT("leaving drive by removes everything"));
-		const auto* Kept=Cast<UMRDriveBySave>(UGameplayStatics::LoadGameFromSlot(UMRDriveBySave::SlotName,0));
-		Check(Kept && Kept->BestScore==750 && Kept->Career==750 && P->BestTrickScore==RidingBest,TEXT("drive by progress is separate"));
+		const auto* SavedDrive=Cast<UMRDriveBySave>(UGameplayStatics::LoadGameFromSlot(UMRDriveBySave::SlotName,0));
+		Check(SavedDrive && SavedDrive->BestScore==750 && SavedDrive->Career==750 && P->BestTrickScore==RidingBest,TEXT("drive by progress is separate"));
 		OpenMenu(EMRMenuScreen::Trainer);
 		Check(Listed && !Combat(),TEXT("combat trainer rows only in drive by"));
 		CloseMenu();
@@ -1160,7 +1697,7 @@ void AMRPlayerController::CheckOfflineSystems()
 		Check(!LocalKey(EKeys::F5) && !IsMenuOpen() && !bSoloDrive && TuneTime==1,TEXT("timed route blocks trainer and ring"));
 		ClearWaypoint(); bActivityActive=false; break;
 	}
-	case 8: Check(CanPlaySolo() && !IsSoloDrive(),TEXT("return to free roam"));OpenMenu(EMRMenuScreen::Codes);break;
+	case 8: Check(CanPlaySolo() && !HasDriveGuns(),TEXT("return to free roam"));OpenMenu(EMRMenuScreen::Codes);break;
 	case 9:
 		Check(Items.Num()==8 && Items[1].EditText,TEXT("code bindings"));
 		CloseMenu();LocalKey(EKeys::F5);break;

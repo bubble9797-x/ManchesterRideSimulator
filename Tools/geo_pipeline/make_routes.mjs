@@ -5,7 +5,7 @@
 //
 // Reads every cell_<x>_<y>.json, keeps the ways you can ride a bike or motorbike on, and splits
 // them into edges at junctions (points shared by two or more ways, matched to 20 cm so pieces
-// clipped at cell borders join up again). Motorways, footways and steps are left out.
+// clipped at cell borders join up again). Footways and steps are left out.
 //
 // Binary, little-endian, Unreal cm (+X east, +Y south):
 //   char[4] 'MRRT', u32 version (1)
@@ -15,8 +15,9 @@
 //                              f32 costFactor, u32 flags (bit 0 one-way a->b, bits 8..15 kind)
 // Traffic attributes occupy previously unused bits. Zero means no attribute on older graphs.
 // 1 roundabout, 2 bridge, 3..7 lanes, 16..23 width in decimetres, 24..30 posted mph.
-// Optional trailing MRDZ, u32 count, then (u32 point index, f32 deck cm) for bridges.
-// kind: 0 major, 1 minor, 2 residential, 3 service, 4 cycleway, 5 track, 6 pedestrian, 7 path
+// Bit 31: below the street (an underpass or tunnel).
+// Optional trailing MRDZ, u32 count, then (u32 point index, f32 deck cm) for ways that carry their own height.
+// kind: 0 major, 1 minor, 2 residential, 3 service, 4 cycleway, 5 track, 6 pedestrian, 7 path, 8 motorway
 
 import { readdir, readFile, writeFile } from 'node:fs/promises';
 import { join, dirname, resolve } from 'node:path';
@@ -27,9 +28,10 @@ const DIR = join(HERE, '..', '..', 'Content', 'GeoData');
 
 // Cost per metre relative to a main road: routes stay on streets you can drive down. Tracks,
 // pedestrian streets and paths cost so much that they are only used for the last stretch to a
-// waypoint that is on one. Tunnels are left out (the game does not build them yet).
+// waypoint that is on one. Motorways are quicker than anything else; the game leaves them out for
+// vehicles that are not allowed there. Tunnels the game cannot build have no heights and are left out.
 const KINDS = {
-  major: [0, 1.0], minor: [1, 1.0], residential: [2, 1.05], service: [3, 1.6],
+  motorway: [8, 0.6], major: [0, 1.0], minor: [1, 1.0], residential: [2, 1.05], service: [3, 1.6],
   cycleway: [4, 1.3], track: [5, 3.0], pedestrian: [6, 5.0], path: [7, 8.0],
 };
 const SNAP = 20; // cm
@@ -41,7 +43,7 @@ function trafficFlags(r) {
   const speed = String(r.maxspeed ?? '').trim().match(/^(\d+)(?:\s*(mph|km\/h))?$/i);
   const mph = speed ? Math.round(Number(speed[1])*(speed[2]?.toLowerCase()==='mph' ? 1 : 0.621371)) : 0;
   return (r.roundabout ? 2 : 0) | (r.bridge ? 4 : 0) | (lanes<<3) |
-    (width<<16) | (Math.min(127, mph)<<24);
+    (width<<16) | (Math.min(127, mph)<<24) | (r.sunk ? 1<<31 : 0);
 }
 const ways = []; // { kind, cost, oneway, pts: Int32Array [x0,y0,...] }
 let done = 0;
@@ -49,12 +51,12 @@ for (const f of files) {
   const c = JSON.parse(await readFile(join(DIR, f), 'utf8'));
   for (const r of c.roads || []) {
     const k = KINDS[r.kind];
-    if (!k || !r.pts || r.pts.length < 2 || r.tunnel) continue;
+    if (!k || !r.pts || r.pts.length < 2 || (r.tunnel && r.pts[0].length < 3)) continue;
     const pts = new Int32Array(r.pts.length * 2);
     r.pts.forEach((p, i) => { pts[i * 2] = Math.round(p[0]); pts[i * 2 + 1] = Math.round(p[1]); });
     // One-way rules apply to roads, not to cycleways or paths.
-    const oneway = !!r.oneway && k[0] <= 3;
-    const deck = r.bridge && r.pts.every(p => Number.isFinite(p[2])) ? r.pts.map(p=>p[2]) : null;
+    const oneway = !!r.oneway && (k[0] <= 3 || k[0] === 8);
+    const deck = r.pts.every(p => Number.isFinite(p[2])) ? r.pts.map(p=>p[2]) : null;
     ways.push({ kind: k[0], cost: k[1], oneway, flags:trafficFlags(r), pts, deck });
   }
   if (++done % 2000 === 0) console.log(`read ${done}/${files.length} cells, ${ways.length} ways`);
@@ -92,7 +94,7 @@ function emitEdge(w, start, i, a, b) {
       if (j > start) len += Math.hypot(w.pts[j * 2] - w.pts[j * 2 - 2], w.pts[j * 2 + 1] - w.pts[j * 2 - 1]);
       if (w.deck) decks.push([first+j-start,w.deck[j]]);
     }
-    edges.push([a, b, first, i - start + 1, len, w.cost, (w.oneway ? 1 : 0) | (w.kind << 8) | w.flags]);
+    edges.push([a, b, first, i - start + 1, len, w.cost, ((w.oneway ? 1 : 0) | (w.kind << 8) | w.flags) >>> 0]);
 }
 for (const w of ways) {
   const n = w.pts.length / 2;

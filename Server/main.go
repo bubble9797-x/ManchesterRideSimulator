@@ -53,7 +53,12 @@ func main() {
 	}
 	store, err := loadStore(dir)
 	if err != nil {
-		Error("Could not read the account/ban lists: %v", err)
+		Error("Could not read the account/ban lists: %v. Older copies are in %s", err, filepath.Join(dir, "backups"))
+		os.Exit(1)
+	}
+	social, err := loadSocial(dir + "/friends.json")
+	if err != nil {
+		Error("Could not read friends.json: %v. Older copies are in %s", err, filepath.Join(dir, "backups"))
 		os.Exit(1)
 	}
 	store.SaveLists() // creates empty ops.json etc. so they're easy to find
@@ -81,10 +86,10 @@ func main() {
 	conn.SetReadBuffer(4 << 20)
 	conn.SetWriteBuffer(4 << 20)
 
-	s := &Server{dir: dir, cfg: cfg, store: store, conn: conn, identity: id, pub: pub,
+	s := &Server{dir: dir, cfg: cfg, store: store, social: social, conn: conn, identity: id, pub: pub,
 		sessions: map[uint32]*Session{}, players: map[uint16]*Player{},
 		inbox: make(chan packet, 8192), events: make(chan func(), 1024), quit: make(chan struct{}),
-		started: time.Now(), weather: -1, hours: -1, fails: map[string][]time.Time{}, port: port}
+		started: time.Now(), weather: -1, hours: -1, port: port}
 
 	Info("Listening on UDP %s (point your Playit.gg UDP tunnel at port %d)", conn.LocalAddr(), port)
 	if addr.IP.IsLoopback() {
@@ -102,6 +107,8 @@ func main() {
 			Warn("updates/%s: %v", filepath.Base(path), err)
 		}
 	}
+	s.openOwnRooms()
+	s.backupTick(time.Now())
 	Info("Done! Type \"help\" for commands.")
 
 	sig := make(chan os.Signal, 2)

@@ -33,7 +33,7 @@ feature looks good on every machine. "Verified" never means tested by a second p
 - [V] Manholes and drainage grates: picture. A few manholes per central cell are invented
 - [V] British road signs and street nameplates: city, picture
 - [V] Metrolink tracks and overhead cables: picture
-- [~] Tram stops and platforms: four platforms on the central section only
+- [~] Tram stops and platforms: 152 mapped platforms, city, picture. None on viaducts, bridges or in tunnels
 - [V] Data and licence limits respected: OSM attribution kept, public exteriors only
 
 ### Northern Quarter and Ancoats
@@ -77,7 +77,7 @@ feature looks good on every machine. "Verified" never means tested by a second p
 
 ### Traffic
 - [V] Hatchbacks, estates, vans, black cabs, double-decker buses: picture. Simple box models
-- [V] Scheduled Metrolink trams: city. Fictional timetable on a central section of about 1.1 km each way
+- [V] Scheduled Metrolink trams: city, and a tram line test. 23 mapped lines, fictional timetable
 - [V] Traffic light compliance: city, zero red lights run
 - [V] Roundabout right of way: sim
 - [V] Crossing awareness: city, zero unsafe crossings
@@ -95,7 +95,8 @@ feature looks good on every machine. "Verified" never means tested by a second p
 - [V] Pooling, distant level of detail, distance-based updates: phone (pool limits)
 
 ## 2. Drive By
-The mode is fictional: energy tools against drones. No people are targets and no real weapons appear.
+The mode is fictional: energy guns that drain a shield. Alone it is against drones, online against other riders. The owner
+asked for the online part on 28 December 2026, which replaces the earlier "strictly single-player" rule.
 
 - [V] Exclusive to its own mode: sim (rules table), phone (5 isolation checks), relay
 - [V] Six tool classes with separate range, spread, cost and effect: sim
@@ -110,7 +111,9 @@ The mode is fictional: energy tools against drones. No people are targets and no
 - [V] Separate input, HUD, tools, trainer rows, progress and save: phone
 - [V] Everything disabled at once on leaving: phone
 - [V] Assets loaded only while the mode is on: spawned and destroyed with the mode; phone checks the actor, memory use not measured
-- [V] Strictly single-player: compile-time and runtime guard; relay ignores old combat packets (go)
+- [V] Between riders, only in Drive By servers and never in free roam: three clients (13, full match 16), go. Old combat packets are still ignored
+- [~] Online feel at speed and over a real internet connection: checked on one PC only
+- [V] No trainer, slow motion, NPC gun or getting off the bike online: sim, three clients
 
 ## 3. Condition, recovery and damage
 
@@ -152,7 +155,7 @@ The mode is fictional: energy tools against drones. No people are targets and no
 - [V] Stationary use only: sim rules, phone
 - [V] Home screen with browser, Apple Music, radio, settings, map, vehicle; status bar, clock, themes: phone
 - [V] Browser: address bar, tabs, history, refresh, bookmarks, saved session (WebView2 self-test)
-- [~] Browser on the phone screen: it opens in its own window. Unreal 5.5's embedded browser runs without a sandbox on this machine, which the request rules out ("respect normal browser security protections")
+- [~] Browser on the phone screen: since Build 17 its window sits exactly on the phone's screen (picture, and -MRWebCheck). It is still a separate window. Unreal 5.5's embedded browser runs without a sandbox on this machine, which the request rules out ("respect normal browser security protections")
 - [B] Apple Music sign-in and playback: needs the owner to sign in with their own Apple account. **Not claimed to work**
 - [B] Apple Music track title and volume control: the web player gives another program no supported way to read or set them. MusicKit needs a paid Apple developer identity
 - [V] External-browser fallback: phone
@@ -185,7 +188,7 @@ The mode is fictional: energy tools against drones. No people are targets and no
 - [V] Native host and join: pair
 - [~] Browser interaction: companion self-test only, not driven from the phone by hand
 - [B] Apple Music: see section 5
-- [ ] Update from Build 3 and later to Build 15: needs a Build 15 installer, and its checksum published on main and ride/windows-update, which needs the owner's approval
+- [~] Update from Build 3 and later to Build 15: offers to builds 1 to 14, a full download with the Build 3 protocol and real upgrades from installers 4 to 14 pass on this PC. The public records match. The Build 3 game itself is not on this PC and was not run
 - [V] Shipping package: commit ba6924a8 compiled, packaged and passed the staged launch check with a disposable profile. A private test package, not an installer
 
 ## 9. Deliverables
@@ -200,6 +203,51 @@ The mode is fictional: energy tools against drones. No people are targets and no
 - [V] 10 Extension notes: `docs/OVERHAUL.md`, `docs/SERVICE.md`
 
 ## Release gate (Build 15)
-- [ ] Shipping client, server and installer built from one commit
-- [ ] Installer, update and checksum tests
-- [ ] Owner's approval to release
+- [V] Shipping client, server and installer built from 4338c3a7
+- [V] Installer, update and checksum tests: all pass, including both public records and the live relay
+- [V] Owner's approval to release, 27 December 2026
+
+## Menus and friends (27 December 2026)
+- [V] All menus redesigned to the V2 designs, every earlier setting kept: 45 checks, 34 pictures (`docs/MENUS.md`)
+- [V] Friends, requests, blocking and ride-outs: Go tests, three editor clients, two packaged clients
+- [B] Physical controller: simulated input only
+
+## Build 17 request (27 December 2026)
+
+- [V] Candidate packaged, upgraded from 11 older installers, relay swap and rollback rehearsed: `PROGRESS.md`
+- [V] Released 28 December 2026 with the owner's approval; live offers checked from Build 3 up
+
+- [V] Build 18, multiplayer Drive By: released 28 December 2026 with the owner's approval; live offers checked from builds 1 to 17
+- [B] Build 18 between two PCs over the internet, and a signed-in rider on the live server: not tested
+- [V] Build 19 candidate: packaged, upgraded from 13 older installers, relay swap and rollback rehearsed: `PROGRESS.md`
+- [V] Build 19 released 29 December 2026 with the owner's approval; live offers checked from builds 1 to 18
+- [B] Build 19 between two PCs over the internet, and a signed-in rider on the live server: not tested
+- [V] Build 20 candidate: packaged, upgraded from 14 older installers, offered by relay 1.6.0 on a copy of the live data: `PROGRESS.md`
+- [B] Build 20 release: not needed, Build 21 contains it
+- [V] Build 21 candidate: packaged, upgraded from 15 older installers, offered by relay 1.6.0 on a copy of the live data: `PROGRESS.md`
+- [B] Build 21 release: not needed, Build 22 contains it
+- [V] Build 22: packaged, upgraded from 16 older installers, offered by relay 1.6.0 on a copy of the live data: `PROGRESS.md`
+- [~] Motorways clear and joined level: 46 bumps in 91 km, 1 of 40 cm or more (147 in Build 21): `PROGRESS.md`
+- [~] Bridges and underpasses on ordinary roads: 29 places in one twelfth of the county, 59 in Build 21; 13 are in one car park building: `PROGRESS.md`
+- [V] Petrol station roofs, car ports and canopies can be ridden under: pictures
+- [V] Bike does not hang in the air at kerbs: sim, 72 rides and 12 times parked in the editor build
+
+Extra evidence words: **heroes**, **garage**, **models**, **park** = headless checks in `Tools/Test-OfflineOverhaul.ps1` or the
+`-RideCheck` park run; **three clients** = `Tools/server/test_friends.ps1` on a throwaway relay.
+
+- [V] Phone browser on the phone's screen, without closing the game's window: WebView2 self-test, `-MRWebCheck` (5), picture
+- [V] Traffic can be switched off: phone
+- [V] Drive By back in the menu, with gun parts: phone, heroes, picture
+- [V] No blank areas: every mapped cell filled, 23 tram lines, rail viaducts, homes, shops, gardens, countryside; picture at sampled places, not every street
+- [V] Riding display and menus in one style: menu check, 37 page pictures
+- [V] Workshop parts and conversion kits: sim, models, picture
+- [V] Dirt park with trails, jumps and ramps: park, picture
+- [V] Each vehicle has its own model: models, picture of all 31
+- [V] Memorial and poster: picture
+- [V] Ragdoll, injuries, self-destruct: phone, picture
+- [V] Heroes & Villains, solo and between riders: heroes, three clients (14). Original characters, not Marvel, DC, Invincible or The Boys
+- [V] Host a server from the game: three clients (16)
+- [V] NPC gun in Drive By and solo Heroes & Villains: heroes
+- [V] Own garage with floors, ramp, stairs and door: garage, picture
+- [V] Getting off, walking, sprinting, jumping; blocked in Drive By: phone, picture
+- [V] New logo, phone launcher: picture

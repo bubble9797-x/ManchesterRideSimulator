@@ -43,7 +43,7 @@ func (s *Server) sendStyle(p *Player) {
 	w.U16(p.id)
 	w.U8(p.stunt)
 	w.U32(p.style)
-	s.broadcastReliable(w.b, nil)
+	s.broadcastRoom(p.room, w.b, nil)
 }
 
 func (s *Server) setStunt(p *Player, id byte, now time.Time) {

@@ -143,6 +143,7 @@ GROUND_LIB += '''
 // Keep the surface's own colour; take the photo's detail. Then large-scale wear and repairs.
 float3 c = tex < 7.5 ? Color.rgb * tc / max(tavg, float3(0.02, 0.02, 0.02)) : Color.rgb;
 float r = tex < 7.5 ? tr : Roughness;
+if (tex > 3.5 && tex < 6.5) r = max(r, 0.93); // blades, leaves and soil scatter light: no wet sheen in dry weather
 c *= lerp(0.85, 1.12, macro);
 if (tex > 1.5 && tex < 2.5) {           // concrete flags: 60 cm slabs, each a slightly different shade, dark joints
     float2 g = frac(q / 60.0);
@@ -178,6 +179,8 @@ nrm = custom(m, GROUND_LIB + 'return normalize(normalize(VN) * tn.z + float3(tn.
 MEL.connect_material_property(base, '', unreal.MaterialProperty.MP_BASE_COLOR)
 MEL.connect_material_property(rgh, '', unreal.MaterialProperty.MP_ROUGHNESS)
 MEL.connect_material_property(nrm, '', unreal.MaterialProperty.MP_NORMAL)
+spec = custom(m, 'return Tex > 3.5 && Tex < 6.5 ? 0.08 : 0.5;', [('Tex', texp, '')], F1, -400, 750)
+MEL.connect_material_property(spec, '', unreal.MaterialProperty.MP_SPECULAR)
 finish(m)
 
 # ---------------------------------------------------------------- M_MRFacade
@@ -192,13 +195,17 @@ float2 t = normalize(float2(-n.y, n.x) + 1e-4);
 float u = dot(P.xy, t);
 float v = P.z;
 float bay = max(BaySpacing, 50.0), flr = max(FloorHeight, 200.0);
-float2 cell = float2(floor(u / bay), floor(v / flr));
-float fu = frac(u / bay), fv = frac(v / flr);
+// The game gives each wall whole bays and storeys (W: bay and storey, below 0 = no window). Parts without
+// a grid of their own (W.y near -9999) space their windows by world position.
+float world = step(W.y, -5000.0);
+float2 grid = lerp(W, float2(u / bay, v / flr), world);
+float2 cell = floor(grid);
+float fu = frac(grid.x), fv = frac(grid.y);
 float w0 = lerp(0.22, 0.04, Glass), w1 = 1.0 - w0;
 float h0 = lerp(0.32, 0.08, Glass), h1 = lerp(0.82, 0.96, Glass);
-float win = (1.0 - roof) * step(w0, fu) * step(fu, w1) * step(h0, fv) * step(fv, h1);
+float win = (1.0 - roof) * max(world, step(0.0, grid.y)) * step(w0, fu) * step(fu, w1) * step(h0, fv) * step(fv, h1);
 float wall = N.Fbm(P.xy / 300.0 + P.z / 500.0);
-float lit = step(0.7, N.H(cell + floor(P.xy / 4000.0))) * Night;
+float lit = step(0.7, N.H(cell + lerp(floor(VC.rg * 61.0), floor(P.xy / 4000.0), world))) * Night;
 float wt = floor(Wall + 0.5);
 float pale = step(0.33, dot(VC.rgb, float3(0.33, 0.33, 0.33)));
 if (wt > 0.5 && wt < 1.5 && pale > 0.5) wt = 2.0; // pale stone-group buildings are rendered, not sandstone
@@ -213,7 +220,7 @@ for i, (pre, _) in enumerate(FACADE_SETS):
     FACADE_LIB += ('if' if i == 0 else 'else if') + f' (wt < {i}.5) ' + sample_block(pre, 'uv1', 'uv2', 'mixw') + '\n'
 FACADE_LIB += '''
 float3 wallC = VC.rgb * tc / max(tavg, float3(0.02, 0.02, 0.02)) * lerp(0.88, 1.08, wall);
-wallC *= lerp(1.0, 0.8, smoothstep(0.0, 400.0, 400.0 - v) * 0.4); // grime near the ground
+wallC *= lerp(1.0, 0.8, smoothstep(0.0, 400.0, 400.0 - lerp(W.y * flr, v, world)) * 0.4); // grime near the ground
 float3 slate = float3(0.065, 0.065, 0.075), tile2 = float3(0.21, 0.075, 0.045);
 float3 copper = float3(0.17, 0.36, 0.3);
 float3 roofBase = VCA < 0.25 ? tile2 : (VCA > 0.75 ? slate : copper);
@@ -236,7 +243,8 @@ night = scalar(m, 'Night', 0.0, -1400, 650)
 wallp = scalar(m, 'Wall', 0.0, -1400, 750)
 vc = MEL.create_material_expression(m, unreal.MaterialExpressionVertexColor, -1400, 850)
 ins = [('P', wp, ''), ('Nrm', nrmws, ''), ('Color', col, ''), ('Glass', glass, ''), ('FloorHeight', flh, ''), ('BaySpacing', bays, ''),
-       ('Night', night, ''), ('Wall', wallp, ''), ('VC', vc, ''), ('VCA', vc, 'A')] + tex_inputs(m, FACADE_SETS, -1100, 0)
+       ('Night', night, ''), ('Wall', wallp, ''), ('VC', vc, ''), ('VCA', vc, 'A'),
+       ('W', MEL.create_material_expression(m, unreal.MaterialExpressionTextureCoordinate, -1400, 950), '')] + tex_inputs(m, FACADE_SETS, -1100, 0)
 base = custom(m, FACADE_LIB + 'return lerp(lerp(wallC, roofC, roof), winC, win);', ins, F3, -400, 0)
 rgh = custom(m, FACADE_LIB + 'return lerp(lerp(tr, lerp(0.55, 0.75, VCA), roof), 0.06, win);', ins, F1, -400, 250)
 mtl = custom(m, FACADE_LIB + 'return win * 0.7 + (1.0 - win) * (1.0 - roof) * step(2.5, wt) * 0.6;', ins, F1, -400, 400)

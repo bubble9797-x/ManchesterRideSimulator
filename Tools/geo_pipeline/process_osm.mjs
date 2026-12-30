@@ -14,7 +14,7 @@
 import { readdir, readFile, writeFile, mkdir, rm } from 'node:fs/promises';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { toLocal, toUnreal, pointInRings } from './geo.mjs';
+import { toLocal, toUnreal, pointInRings, carriageway } from './geo.mjs';
 import { loadTerrain } from './terrain.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -229,7 +229,7 @@ async function main() {
       if (t.highway && ROAD_CLASSES[t.highway] && t.area !== 'yes') {
         const rc = ROAD_CLASSES[t.highway];
         const lanes = parseInt(t.lanes, 10) || rc.lanes;
-        const width = parseFloat(t.width) || (t.lanes ? Math.max(rc.width, lanes * 3.3) : rc.width);
+        const width = parseFloat(t.width) || (t.oneway === 'yes' && t.lanes && /^(motorway|trunk)$/.test(t.highway) ? carriageway(t.highway, lanes) : 0) || (t.lanes ? Math.max(rc.width, lanes * 3.3) : rc.width);
         const road = {
           id: el.id, cls: t.highway, kind: rc.kind, name: t.name, ref: t.ref, lanes, width,
           oneway: t.oneway === 'yes' || t.highway === 'motorway' || t.junction === 'roundabout',

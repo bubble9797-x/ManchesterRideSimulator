@@ -34,6 +34,8 @@ struct FMRMeshSection
 	TArray<FVector> N;
 	TArray<int32> T;
 	TArray<FColor> C; // optional per-vertex colour (used only when C.Num() == V.Num(); buildings use it for wall/roof colour)
+	TArray<FVector2D> W; // buildings: window bay and storey at each vertex (see FWindows in MRGeoWorld.cpp)
+	float Storey = 0.f, Bay = 0.f; // buildings: usual storey height and window spacing (cm)
 };
 
 struct FMRPartMesh
@@ -91,6 +93,9 @@ struct FMRVehicleVisual
 	bool bStanding = false;     // e-scooters: the rider stands on the deck
 	FVector FrontLight = FVector::ZeroVector;
 	bool bHasFrontLight = false;
+	bool bGuard = false; // scrape guard behind the seat, a curve from [0] past [1] to its tip [2] (body space)
+	FVector Guard[3];
+	FVector GuardAt(float T) const { return FMath::Lerp(FMath::Lerp(Guard[0], Guard[1], T), FMath::Lerp(Guard[1], Guard[2], T), T); }
 };
 
 /** Builds the full detailed vehicle. StyleId is the catalogue id (used for style cues such as "cruiser", "trials"). */

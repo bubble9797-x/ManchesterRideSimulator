@@ -274,7 +274,7 @@ float AMRWorldEnvironment::FlashLevel() const
 	return Near*Level;
 }
 
-void AMRWorldEnvironment::SetLocalView(int32 Flash,int32 Effects,bool bPhoneFocus)
+void AMRWorldEnvironment::SetLocalView(int32 Flash,int32 Effects,bool bPhoneFocus,bool bMenuBlur)
 {
 	FlashMode=FMath::Clamp(Flash,0,2);
 	Effects=FMath::Clamp(Effects,0,2);
@@ -288,10 +288,13 @@ void AMRWorldEnvironment::SetLocalView(int32 Flash,int32 Effects,bool bPhoneFocu
 		PP.FilmGrainIntensity=.08f*Amount;
 		PP.MotionBlurAmount=.35f*Amount;
 	}
-	if(bPhoneFocus!=bPhoneFocused)
+	bMenuBlur|=bPhoneFocus;
+	if(bPhoneFocus!=bPhoneFocused || bMenuBlur!=bMenuBlurred)
 	{
 		// The handset is held 22 cm from the eye (MRHandsetView.cpp). Keep it sharp, soften the street.
+		// Full-width menu pages soften everything the same way.
 		bPhoneFocused=bPhoneFocus;
+		bMenuBlurred=bPhoneFocus=bMenuBlur;
 		PP.bOverride_DepthOfFieldFocalDistance=PP.bOverride_DepthOfFieldFstop=PP.bOverride_DepthOfFieldSensorWidth=bPhoneFocus;
 		PP.DepthOfFieldFocalDistance=bPhoneFocus?24.f:0.f;
 		PP.DepthOfFieldFstop=2.2f;

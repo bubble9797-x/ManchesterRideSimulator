@@ -9,6 +9,8 @@ Plain Node.js (≥ 18). No npm packages.
 | 3. Process | `node process_osm.mjs --install [--cell 256]` | `../../Content/GeoData/cell_X_Y.json` + `manifest.json` |
 | 2b. Full county (fast) | `node pbf_to_tiles.mjs` after downloading the Geofabrik extract (below) | `data/raw/tile_pbf_*.json` (same format as step 2) |
 | 2c. Terrain | `node fetch_terrain.mjs` | `../../Content/GeoData/terrain.bin` (16 m grid, int16 dm) |
+| 3a. Bridges and underpasses | `node --max-old-space-size=8000 raise_bridges.mjs [--in=folder] [--out=folder]`, once, on cells fresh from step 3 | heights in the cells + `../../Content/GeoData/earthworks.bin` (ground raised under approaches) |
+| Test | `node --max-old-space-size=4096 scan_bridges.mjs` | room under every bridge, no steps where ways join, dirt park untouched |
 | 3b. Road graph | `node make_routes.mjs` | `../../Content/GeoData/routes.bin` (including closed roads) |
 | 4. Signals | `node make_signals.mjs` (after step 3b) | `../../Content/GeoData/signals.bin` (stop lines, junction phases, crossings) |
 | Test | `node test_signals.mjs` | signals.bin against routes.bin |
@@ -41,11 +43,45 @@ curl -L -o data/pbf/greater-manchester-latest.osm.pbf https://download.geofabrik
 node pbf_to_tiles.mjs
 node fetch_terrain.mjs
 node --max-old-space-size=10000 process_osm.mjs --install
+node --max-old-space-size=8000 raise_bridges.mjs
+node make_routes.mjs
+node make_signals.mjs
+node --max-old-space-size=4096 make_signs.mjs
+node make_transit.mjs ../../Saved/transport.geojson
+node make_tram_lines.mjs
 ```
 
-About 5 minutes in total. `process_osm.mjs` keeps `terrain.bin` and replaces the cells.
+About 10 minutes in total. `process_osm.mjs` keeps `terrain.bin` and replaces the cells.
 Run `fetch_terrain.mjs` before processing: bridge deck heights come from it.
 (`fetch_osm.mjs --all` still works but makes ~200 Overpass requests and takes hours.)
+
+**Bridges and underpasses.** The map says which way is on top, not how high. `raise_bridges.mjs`
+works the heights out and explains its rules at the top of the file. It stops if the cells already
+have heights from it, so to change a rule give it the committed cells from before with `--in` and
+an empty folder with `--out`, then copy the changed cells over. Everything made after it (step 3b
+on) has to be made again. In the game, `-MRCityCheck -MRSunkCheck [-MRPart=0/2]` sends a
+rider-sized box along the surface of every sunk road both ways, half a metre at a time: no step
+over 35 cm and nothing in the way. With `-MRRaised` it does every road that climbs to a bridge,
+`-MREvery=12` looks at every twelfth cell, `-MROffset=5` picks another twelfth, and `-MRCells=3_0,-1_-3` looks at those only.
+With `-MRMotorways` it rides every lane of the motorways and reports steps over 10 cm. `-MRCityCheck -MRKerbCheck
+-StartLatLon=<place>` rides on and off the kerbs there, parks across them and times how long a wheel hangs in the air.
+`-MRMotorwayCheck` watches the traffic; use `-StartLatLon=53.52840,-2.69950 -benchmarkseconds=125`, other places have fewer cars.
+`-MRUnderpassCheck` rides one underpass.
+
+Rules it follows: ways that run side by side within 2.5 m of height share one height, so there is no
+wall between them. Junctions are level inside the other road. Slip roads climb to the roundabout.
+A ramp gains on the hill it is on, or it would never meet the ground again. Ground higher than a way
+beside it is dug off, but not from under a road or railway that lies on it. Tunnels whose ramps wind
+over each other, as in a car park, are left shut. Each cell also lists what other cells have that
+touches it: `below` (sunk ways), `above` (raised ways) and `under` (streets under its bridges, where
+no pier may stand). A way that comes down where the ground falls away beside it stays 48 cm clear until the ground
+is level across; that happens before junctions are levelled, or side roads meet a ledge. One carriageway of a motorway is as wide as its lanes (`carriageway()` in
+`geo.mjs`), not as the whole motorway.
+
+Motorways do not use these heights as they are, because an approach may start at up to 1 in 5. When the game loads the road
+network, `FMRRouteGraph::Even` in `World/MRRouter.cpp` works out a line for them that never climbs harder than 8% and bends
+gently. It only raises, and stops below bridges and at junctions with ordinary roads. The cells build from that line, so the map
+files stay as they are. `-MRProbe` with the sweep above prints the ground, the road and what stands there at each place it reports.
 
 Licence: OSM data © OpenStreetMap contributors, ODbL 1.0. `data/raw` is a download
 cache and isn't committed.
@@ -77,12 +113,15 @@ OSM nodes and ways in longitude/latitude order, excluding relations. Bus
 tags include negative and directional values, so filter them and match the
 source geometry to shipped roads before placing lanes.
 
-Run `node make_trams.mjs` then `node make_transit.mjs ../../Saved/transport.geojson`.
-Append `--check` to either command to compare against committed data without writing.
+Run `node make_trams.mjs`, `node make_transit.mjs ../../Saved/transport.geojson`
+and `node make_tram_lines.mjs` (tram services over the whole county).
+Append `--check` to any of them to compare against committed data without writing.
 The overlay selects explicit left/right lanes by OSM way and cell, checks direction
 and allows 75 cm positional drift. It skips bridge and tunnel roads. Platform rings
-near the pilot tracks are adjusted for the game tram width, sampled at most 25 cm
-apart, and rejected below 135 cm clearance. Inspect the resulting mesh and both
+along every tram line are adjusted for the game tram width, sampled at most 25 cm
+apart, and rejected below 135 cm clearance, on bridges, in tunnels and under a road.
+Tracks come from the committed tram_lines.json. make_tram_lines.mjs then takes its stops
+from transit.json, so after a change to the tracks run the two again, in that order. Inspect the resulting mesh and both
 stop positions visually when changing route geometry. Stops are measured along
 each directed track in cm and the service timings are fictional.
 

@@ -96,6 +96,32 @@ inline FWalkStep WalkStep(float phase,float pace,float sore)
 	return {std::cos(phase)*m*(1-.45f*s),std::max(0.f,-std::sin(phase))*m*(1-.7f*s)};
 }
 
+// How a rider moves on foot. Run is 0 walking .. 1 flat out. Lengths are shares of body height except Stride (m for two steps).
+struct FFootGait { float Run, Stride, Reach, Lift, Lean, Bounce, Swing, Elbow; };
+inline FFootGait FootGait(float pace)
+{
+	const float a=std::clamp((std::abs(pace)-2.6f)/2.4f,0.f,1.f), r=a*a*(3-2*a);
+	return {r,1.5f+1.5f*r,.20f+.13f*r,.075f+.14f*r,.05f+.20f*r,.025f+.03f*r,.12f+.10f*r,r};
+}
+inline float FootSpeed(bool sprint,bool winded) { return sprint && !winded?5.6f:2.4f; }
+
+// Height above the take-off point. Returns true on the step that lands.
+struct FFootJump
+{
+	float Height=0, Speed=0, Landed=1;
+	bool Air=false;
+	void Start(float boost=1) { if (!Air) { Air=true; Speed=4.1f*std::sqrt(std::clamp(boost,.25f,4.f)); Height=0; } }
+	bool Tick(float dt,float gravity,float ground)
+	{
+		Landed=std::min(1.f,Landed+dt*4);
+		if (!Air) return false;
+		Height+=Speed*dt-.5f*9.81f*gravity*dt*dt;
+		Speed-=9.81f*gravity*dt;
+		if (Speed>0 || Height>ground) return false;
+		Height=ground; Speed=0; Air=false; Landed=0;
+		return true;
+	}
+};
 // Headlight strength: a battered front end dims it, a wrecked one puts it out.
 inline float LampOutput(float front) { return front>.9f?0.f:front>.55f?.35f:1.f; }
 
@@ -113,7 +139,7 @@ struct FLocalRide
 	float Legs=1; // share of pedal power left by stamina
 	float Hurt[5]={}; // torso, left arm, right arm, legs, back: 0 fine .. 1 badly hurt
 	float Fx=0, GravityScale=1, Alignment=0, Grip=1, Spring=1, Mass=1, Jump=1, Walk=1, FovOffset=0;
-	bool NoFall=false, Instant=false, SuppressRecords=false, TrackImpacts=false;
+	bool NoFall=false, Instant=false, SuppressRecords=false, TrackImpacts=false, Winded=false;
 #if SINGLE_PLAYER_OFFLINE
 	bool Drift=false, StuntHelp=false;
 	FAssistSettings Assists(FAssistSettings Base) const

@@ -87,7 +87,7 @@ namespace MRSim
 			}
 		}
 
-		float SpringForce(const FSuspensionParams& Sp, const FWheelContact& C, float PrevComp, float Dt, float& OutComp)
+		float SpringForce(const FSuspensionParams& Sp, const FWheelContact& C, float PrevComp, float Closing, float Dt, float& OutComp)
 		{
 			if (!C.bHit || C.Distance >= Sp.RestLength)
 			{
@@ -95,7 +95,9 @@ namespace MRSim
 				return 0.f;
 			}
 			OutComp = std::min(Sp.RestLength - C.Distance, Sp.Travel * 1.5f);
-			const float Vel = (OutComp - PrevComp) / Dt;
+			// The contact is a single point, so a kerb pushes the wheel up all at once. A tyre rolls up it: without this limit the
+			// damper took it for a blow of 12 m/s, and a 12 cm kerb threw the bike half a metre into the air.
+			const float Vel = std::min((OutComp - PrevComp) / Dt, Closing);
 			const float Damp = Vel >= 0.f ? Sp.CompressionDamping : Sp.ReboundDamping;
 			float F = Sp.Stiffness * OutComp + Damp * Vel;
 			if (OutComp > Sp.Travel)
@@ -284,6 +286,13 @@ namespace MRSim
 			S.PitchRate = MoveTowards(S.PitchRate, TargetRate, 10.f * Dt);
 			S.Pitch += S.PitchRate * Dt;
 			S.AirPitch += S.PitchRate * Dt;
+			// The frame (and the collision box with it) turns with the bike. Left at the slope of the take-off while the bike
+			// levelled out, it came down on its box with both wheels held in the air. The pitch in the world stays the same.
+			const float World = WrapPi(S.GroundPitch + S.Pitch);
+			const float Frame = std::fabs(World) < 0.6f && std::fabs(S.AirPitch) < 1.f ? World : 0.f;
+			const float Turn = MoveTowards(S.GroundPitch, Frame, 6.f * Dt) - S.GroundPitch;
+			S.GroundPitch += Turn;
+			S.Pitch -= Turn;
 			return;
 		}
 
@@ -446,13 +455,25 @@ namespace MRSim
 
 		// ---------------- Suspension ----------------
 		float CompF = 0.f, CompR = 0.f;
-		const float SpringF = SpringForce(P.Front, Front, S.CompressionFront, Dt, CompF);
-		const float SpringR = SpringForce(P.Rear, Rear, S.CompressionRear, Dt, CompR);
+		const float Closing = std::max(0.f, -S.VerticalSpeed) + 1.2f; // how fast the ground can come up to a wheel
+		const float WasF = S.CompressionFront, WasR = S.CompressionRear;
+		const float SpringF = SpringForce(P.Front, Front, S.CompressionFront, Closing, Dt, CompF);
+		const float SpringR = SpringForce(P.Rear, Rear, S.CompressionRear, Closing, Dt, CompR);
+		// A ramp or a landing loads the springs over several steps, a kerb all at once.
+		const float Sudden = std::max(0.05f, (Closing + 8.f) * Dt);
+		auto Step = [](const FSuspensionParams& Sp, const FWheelContact& C, float Was) { return C.bHit ? Sp.RestLength - C.Distance - Was : 0.f; }; // not the compression itself, which stops at the end of the travel
+		S.KerbTime = std::max(Step(P.Front, Front, WasF), Step(P.Rear, Rear, WasR)) > Sudden ? 0.15f : std::max(0.f, S.KerbTime - Dt);
 		const bool bGF = Front.bHit && CompF > 0.f;
 		const bool bGR = Rear.bHit && CompR > 0.f;
 		const bool bGrounded = bGF || bGR;
 		S.CompressionFront = CompF;
 		S.CompressionRear = CompR;
+
+		// One wheel on the face of a kerb says nothing about the slope of the road. The bike only leans as far as the line
+		// between its wheels, unless it stands at the steeper angle already (a ramp it is about to leave).
+		float Slope = Env.SlopePitch;
+		if (bGF != bGR && Env.bDrop && Env.DropPitch * Slope >= 0.f && std::fabs(Env.DropPitch) < std::fabs(Slope))
+			Slope = Clamp(S.GroundPitch, std::min(Env.DropPitch, Slope), std::max(Env.DropPitch, Slope));
 
 		const float MuF = bGF ? SurfaceGrip(Front.Surface, P.Tyre, Env.Wetness) * P.TyreGrip : 0.f;
 		const float MuR = bGR ? SurfaceGrip(Rear.Surface, P.Tyre, Env.Wetness) * P.TyreGrip : 0.f;
@@ -462,7 +483,8 @@ namespace MRSim
 		if (!bGrounded && !bWasAirborne)
 		{
 			// Leaving the ground: convert slope-aligned speed into a ballistic velocity.
-			S.VerticalSpeed += S.Speed * std::sin(S.GroundPitch);
+			// A kerb is no ramp: with the front wheel up on one the bike points up, but goes along.
+			if (S.KerbTime <= 0.f || S.GroundPitch < 0.f) S.VerticalSpeed += S.Speed * std::sin(S.GroundPitch);
 			S.Speed *= std::cos(S.GroundPitch);
 			S.AirTime = 0.f;
 			S.AirPitch = 0.f;
@@ -470,7 +492,6 @@ namespace MRSim
 		}
 		else if (bGrounded && bWasAirborne)
 		{
-			const float Slope = Env.SlopePitch;
 			const float Rel = WrapPi(S.GroundPitch + S.Pitch - Slope);
 			const float Impact = -(S.VerticalSpeed * std::cos(Slope) - S.Speed * std::sin(Slope));
 			S.Speed = S.Speed * std::cos(Slope) + S.VerticalSpeed * std::sin(Slope);
@@ -479,7 +500,7 @@ namespace MRSim
 			R.LandingImpactSpeed = std::max(0.f, Impact);
 
 			const float YawErr = WrapPi(S.AirYaw);
-			const bool bBad = R.LandingImpactSpeed > LandingImpactTolerance(P.Category) * T.LandingImpactMul
+			const bool bBad = R.LandingImpactSpeed > LandingImpactTolerance(P.Category) * P.LandingStrength * T.LandingImpactMul
 				|| (Rel > T.LandingPitchLimit * 1.3f &&
 					!(P.bRearFender && bGR && S.AirTime < 0.2f && Impact < 3.5f && Rel < 1.56f))
 				|| Rel < -T.LandingPitchLimit
@@ -492,6 +513,12 @@ namespace MRSim
 			}
 			S.GroundPitch = Slope;
 			S.Pitch = std::max(0.f, Rel);
+			if (std::fabs(Rel) < (bGF != bGR && Env.bDrop ? 0.25f : 0.08f) && !In.bWheelie && In.Balance < 0.2f)
+			{
+				// Down on one wheel after a kerb, or very nearly level: no wheelie, the other end just drops.
+				S.GroundPitch = Slope + Rel;
+				S.Pitch = 0.f;
+			}
 			S.PitchRate = 0.f;
 			S.AirYaw = 0.f;
 		}
@@ -503,18 +530,34 @@ namespace MRSim
 			return R;
 		}
 
-		if (bGrounded)
+		if (bGrounded && bGF != bGR && Env.bDrop && std::fabs(S.Pitch) < 0.02f)
 		{
-			// Fast follow so the bike rotates onto ramps rather than being shoved up by the springs.
-			S.GroundPitch += (Env.SlopePitch - S.GroundPitch) * std::min(1.f, 30.f * Dt);
+			// One wheel has gone over a kerb: that end falls until it touches, or the bike would ride on level with a wheel in the air.
+			// Only as far as the frame clears the edge.
+			const float Most = 0.24f / P.Wheelbase;
+			const float To = Clamp(Env.DropPitch, Slope - Most, Slope + Most);
+			S.DropRate = std::min(S.DropRate + 1.5f * GravityForce / P.Wheelbase * Dt, 6.f);
+			const float Was = S.GroundPitch;
+			S.GroundPitch = MoveTowards(S.GroundPitch, To, S.DropRate * Dt);
+			R.Tip = S.GroundPitch - Was;
+			R.bTipFront = bGF;
 		}
+		else if (bGrounded)
+		{
+			S.DropRate = 0.f;
+			// Fast follow so the bike rotates onto ramps rather than being shoved up by the springs.
+			S.GroundPitch += (Slope - S.GroundPitch) * std::min(1.f, 30.f * Dt);
+		}
+		else S.DropRate = 0.f;
 
 		// ---------------- Normal loads with longitudinal load transfer ----------------
 		const float NTotal = SpringF + SpringR;
 		float NF, NR;
 		if (bGF && bGR)
 		{
-			NF = NTotal * (P.ComFromRear / P.Wheelbase) - M * S.LongAccel * P.ComHeight / P.Wheelbase;
+			// Drive that only holds speed against the wind still loads the back tyre, so drag counts as well.
+			const float Wind = 0.5f * AirDensity * P.CdA * S.Speed * std::fabs(S.Speed);
+			NF = NTotal * (P.ComFromRear / P.Wheelbase) - (M * S.LongAccel + Wind) * P.ComHeight / P.Wheelbase;
 			NF = Clamp(NF, 0.f, NTotal);
 			NR = NTotal - NF;
 		}
@@ -684,15 +727,26 @@ namespace MRSim
 		// ---------------- Vertical ----------------
 		if (bGrounded)
 		{
+			const float Before = S.VerticalSpeed;
 			S.VerticalSpeed += ((SpringF + SpringR) / M - GravityForce * std::cos(S.GroundPitch)) * Dt;
 			const float OverF = CompF - P.Front.Travel;
 			const float OverR = CompR - P.Rear.Travel;
 			const float Over = std::max(OverF, OverR);
-			if (Over > 0.f)
+			if (Over > 0.f && std::min(OverF, OverR) < 0.f && (!bWasAirborne || Env.bDrop) && R.Tip == 0.f && std::fabs(S.Pitch) < 0.02f)
+			{
+				// One wheel has bottomed out on a kerb: that end of the bike goes up, not the whole of it.
+				R.bTipFront = OverR > OverF;
+				R.Tip = Over / P.Wheelbase * (R.bTipFront ? -1.f : 1.f);
+				S.GroundPitch += R.Tip;
+				S.VerticalSpeed = Clamp(S.VerticalSpeed, 0.f, std::max(Before, 0.5f));
+			}
+			else if (Over > 0.f)
 			{
 				R.Up += Over; // positional bump-stop correction
 				S.VerticalSpeed = std::max(S.VerticalSpeed, 0.f);
 			}
+			// The tyre and the rider's knees take the blow of a kerb: it lifts the bike onto the pavement, not into the air.
+			if (S.KerbTime > 0.f) S.VerticalSpeed = std::min(S.VerticalSpeed, std::max(Before, 0.9f));
 			if (In.bHop)
 			{
 				S.bHopPrimed = true;

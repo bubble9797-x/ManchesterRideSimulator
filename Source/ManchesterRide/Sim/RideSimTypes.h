@@ -117,6 +117,8 @@ namespace MRSim
 	struct FVehicleParams
 	{
 		bool bRearFender = false;
+		int ConversionKit = 0;         // EKit fitted to a pedal bicycle (see Tuning.h), for the model
+		float LandingStrength = 1.f;   // multiplier on the drop the rider and bike survive
 		EVehicleCategory Category = EVehicleCategory::EBike;
 		ETyre Tyre = ETyre::Hybrid;
 
@@ -179,6 +181,9 @@ namespace MRSim
 		// through the two contact points. With one wheel down: from that hit's normal.
 		float SlopePitch = 0.f;
 		float GravityScale = 1.f;
+		// With one wheel down and the other over an edge: pitch at which that one would touch, if its ground is in reach.
+		bool  bDrop = false;
+		float DropPitch = 0.f;
 	};
 
 	struct FAssistSettings
@@ -206,7 +211,9 @@ namespace MRSim
 		float Lean = 0.f;           // roll (rad, right positive)
 		float Pitch = 0.f;          // wheelie (+) / stoppie (-) pitch relative to ground (rad)
 		float PitchRate = 0.f;
-		float GroundPitch = 0.f;    // slope the body is aligned to (held while airborne)
+		float GroundPitch = 0.f;    // slope the body is aligned to (follows the body while airborne)
+		float DropRate = 0.f;       // how fast the end without a wheel on the ground is falling (rad/s)
+		float KerbTime = 0.f; // s left in which a kerb just hit may not throw the bike up
 		float AirPitch = 0.f;       // accumulated flip rotation while airborne (scoring)
 		float AirYaw = 0.f;         // visual spin while airborne (heading is kept)
 
@@ -250,5 +257,7 @@ namespace MRSim
 		bool  bLanded = false;
 		bool  bCrashedThisStep = false;
 		float LandingImpactSpeed = 0.f;
+		float Tip = 0.f;            // pitch the body turned about one of its wheels (rad)
+		bool  bTipFront = false;    // that wheel is the front one
 	};
 }

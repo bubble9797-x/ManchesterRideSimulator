@@ -14,6 +14,7 @@
 #include "Vehicles/MRStunts.h"
 #include "Vehicles/MRVehicleLibrary.h"
 #include "VehicleCatalog.h"
+#include "World/MRGarage.h"
 #include "World/MRGeoWorld.h"
 #include "World/MRMapData.h"
 #include "CanvasItem.h"
@@ -32,13 +33,14 @@
 
 namespace UI
 {
-	const FLinearColor White(1.f, 1.f, 1.f);
-	const FLinearColor Dim(0.65f, 0.67f, 0.7f);
-	const FLinearColor Accent(0.08f, 0.94f, 0.76f);
-	const FLinearColor Good(0.35f, 0.9f, 0.4f);
-	const FLinearColor Bad(1.f, 0.3f, 0.25f);
-	const FLinearColor PanelBg(0.009f,0.016f,0.033f,0.96f);
-	const FLinearColor Row(0.018f,0.13f,0.15f,0.95f);
+	// The menu's own colours (MRMenuView.cpp), so riding and menus read as one design.
+	const FLinearColor White = MRMenuArt::Colour(0xFAFBF7);
+	const FLinearColor Dim = MRMenuArt::Colour(0xB4B8B3);
+	const FLinearColor Accent = MRMenuArt::Colour(0xE0FF33);
+	const FLinearColor Good = MRMenuArt::Colour(0xE0FF33);
+	const FLinearColor Bad = MRMenuArt::Colour(0xFF5A45);
+	const FLinearColor PanelBg = MRMenuArt::Colour(0x0B0C0E, .84f);
+	const FLinearColor Ink = MRMenuArt::Colour(0x0B0C0E);
 	const FLinearColor Route(0.f, 0.42f, 1.f);       // sat-nav line
 	const FLinearColor RouteText(0.5f, 0.75f, 1.f);
 
@@ -53,23 +55,26 @@ namespace UI
 
 void AMRHUD::Text(const FString& Str, float X, float Y, const FLinearColor& C, float Scale, bool bRightAlign, bool bCenter, UFont* Font)
 {
-	if (!Font) Font = GEngine->GetMediumFont();
-	float W = 0.f, H = 0.f;
-	GetTextSize(Str, W, H, Font, Scale * S);
-	if (bRightAlign) X -= W;
-	if (bCenter) X -= W * 0.5f;
-	DrawText(Str, FLinearColor(0, 0, 0, C.A * 0.8f), X + 1.5f * S, Y + 1.5f * S, Font, Scale * S); // drop shadow
-	DrawText(Str, C, X, Y, Font, Scale * S);
+	// Callers still measure in the old engine-font units: 1.0 is a 21 px line starting at Y.
+	TGuardValue<float> ScaleGuard(M, S);
+	TGuardValue<float> AlphaGuard(PageAlpha, 1.f);
+	const float Px = 21.f * Scale * (Font ? 1.35f : 1.f);
+	const bool bPale = C.R * .3f + C.G * .6f + C.B * .1f > .2f; // dark type on the paper map needs no shadow
+	Word(Str, X / S, Y / S + Px * .62f, Px, MRMenuArt::EWeight::Semibold, C, bRightAlign ? 1.f : bCenter ? .5f : 0.f, 0.f, 0.f, bPale);
 }
 
 void AMRHUD::Panel(float X, float Y, float W, float H, const FLinearColor& C)
 {
-	DrawRect(C, X, Y, W, H);
+	// Full-width strips stay square; cards are rounded like the menu rows.
+	if (X <= 0.f) { DrawRect(C, X, Y, W, H); return; }
+	TGuardValue<float> ScaleGuard(M, S);
+	TGuardValue<float> AlphaGuard(PageAlpha, 1.f);
+	Box(X / S, Y / S, W / S, H / S, 13.f, C);
 }
 
 void AMRHUD::Bar(float X, float Y, float W, float H, float Fraction, const FLinearColor& Fill)
 {
-	DrawRect(FLinearColor(0, 0, 0, 0.6f), X, Y, W, H);
+	DrawRect(FLinearColor(1, 1, 1, 0.24f), X, Y, W, H);
 	DrawRect(Fill, X, Y, W * FMath::Clamp(Fraction, 0.f, 1.f), H);
 }
 
@@ -89,7 +94,14 @@ void AMRHUD::DrawHUD()
 	}
 
 	AMRRideVehicle* V = PC->GetVehicle();
-	if (V && PC->GetMenuScreen() != EMRMenuScreen::Garage && PC->GetMenuScreen() != EMRMenuScreen::Rider)
+	const bool bHeroes = PC->HeroMatch != nullptr;
+	if (!bHeroes && DrawRecovery(PC, V)) return;
+	if (bHeroes && V && !PC->IsMenuOpen() && !PC->IsMapOpen())
+	{
+		DrawHeroes(PC);
+		DrawMinimap(V);
+	}
+	if (V && !bHeroes && (!PC->IsMenuOpen() || PC->GetMenuScreen() == EMRMenuScreen::Phone))
 	{
 		DrawNameTags(V);
 		if (!PC->IsMenuOpen())
@@ -103,12 +115,15 @@ void AMRHUD::DrawHUD()
 		DrawFullMap(PC);
 		return;
 	}
-	if (PC->IsSoloDrive() && !PC->IsMenuOpen()) DrawDriveBy(PC);
-	DrawSessionInfo(PC);
-	DrawCompetition();
+	if (PC->HasDriveGuns() && !PC->IsMenuOpen()) DrawDriveBy(PC);
+	if (!PC->IsMenuOpen() || PC->GetMenuScreen()==EMRMenuScreen::Phone)
+	{
+		DrawSessionInfo(PC);
+		DrawCompetition();
+	}
 	const UMRServerClient* SC = UMRServerClient::Get(this);
 	if (PC->IsPlayerListHeld()) { if (SC && SC->IsOnline()) DrawServerPlayerList(); else DrawPlayerList(); }
-	if (SC && SC->IsOnline())
+	if (SC && SC->IsOnline() && (!PC->IsMenuOpen() || PC->GetMenuScreen()==EMRMenuScreen::Phone))
 	{
 		DrawVoice();
 		if (!PC->IsMenuOpen()) DrawChat(PC);
@@ -124,11 +139,7 @@ void AMRHUD::DrawHUD()
 	DrawIntro();
 	if (PC->NoticeUntil>FPlatformTime::Seconds() && !PC->IsChatOpen() && PC->GetMenuScreen()!=EMRMenuScreen::Phone)
 	{
-		float Wide=0,High=0;
-		GetTextSize(PC->NoticeText,Wide,High,GEngine->GetMediumFont(),.85f*S);
-		const float Half=FMath::Max(190*S,Wide*.5f+24*S);
-		Panel(Canvas->ClipX*.5f-Half,Canvas->ClipY*.80f,Half*2,42*S,UI::PanelBg);
-		Text(PC->NoticeText,Canvas->ClipX*.5f,Canvas->ClipY*.80f+6*S,UI::White,.85f,false,true);
+		DrawNotice(PC->NoticeText, PC->IsMenuOpen()?122.f:154.f);
 	}
 }
 
@@ -214,7 +225,7 @@ void AMRHUD::DrawServerPlayerList()
 	const int32 Start = RiderPage*PerPage, End = FMath::Min(Start+PerPage, N-1);
 	Panel(X, Y, W, (110.f * S) + (1+End-Start) * RowH, UI::PanelBg);
 	if (Pages > 1) Text(FString::Printf(TEXT("Scroll   %d / %d"), RiderPage+1, Pages), X+W-20*S, Y+14*S, UI::White, .85f, true);
-	Text(FString::Printf(TEXT("%s   %s riders"), *SC->GetServerName(), *SC->RiderCount()), X + 20.f * S, Y + 14.f * S, UI::Accent, 1.f);
+	Text(FString::Printf(TEXT("%s   %s riders"), *SC->GetPlaceName(), *SC->RiderCount()), X + 20.f * S, Y + 14.f * S, UI::Accent, 1.f);
 	Text(TEXT("Rider"), X + 20.f * S, Y + 54.f * S, UI::Dim, 0.85f);
 	Text(TEXT("Vehicle"), X + 340.f * S, Y + 54.f * S, UI::Dim, 0.85f);
 	Text(TEXT("Ping"), X + W - 20.f * S, Y + 54.f * S, UI::Dim, 0.85f, true);
@@ -223,7 +234,7 @@ void AMRHUD::DrawServerPlayerList()
 	{
 		FMRVehicleInfo VI;
 		UMRVehicleLibrary::GetVehicleInfo(Vehicle, VI);
-		Text(Name + (bOp ? TEXT("  [op]") : TEXT("")) + (bTalking ? TEXT("  ((talking))") : TEXT("")), X + 20.f * S, RY, bMe ? UI::Accent : UI::White, 0.85f);
+		Text(Name + (bOp ? TEXT("  [op]") : TEXT("")) + (SC->RelationWith(Name) == EMRRelation::Friend ? TEXT("  (friend)") : TEXT("")) + (bTalking ? TEXT("  ((talking))") : TEXT("")), X + 20.f * S, RY, bMe ? UI::Accent : UI::White, 0.85f);
 		Text(VI.DisplayName.ToString(), X + 340.f * S, RY, UI::Dim, 0.85f);
 		Text(FString::Printf(TEXT("%d"), Ping), X + W - 20.f * S, RY, UI::Dim, 0.85f, true);
 		RY += RowH;
@@ -248,7 +259,7 @@ void AMRHUD::DrawUpdate()
 	const float X = (Canvas->ClipX - W) * 0.5f, Y = (Canvas->ClipY - H) * 0.5f;
 	Panel(0, 0, Canvas->ClipX, Canvas->ClipY, FLinearColor(0, 0, 0, 0.5f));
 	Panel(X, Y, W, H, UI::PanelBg);
-	Panel(X, Y, W, 4.f * S, UI::Accent);
+
 	Text(FString::Printf(TEXT("Updating to version %s"), *SC->GetUpdateVersion()), X + 30.f * S, Y + 22.f * S, UI::Accent, 1.2f);
 	const float Frac = SC->GetUpdateSize() > 0 ? float(double(SC->GetUpdateReceived()) / double(SC->GetUpdateSize())) : 0.f;
 	Bar(X + 30.f * S, Y + 70.f * S, W - 60.f * S, 18.f * S, Frac, UI::Good);
@@ -276,16 +287,17 @@ void AMRHUD::DrawIntro()
 	const float Out = T <= Hold ? 1.f : 1.f - (T - Hold) / FadeOut; // whole screen fades away at the end
 	const float In = FMath::Clamp(T / FadeIn, 0.f, 1.f);              // logo fades in at the start
 	const float CX = Canvas->ClipX * 0.5f, CY = Canvas->ClipY * 0.5f;
-	DrawRect(FLinearColor(0.03f, 0.04f, 0.065f, Out), 0, 0, Canvas->ClipX, Canvas->ClipY);
-	const float Size = 380.f * S * (0.94f + 0.06f * FMath::InterpEaseOut(0.f, 1.f, FMath::Clamp(T / 1.2f, 0.f, 1.f), 2.f));
+	DrawRect(MRMenuArt::Colour(0x080A0D, Out), 0, 0, Canvas->ClipX, Canvas->ClipY);
+	const float Size = 560.f * S * (0.94f + 0.06f * FMath::InterpEaseOut(0.f, 1.f, FMath::Clamp(T / 1.2f, 0.f, 1.f), 2.f));
 	if (LogoTexture)
 	{
-		FCanvasTileItem Tile(FVector2D(CX - Size * 0.5f, CY - Size * 0.5f - 70.f * S), LogoTexture->GetResource(), FVector2D(Size, Size), FLinearColor(1.f, 1.f, 1.f, In * Out));
+		FCanvasTileItem Tile(FVector2D(CX - Size * 0.5f, CY - Size * 0.1934f - 40.f * S), LogoTexture->GetResource(), FVector2D(Size, Size * 0.3867f), FLinearColor(1.f, 1.f, 1.f, In * Out));
 		Tile.BlendMode = SE_BLEND_Translucent;
 		Canvas->DrawItem(Tile);
 	}
-	Text(TEXT("MANCHESTER RIDE"), CX, CY + 150.f * S, FLinearColor(1.f, 1.f, 1.f, In * Out), 2.2f, false, true, GEngine->GetLargeFont());
-	Text(TEXT("Open-world riding across Greater Manchester"), CX, CY + 215.f * S, FLinearColor(UI::Accent.R, UI::Accent.G, UI::Accent.B, In * Out), 1.1f, false, true);
+	TGuardValue<float> ScaleGuard(M, S);
+	TGuardValue<float> AlphaGuard(PageAlpha, In * Out);
+	Word(TEXT("MANCHESTER RIDE SIMULATOR"), CX / M, CY / M + 130.f, 30.f, MRMenuArt::EWeight::Semibold, UI::White, .5f, 0.f, 6.f);
 }
 
 void AMRHUD::DrawWeather(AMRPlayerController* PC)
@@ -315,258 +327,7 @@ void AMRHUD::DrawWeather(AMRPlayerController* PC)
 	}
 }
 
-void AMRHUD::DrawPhone(AMRPlayerController* PC,float Slide,bool Closing)
-{
-	using namespace MRHandset;
-	const float X=(Canvas->ClipX-Width*S)*.5f,Y=(Canvas->ClipY-Height*S)*.5f+Slide*S;
-	const bool Light=PC->GetProfile() && PC->GetProfile()->bPhoneLight;
-	const auto Ink=Light?FLinearColor(.025f,.04f,.09f):UI::White;
-	const auto Secondary=Light?FLinearColor(.08f,.16f,.23f):FLinearColor(.55f,.68f,.79f);
-	const auto Bg=Light?FLinearColor(.77f,.84f,.88f):FLinearColor(.012f,.021f,.042f);
-	const auto Tile=Light?FLinearColor(.96f,.98f,1):FLinearColor(.038f,.066f,.108f);
-	auto Rect=[&](float U,float V,float W,float H,FLinearColor Colour)
-	{
-		Panel(X+U*S,Y+V*S,W*S,H*S,Colour);
-	};
-	auto Label=[&](const FString& Value,float U,float V,float Size,FLinearColor Colour,float MaxWidth,bool Centre=false)
-	{
-		float W=0,H=0;
-		GetTextSize(Value,W,H,GEngine->GetMediumFont(),Size*S);
-		const float Fit=W>MaxWidth*S ? Size*MaxWidth*S/W : Size;
-		DrawText(Value,Colour,X+U*S-(Centre?.5f*W*Fit/Size:0),Y+V*S,GEngine->GetMediumFont(),Fit*S);
-	};
-	// Brushed rim, recessed screen and status bar.
-	Rect(-11,-12,Width+22,Height+24,FLinearColor(.12f,.15f,.18f));
-	Rect(-8,-9,Width+16,Height+18,FLinearColor(.005f,.006f,.01f));
-	Rect(0,0,Width,Height,Bg);
-	Rect(Width+10,155,4,82,FLinearColor(.3f,.36f,.41f));
-	Rect(Width*.5f-50,14,100,21,FLinearColor::Black);
-	Rect(Width*.5f+26,19,11,11,FLinearColor(.035f,.07f,.09f));
-	if (Closing) { Rect(Left,Height-32,Width-2*Left,3,Secondary);return; }
-	const auto* Env=AMRWorldEnvironment::Get(this);
-	const int Minutes=Env?int(Env->GetTimeOfDayHours()*60)%1440:0;
-	Label(FString::Printf(TEXT("%02d:%02d"),Minutes/60,Minutes%60),Left,13,1.05f,Ink,125);
-	Label(TEXT("MCR"),Width-88,13,1.f,Ink,65);
-	const bool Home=PC->PhoneHome();
-	Label(PC->GetMenuTitle().ToString(),Left,73,2.1f,Ink,408);
-	const FString Sub=Home && Env?AMRWorldEnvironment::WeatherName(Env->GetWeather()).ToString():
-		PC->PhonePage==EPage::Web?TEXT("Use the system browser to sign in"):TEXT("Manchester Ride");
-	Label(Sub,Left,147,1.12f,Secondary,415);
-	Rect(Left,199,Width-Left*2,2,Secondary);
-	const auto& Rows=PC->GetMenuItems();
-	const FLinearColor Colours[]={{.04f,.54f,.35f},{.92f,.08f,.21f},{.055f,.35f,.84f},{.9f,.29f,.02f},{.38f,.16f,.86f},{.2f,.29f,.42f}};
-	for (int I=0;I<Rows.Num();++I)
-	{
-		const bool Focus=I==PC->GetMenuSelection() && Rows[I].bEnabled;
-		const float U=Left+(Home?(I%2)*StepX:0), V=Home?GridTop+(I/2)*StepY:ListTop+I*RowH;
-		const float W=Home?CardW:Width-Left*2, H=Home?CardH:RowH-6;
-		if (Focus) Rect(U-3,V-3,W+6,H+6,UI::Accent);
-		Rect(U,V,W,H,Tile);
-		if (Home)
-		{
-			Rect(U+16,V+14,56,54,Colours[I%6]);
-			auto Line=[&](float A,float B,float C,float D)
-			{
-				DrawLine(X+(U+16+A)*S,Y+(V+14+B)*S,X+(U+16+C)*S,Y+(V+14+D)*S,UI::White,3.5f*S);
-			};
-			auto Ring=[&](float A,float B,float Radius)
-			{
-				for (int J=0;J<20;++J)
-				{
-					const float Q=J*PI/10.f;
-					Line(A+Radius*FMath::Cos(Q),B+Radius*FMath::Sin(Q),A+Radius*FMath::Cos(Q+PI/10.f),B+Radius*FMath::Sin(Q+PI/10.f));
-				}
-			};
-			switch(I)
-			{
-			case 0: Ring(28,21,11); Line(18,26,28,43); Line(38,26,28,43); Ring(28,21,2);break;
-			case 1: Line(21,35,21,17); Line(21,17,40,12); Line(40,12,40,30);Ring(16,36,5);Ring(35,31,5);break;
-			case 2: Ring(28,27,17);Line(11,27,45,27);Line(28,10,28,44);Line(16,17,40,17);Line(16,37,40,37);break;
-			case 3: for(int J=-2;J<=2;++J){const int A=16-FMath::Abs(J)*5; Line(28+J*7,27-A,28+J*7,27+A);} break;
-			case 4: Ring(14,34,8);Ring(42,34,8);Line(14,34,24,22);Line(24,22,34,22);Line(42,34,32,12);Line(32,12,24,12);break;
-			case 5: for(int J=0;J<3;++J){Line(12,15+J*12,44,15+J*12);Ring(19+(J%2)*16,15+J*12,4);}break;
-			}
-			Label(Rows[I].Label.ToString(),U+14,V+77,1.1f,Ink,W-25);
-			Label(Rows[I].Value.ToString(),U+14,V+111,.86f,Secondary,W-25);
-		}
-		else
-		{
-			Label(Rows[I].Label.ToString(),U+13,V+17,1.03f,Ink,175);
-			Label(Rows[I].Value.ToString(),U+205,V+18,.95f,Secondary,200);
-		}
-	}
-	if (Env && Env->RainLevel()>.1f && PC->GetProfile() && PC->GetProfile()->bRainStreaks && !bCovered)
-	{
-		const double Now=FPlatformTime::Seconds();
-		for(int J=1;J<=24;++J)
-		{
-			const float V=FMath::Fmod(J*151.f+float(FMath::Fmod(Now,80.))*(10.5f+J%3*10.5f),Height-14.f);
-			Rect(5+J*157%464,V,2,5+J%7,FLinearColor(1,1,1,.23f));
-		}
-	}
-	const bool Notice=PC->NoticeUntil>FPlatformTime::Seconds();
-	Label(Notice?PC->NoticeText:PC->GetMenuFooter().ToString(),Width*.5f,778,.94f,Secondary,380,true);
-	Rect(Width*.5f-67,827,134,5,Ink);
-}
 
-void AMRHUD::DrawMenu(AMRPlayerController* PC)
-{
-	if (PC->GetMenuScreen()==EMRMenuScreen::Phone) {DrawPhone(PC,PC->PhoneSlide());return;}
-	const bool bGarage = PC->GetMenuScreen() == EMRMenuScreen::Garage || PC->GetMenuScreen() == EMRMenuScreen::Rider; // side panel so the rider preview stays visible
-	const TArray<FMRMenuItem>& Items = PC->GetMenuItems();
-	const float RowH = 40.f * S;
-	const float W = (bGarage ? 760.f : 1000.f) * S;
-	const int32 VisibleRows = FMath::Min(16, Items.Num());
-	const int32 StartRow = FMath::Clamp(PC->GetMenuSelection() - VisibleRows + 1, 0, FMath::Max(0, Items.Num() - VisibleRows));
-	const float H = (110.f + VisibleRows * 40.f + 60.f) * S;
-	const float X = bGarage ? 60.f * S : (Canvas->ClipX - W) * 0.5f; // garage panel on the left so the bike is visible
-	const float Y = FMath::Max(40.f * S, (Canvas->ClipY - H) * 0.5f)+PC->PhoneSlide()*S;
-
-	if (!bGarage) Panel(0, 0, Canvas->ClipX, Canvas->ClipY, FLinearColor(0, 0, 0, 0.35f));
-	Panel(X, Y, W, H, UI::PanelBg);
-	Panel(X, Y, W, 4.f * S, UI::Accent);
-	Text(PC->GetMenuTitle().ToString(), X + 30.f * S, Y + 28.f * S, UI::Accent, 1.4f, false, false, GEngine->GetLargeFont());
-
-	float RY = Y + 100.f * S;
-	for (int32 i = StartRow; i < FMath::Min(Items.Num(), StartRow + VisibleRows); ++i)
-	{
-		const FMRMenuItem& I = Items[i];
-		const bool bSel = i == PC->GetMenuSelection() && I.bEnabled;
-		Panel(X + 16.f*S, RY - 4.f*S, W - 32.f*S, RowH - 3.f*S,
-			bSel ? UI::Row : FLinearColor(0.035f,0.05f,0.085f,0.64f));
-		if (bSel) Panel(X+16.f*S, RY-4.f*S, 4.f*S, RowH-3.f*S, UI::Accent);
-		const FLinearColor LabelCol = !I.bEnabled ? UI::Dim : (bSel ? UI::Accent : UI::White);
-		Text(I.Label.ToString(), X + 30.f * S, RY + 4.f * S, LabelCol, 1.05f);
-		if (I.EditText)
-		{
-			// Text box: what you've typed (dots for passwords), a blinking cursor while it's selected.
-			const float BX = X + W * 0.42f, BW = W * 0.58f - 30.f * S;
-			Panel(BX, RY - 1.f * S, BW, RowH - 6.f * S, bSel ? FLinearColor(0, 0, 0, 0.75f) : FLinearColor(0, 0, 0, 0.45f));
-			if (bSel) Panel(BX, RY + RowH - 9.f * S, BW, 2.f * S, UI::Accent);
-			FString Shown = I.bPassword ? FString::ChrN(I.EditText->Len(), TEXT('*')) : *I.EditText;
-			if (Shown.Len() > 40) Shown = TEXT("...") + Shown.Right(37);
-			const bool bCaret = bSel && FMath::Fmod(FPlatformTime::Seconds(), 1.0) < 0.55;
-			if (Shown.IsEmpty() && !bSel) Text(I.Value.ToString(), BX + 10.f * S, RY + 4.f * S, UI::Dim, 0.9f);
-			else Text(Shown + (bCaret ? TEXT("_") : TEXT("")), BX + 10.f * S, RY + 4.f * S, UI::White, 0.95f);
-		}
-		else if (!I.Value.IsEmpty())
-		{
-			FString Value = I.Value.ToString();
-			if (Value.Len() > 70) Value = Value.Left(67) + TEXT("...");
-			Text(Value, X + W - 30.f * S, RY + 4.f * S, I.bEnabled ? UI::White : UI::Dim, 0.95f, true);
-		}
-		RY += RowH;
-	}
-	if (Items.Num() > VisibleRows)
-		Text(FString::Printf(TEXT("Scroll  %d–%d / %d"), StartRow + 1, FMath::Min(Items.Num(), StartRow + VisibleRows), Items.Num()), X + W - 30.f*S, Y + 34.f*S, UI::Dim, .8f, true);
-	Text(PC->GetMenuFooter().ToString(), X + 30.f * S, Y + H - 40.f * S, UI::Dim, 0.85f);
-}
-
-void AMRHUD::DrawRidingHUD(AMRPlayerController* PC, AMRRideVehicle* V)
-{
-	const MRSim::FRideState& Sim = V->GetSimState();
-	const MRSim::FVehicleParams& P = V->GetParams();
-	const float CX = Canvas->ClipX, CY = Canvas->ClipY;
-
-	if(auto* Relay=PC->GetServer(); Relay && PC->GetProfile() && PC->GetProfile()->bFreestyle && Relay->TopStyle())
-		Text(FString::Printf(TEXT("Server  %u   /   Leader  %u"),Relay->Freestyle,Relay->TopStyle()),CX*.5f,CY*.91f,UI::Accent,.85f,false,true);
-	if(PC->bWheelVisible)
-	{
-		for(int I=0;I<12;++I)
-		{
-			const int Id=1+PC->WheelPage*10+I;
-			const float A=PI*I/6.f, X=CX*.5f+345*S*FMath::Sin(A), Y=CY*.5f-232*S*FMath::Cos(A);
-			const bool Ok=I>=10 || MRStunts::Available(Id,P.Category,Sim.bAirborne);
-			Panel(X-78*S,Y-19*S,156*S,38*S,UI::PanelBg);
-			Text(I==10?TEXT("Next page"):I==11?(PC->WheelPage==1?TEXT("Replay"):TEXT("Camera")):MRStunts::List[Id].Label,X,Y-10*S,PC->Sector==I?UI::Accent:Ok?UI::White:UI::Dim,.85f,false,true);
-		}
-		Text(FString::Printf(TEXT("FREESTYLE  %d/3"),PC->WheelPage+1),CX*.5f,CY*.5f-25*S,UI::Accent,1.f,false,true);
-		Text(PC->Sector<0?TEXT("Release to cancel"):TEXT("Release to select"),CX*.5f,CY*.5f,UI::White,.9f,false,true);
-	}
-	if(PC->FeedbackLeft>0 || V->StuntId)
-		Text(PC->FeedbackLeft>0?PC->StyleFeedback:FString(MRStunts::List[V->StuntId].Label),CX*.5f,CY*.82f,UI::Accent,1.2f,false,true);
-	if(PC->GetProfile() && PC->GetProfile()->bFreestyle && PC->StyleCount)
-		Text(FString::Printf(TEXT("%d tricks   %d pts   x%d   Best %d"),PC->StyleCount,PC->StyleScore,FMath::Max(1,PC->Combo),PC->GetProfile()->BestStyle),CX*.5f,CY*.87f,UI::White,.9f,false,true);
-	// ---- Speedometer (bottom right) ----
-	const float Mph = FMath::Abs(Sim.Speed) * 2.23694f;
-	const float PX = CX - 360.f * S, PY = CY - 230.f * S;
-	Panel(PX, PY, 330.f * S, 200.f * S, UI::PanelBg);
-	Text(FString::Printf(TEXT("%d"), FMath::RoundToInt(Mph)), PX + 200.f * S, PY + 10.f * S, UI::White, 3.2f, true, false, GEngine->GetLargeFont());
-	Text(TEXT("mph"), PX + 210.f * S, PY + 48.f * S, UI::Dim, 1.f);
-	Text(FString::Printf(TEXT("%d km/h"), FMath::RoundToInt(FMath::Abs(Sim.Speed) * 3.6f)), PX + 210.f * S, PY + 75.f * S, UI::Dim, 0.85f);
-
-	float Row = PY + 115.f * S;
-	using MRSim::EPowertrain;
-	if (P.Powertrain.Type == EPowertrain::Combustion)
-	{
-		const float RpmFrac = Sim.EngineRpm / P.Powertrain.RedlineRpm;
-		Bar(PX + 20.f * S, Row, 290.f * S, 14.f * S, RpmFrac, RpmFrac > 0.9f ? UI::Bad : UI::Accent);
-		Text(FString::Printf(TEXT("Gear %d   %d rpm%s"), Sim.Gear, FMath::RoundToInt(Sim.EngineRpm / 100.f) * 100, Sim.ClutchEngage < 0.5f ? TEXT("   CLUTCH") : TEXT("")),
-			PX + 20.f * S, Row + 20.f * S, UI::White, 0.9f);
-		const float FuelFrac = Sim.FuelLitres / FMath::Max(0.1f, P.Powertrain.FuelLitres);
-		Bar(PX + 20.f * S, Row + 52.f * S, 290.f * S, 10.f * S, FuelFrac, FuelFrac < 0.15f ? UI::Bad : UI::Good);
-		Text(FString::Printf(TEXT("Fuel %.1f L"), Sim.FuelLitres), PX + 310.f * S, Row + 64.f * S, UI::Dim, 0.75f, true);
-	}
-	else if (P.Powertrain.Type != EPowertrain::Pedal)
-	{
-		const float BattFrac = Sim.BatteryWh / FMath::Max(1.f, P.Powertrain.BatteryWh);
-		Bar(PX + 20.f * S, Row, 290.f * S, 14.f * S, BattFrac, BattFrac < 0.15f ? UI::Bad : UI::Good);
-		const UMRSaveGame* Profile = PC->GetProfile();
-		static const TCHAR* Levels[] = { TEXT("ECO"), TEXT("TOUR"), TEXT("SPORT"), TEXT("TURBO") };
-		const FString Mode = P.Powertrain.Type == EPowertrain::PedalAssist && Profile ? FString::Printf(TEXT("   Assist %s"), Levels[FMath::Clamp(Profile->AssistLevel, 0, 3)]) : FString();
-		Text(FString::Printf(TEXT("Battery %d%%   %d W%s"), FMath::RoundToInt(BattFrac * 100.f), FMath::RoundToInt(Sim.MotorPowerW), *Mode), PX + 20.f * S, Row + 20.f * S, UI::White, 0.9f);
-	}
-	else
-	{
-		Text(TEXT("Pedal power"), PX + 20.f * S, Row + 10.f * S, UI::Dim, 0.9f);
-	}
-
-	if (const UMRSaveGame* User=PC->GetProfile(); User && User->bStamina && PC->CanPlaySolo() && (V->IsOnFoot() || PC->Stamina.Level<.995f))
-	{
-		const float Left=PC->Stamina.Level;
-		Panel(PX,PY-46.f*S,330.f*S,40.f*S,UI::PanelBg);
-		Text(PC->Stamina.Winded?TEXT("Winded"):TEXT("Stamina"),PX+20.f*S,PY-39.f*S,UI::White,.8f);
-		Bar(PX+120.f*S,PY-31.f*S,190.f*S,10.f*S,Left,Left<.25f || PC->Stamina.Winded?UI::Bad:UI::Good);
-	}
-
-	// ---- Vehicle + wheelie (bottom left) ----
-	FMRVehicleInfo Info;
-	UMRVehicleLibrary::GetVehicleInfo(V->GetVehicleId(), Info);
-	const float LX = 30.f * S, LY = CY - 200.f * S;
-	Panel(LX, LY, 420.f * S, 170.f * S, UI::PanelBg);
-	Text(Info.DisplayName.ToString(), LX + 18.f * S, LY + 12.f * S, UI::Accent, 1.1f);
-	Text(Info.Category.ToString(), LX + 18.f * S, LY + 42.f * S, UI::Dim, 0.85f);
-	const MRSim::FTrickTracker& T = V->GetTricks();
-	if (T.IsWheelieActive())
-	{
-		Text(FString::Printf(TEXT("WHEELIE  %.1f m  %.1f s"), T.CurrentWheelieDistance(), T.CurrentWheelieTime()), LX + 18.f * S, LY + 72.f * S, UI::Good, 1.15f);
-		const float Bp = MRSim::WheelieBalanceAngle(P);
-		Bar(LX + 18.f * S, LY + 105.f * S, 380.f * S, 10.f * S, Sim.Pitch / (Bp * 1.3f), FMath::Abs(Sim.Pitch - Bp * 0.82f) < 0.08f ? UI::Good : UI::Accent);
-	}
-	else
-	{
-		Text(FString::Printf(TEXT("Best wheelie %.1f m   Score %d"), T.BestWheelieDistance(), T.TotalScore()), LX + 18.f * S, LY + 72.f * S, UI::White, 0.9f);
-	}
-	if (T.ComboCount() > 0)
-	{
-		Text(FString::Printf(TEXT("Combo x%d  %d pts"), T.ComboCount(), T.ComboPoints()), LX + 18.f * S, LY + 125.f * S, UI::Accent, 1.f);
-	}
-
-	// ---- Trick popups (top centre) ----
-	float TY = 140.f * S;
-	for (const FMRTrickPopup& Pop : V->GetTrickPopups())
-	{
-		const float Alpha = FMath::Clamp(3.f - Pop.TimeShown, 0.f, 1.f);
-		const FLinearColor C = Pop.Points < 0 ? UI::Bad : UI::Accent;
-		Text(FString::Printf(TEXT("%s  %+d"), *Pop.Label, Pop.Points), CX * 0.5f, TY, FLinearColor(C.R, C.G, C.B, Alpha), 1.3f, false, true);
-		TY += 36.f * S;
-	}
-
-	if (Sim.bCrashed)
-	{
-		Text(TEXT("BAIL! Respawning..."), CX * 0.5f, CY * 0.42f, UI::Bad, 2.f, false, true, GEngine->GetLargeFont());
-	}
-}
 
 void AMRHUD::DrawNameTags(AMRRideVehicle* Self)
 {
@@ -601,7 +362,19 @@ void AMRHUD::DrawMinimap(AMRRideVehicle* Self)
 	const float Size = 280.f * S;
 	const float MX = Canvas->ClipX - Size - 30.f * S, MY = 30.f * S;
 	const float RangeCm = 30000.f; // half-width shown: 300 m
-	Panel(MX, MY, Size, Size, UI::PanelBg);
+	const FVector2D Hub(MX + Size * 0.5f, MY + Size * 0.5f);
+	const double Rim = Size * 0.5 - 3.0 * S;
+	auto Pin = [&](const FVector2D& P, double Inset) // held at the edge when it is off the map
+	{
+		const FVector2D D = P - Hub;
+		return Hub + D * FMath::Min(1.0, (Rim - Inset * S) / FMath::Max(1.0, D.Size()));
+	};
+	{
+		TGuardValue<float> ScaleGuard(M, S);
+		TGuardValue<float> AlphaGuard(PageAlpha, 1.f);
+		Box(MX / S, MY / S, Size / S, Size / S, Size * 0.5f / S, UI::PanelBg);
+		Box(MX / S, MY / S, Size / S, Size / S, Size * 0.5f / S, FLinearColor(1, 1, 1, 0.3f), 2.5f);
+	}
 	const FVector Me = Self->GetActorLocation();
 	auto ToMap = [&](const FVector2D& W) { return FVector2D(MX + Size * 0.5f + (W.X - Me.X) / RangeCm * Size * 0.5f, MY + Size * 0.5f + (W.Y - Me.Y) / RangeCm * Size * 0.5f); };
 
@@ -610,25 +383,22 @@ void AMRHUD::DrawMinimap(AMRRideVehicle* Self)
 		for (const AMRTestEnvironment::FArea& A : It->GetAreas())
 		{
 			const FVector2D Min = ToMap(A.Center - A.Size * 0.5f), Max = ToMap(A.Center + A.Size * 0.5f);
-			const float X0 = FMath::Clamp(Min.X, MX, MX + Size), Y0 = FMath::Clamp(Min.Y, MY, MY + Size);
-			const float X1 = FMath::Clamp(Max.X, MX, MX + Size), Y1 = FMath::Clamp(Max.Y, MY, MY + Size);
+			const float Inset = Size * 0.147f; // the largest square inside the round map
+			const float X0 = FMath::Clamp(Min.X, MX + Inset, MX + Size - Inset), Y0 = FMath::Clamp(Min.Y, MY + Inset, MY + Size - Inset);
+			const float X1 = FMath::Clamp(Max.X, MX + Inset, MX + Size - Inset), Y1 = FMath::Clamp(Max.Y, MY + Inset, MY + Size - Inset);
 			if (X1 > X0 && Y1 > Y0) DrawRect(FLinearColor(A.Color.R * 2.f, A.Color.G * 2.f, A.Color.B * 2.f, 0.55f), X0, Y0, X1 - X0, Y1 - Y0);
 		}
 	}
 	// Real map: roads, paths, water, rail and building outlines from the streamed geo cells.
-	auto Clip = [&](FVector2D& A, FVector2D& B) -> bool // Liang-Barsky against the map square
+	auto Clip = [&](FVector2D& A, FVector2D& B) -> bool // the part of the line inside the round map
 	{
-		const FVector2D D = B - A;
-		double T0 = 0.0, T1 = 1.0;
-		const double P[4] = { -D.X, D.X, -D.Y, D.Y };
-		const double Q[4] = { A.X - MX, MX + Size - A.X, A.Y - MY, MY + Size - A.Y };
-		for (int32 i = 0; i < 4; ++i)
-		{
-			if (FMath::IsNearlyZero(P[i])) { if (Q[i] < 0.0) return false; continue; }
-			const double R = Q[i] / P[i];
-			if (P[i] < 0.0) T0 = FMath::Max(T0, R); else T1 = FMath::Min(T1, R);
-			if (T0 > T1) return false;
-		}
+		const FVector2D D = B - A, F = A - Hub;
+		const double LL = D.SizeSquared(), Half = FVector2D::DotProduct(F, D), Out = F.SizeSquared() - Rim * Rim;
+		if (LL < 1e-6) return Out <= 0.0;
+		const double Disc = Half * Half - LL * Out;
+		if (Disc <= 0.0) return false;
+		const double Root = FMath::Sqrt(Disc), T0 = FMath::Max(0.0, (-Half - Root) / LL), T1 = FMath::Min(1.0, (-Half + Root) / LL);
+		if (T0 >= T1) return false;
 		const FVector2D A0 = A;
 		A = A0 + D * T0; B = A0 + D * T1;
 		return true;
@@ -682,26 +452,37 @@ void AMRHUD::DrawMinimap(AMRRideVehicle* Self)
 			}
 		}
 		FVector2D Wp = ToMap(NavPC->GetWaypoint());
-		Wp.X = FMath::Clamp(Wp.X, MX + 6.f * S, MX + Size - 6.f * S);
-		Wp.Y = FMath::Clamp(Wp.Y, MY + 6.f * S, MY + Size - 6.f * S);
+		Wp = Pin(Wp, 6.0);
 		DrawRect(FLinearColor(1, 1, 1), Wp.X - 6.f * S, Wp.Y - 6.f * S, 12.f * S, 12.f * S);
 		DrawRect(UI::Route, Wp.X - 4.f * S, Wp.Y - 4.f * S, 8.f * S, 8.f * S);
 	}
 	for (TActorIterator<AMRRideVehicle> It(GetWorld()); It; ++It)
 	{
 		const FVector2D P = ToMap(FVector2D(It->GetActorLocation()));
-		if (P.X < MX || P.X > MX + Size || P.Y < MY || P.Y > MY + Size) continue;
-		const bool bMe = *It == Self;
-		DrawRect(bMe ? UI::Accent : FLinearColor(0.3f, 0.6f, 1.f), P.X - 4.f * S, P.Y - 4.f * S, 8.f * S, 8.f * S);
+		if (FVector2D::Distance(P, Hub) > Rim - 5.0 * S || *It == Self) continue;
+		DrawRect(FLinearColor(0.3f, 0.6f, 1.f), P.X - 4.f * S, P.Y - 4.f * S, 8.f * S, 8.f * S);
 	}
-	// Heading tick for the player
-	const FVector Fwd = Self->GetActorForwardVector();
-	const FVector2D C = ToMap(FVector2D(Me));
-	DrawLine(C.X, C.Y, C.X + Fwd.X * 18.f * S, C.Y + Fwd.Y * 18.f * S, UI::Accent, 2.f * S);
-	Text(TEXT("N"), MX + Size * 0.5f, MY + 4.f * S, UI::Dim, 0.8f, false, true);
+	if (Self->HasParkedBike())
+	{
+		const FVector2D P = Pin(ToMap(FVector2D(Self->GetParkedLocation())), 8.0);
+		DrawRect(UI::Ink, P.X - 7.f * S, P.Y - 7.f * S, 14.f * S, 14.f * S);
+		DrawRect(UI::White, P.X - 5.f * S, P.Y - 5.f * S, 10.f * S, 10.f * S);
+	}
+	// You: an arrowhead pointing the way you face.
+	const FVector2D Fwd = FVector2D(Self->GetActorForwardVector()).GetSafeNormal(), Side(-Fwd.Y, Fwd.X);
+	auto Arrow = [&](float Grow, const FLinearColor& C)
+	{
+		const float K = S * Grow;
+		FCanvasTriangleItem Tri(Hub + Fwd * 15.f * K, Hub - Fwd * 10.f * K + Side * 10.f * K, Hub - Fwd * 10.f * K - Side * 10.f * K, GWhiteTexture);
+		Tri.SetColor(C);
+		Tri.BlendMode = SE_BLEND_Translucent;
+		Canvas->DrawItem(Tri);
+	};
+	Arrow(1.45f, UI::Ink);
+	Arrow(1.f, UI::Accent);
+	Text(TEXT("N"), Hub.X, MY + 6.f * S, UI::White, 0.8f, false, true);
 
-	// GPS readout: real WGS84 coordinates from the shared projection.
-	const MRGeo::FLatLon LL = MRGeo::ToLatLon(MRGeo::UnrealToLocal(Me.X, Me.Y));
+
 	FString AreaName = TEXT("Open ground");
 	for (TActorIterator<AMRTestEnvironment> It(GetWorld()); It; ++It)
 	{
@@ -716,9 +497,7 @@ void AMRHUD::DrawMinimap(AMRRideVehicle* Self)
 		const FString Near = It->GetNearestPlaceName(Me);
 		AreaName = Near.IsEmpty() ? TEXT("Greater Manchester") : FString::Printf(TEXT("Near %s"), *Near);
 	}
-	Text(FString::Printf(TEXT("%.5f%c %.5f%c   %s"), FMath::Abs(LL.Lat), LL.Lat >= 0 ? 'N' : 'S', FMath::Abs(LL.Lon), LL.Lon >= 0 ? 'E' : 'W',
-		*UI::CompassPoint(Self->GetActorRotation().Yaw)), MX + Size, MY + Size + 8.f * S, UI::White, 0.8f, true);
-	Text(AreaName, MX + Size, MY + Size + 32.f * S, UI::Dim, 0.8f, true);
+	Text(FString::Printf(TEXT("%s   %s"), *AreaName, *UI::CompassPoint(Self->GetActorRotation().Yaw)), Hub.X, MY + Size + 14.f * S, UI::White, 0.95f, false, true);
 	if (NavPC)
 	{
 		auto Dist = [](float Cm) { return Cm >= 100000.f ? FString::Printf(TEXT("%.1f km"), Cm / 100000.f) : FString::Printf(TEXT("%.0f m"), FMath::RoundToFloat(Cm / 1000.f) * 10.f); };
@@ -727,29 +506,28 @@ void AMRHUD::DrawMinimap(AMRRideVehicle* Self)
 			const FString Msg = NavPC->IsRouteFailed() ? FString(TEXT("Waypoint: no road route, head for the marker"))
 				: NavPC->GetRoute().Num() < 2 ? FString(TEXT("Waypoint: finding a route..."))
 				: FString::Printf(TEXT("Waypoint  %s"), *Dist(NavPC->GetRouteRemainingCm()));
-			Text(Msg, MX + Size, MY + Size + 56.f * S, UI::RouteText, 0.9f, true);
+			Text(Msg, Hub.X, MY + Size + 42.f * S, UI::RouteText, 0.9f, false, true);
 		}
 		else if (GetWorld()->GetTimeSeconds() - NavPC->GetArrivedTime() < 4.f)
 		{
-			Text(TEXT("You have arrived"), MX + Size, MY + Size + 56.f * S, UI::Accent, 1.f, true);
+			Text(TEXT("You have arrived"), Hub.X, MY + Size + 42.f * S, UI::Accent, 1.f, false, true);
 		}
 	}
 }
 
-void AMRHUD::DrawFullMap(AMRPlayerController* PC)
+void AMRHUD::DrawMapArea(AMRPlayerController* PC, const FBox2D& Area, const FVector2D& C, float Cpp)
 {
-	const float W = Canvas->ClipX, H = Canvas->ClipY;
-	DrawRect(FLinearColor(0.93f, 0.92f, 0.89f, 1.f), 0, 0, W, H); // paper
-	const FVector2D C = PC->GetMapCentre();
-	const float Cpp = PC->GetMapCmPerPixel(); // cm per screen pixel
+	const float W = float(Area.GetSize().X), H = float(Area.GetSize().Y);
+	const FVector2D O = Area.Min, Mid = Area.GetCenter();
+	DrawRect(FLinearColor(0.93f, 0.92f, 0.89f, 1.f), O.X, O.Y, W, H); // paper
 	const float Mpp = Cpp / 100.f;
-	auto ToScreen = [&](const FVector2f& P) { return FVector2D(W * 0.5f + (P.X - C.X) / Cpp, H * 0.5f + (P.Y - C.Y) / Cpp); };
+	auto ToScreen = [&](const FVector2f& P) { return FVector2D(Mid.X + (P.X - C.X) / Cpp, Mid.Y + (P.Y - C.Y) / Cpp); };
 	const FBox2f View(FVector2f(C.X - W * 0.5f * Cpp, C.Y - H * 0.5f * Cpp), FVector2f(C.X + W * 0.5f * Cpp, C.Y + H * 0.5f * Cpp));
 
 	const TSharedPtr<const FMRMapData> Map = FMRMapData::Get();
 	if (!Map.IsValid())
 	{
-		Text(TEXT("Loading the map of Greater Manchester..."), W * 0.5f, H * 0.5f, FLinearColor(0.1f, 0.1f, 0.12f), 1.4f, false, true);
+		Text(TEXT("Loading the map of Greater Manchester..."), Mid.X, Mid.Y, FLinearColor(0.1f, 0.1f, 0.12f), 1.4f, false, true);
 		return;
 	}
 
@@ -832,7 +610,12 @@ void AMRHUD::DrawFullMap(AMRPlayerController* PC)
 			float Tw = 0.f, Th = 0.f;
 			GetTextSize(Pl.Name, Tw, Th, Font, Scale * S);
 			if (!Claim(P, Tw * 0.5f, Th * 0.5f)) continue;
-			Text(Pl.Name.ToUpper(), P.X, P.Y - Th * 0.5f, Rank <= 1 ? FLinearColor(0.12f, 0.12f, 0.15f) : FLinearColor(0.3f, 0.3f, 0.35f), Scale, false, true, Font);
+			const FString Name = Pl.Name.ToUpper();
+			GetTextSize(Name, Tw, Th, Font, Scale * S);
+			const float Halo = FMath::Max(1.f, 1.5f * S);
+			for (const FVector2D& Off : { FVector2D(-1, 0), FVector2D(1, 0), FVector2D(0, -1), FVector2D(0, 1) }) // paper-coloured edge, so roads do not cross the letters
+				DrawText(Name, FLinearColor(0.93f, 0.92f, 0.89f, 0.9f), P.X - Tw * 0.5f + Off.X * Halo, P.Y - Th * 0.5f + Off.Y * Halo, Font, Scale * S);
+			DrawText(Name, Rank <= 1 ? FLinearColor(0.05f, 0.05f, 0.07f) : FLinearColor(0.16f, 0.16f, 0.2f), P.X - Tw * 0.5f, P.Y - Th * 0.5f, Font, Scale * S);
 		}
 	}
 	// Street names along the road.
@@ -850,19 +633,6 @@ void AMRHUD::DrawFullMap(AMRPlayerController* PC)
 			DrawText(L.Name, FLinearColor(0.15f, 0.15f, 0.18f), P.X - Tw * 0.5f, P.Y - Th * 0.5f, Font, 0.7f * S);
 		});
 	}
-	// Activity locations are always available on the map, including dedicated-server multiplayer.
-	auto Venue = [&](const FVector2D& World, const TCHAR* Name, const FLinearColor& Colour, const TCHAR* Glyph)
-	{
-		const FVector2D P = ToScreen(FVector2f(World));
-		if (P.X < -80.f || P.X > W + 80.f || P.Y < -80.f || P.Y > H + 80.f) return;
-		DrawRect(FLinearColor(0.02f,0.03f,0.05f,0.86f), P.X - 42.f*S, P.Y - 42.f*S, 84.f*S, 30.f*S);
-		DrawRect(Colour, P.X - 36.f*S, P.Y - 36.f*S, 24.f*S, 24.f*S);
-		Text(Glyph, P.X - 30.f*S, P.Y - 34.f*S, FLinearColor::White, 0.9f*S, false, true);
-		Text(Name, P.X - 4.f*S, P.Y - 34.f*S, Colour, 0.7f*S, false, false);
-	};
-	Venue(FVector2D(-3059200.f,-268800.f), TEXT("RACE TRACK"), UI::Route, TEXT("R"));
-	Venue(FVector2D(2163200.f,-755200.f), TEXT("DIRT PARK"), FLinearColor(0.68f,0.38f,0.12f), TEXT("D"));
-
 	// Waypoint route: a blue line along the roads from where you are, with a white edge so it reads over any road colour.
 	if (PC->HasWaypoint())
 	{
@@ -878,7 +648,7 @@ void AMRHUD::DrawFullMap(AMRPlayerController* PC)
 				for (int32 i = PC->GetRouteProgressSeg() + 1; i < R.Num(); ++i)
 				{
 					const FVector2D P = ToScreen(R[i]);
-					const bool bOff = (Prev.X < -Margin && P.X < -Margin) || (Prev.X > W + Margin && P.X > W + Margin) || (Prev.Y < -Margin && P.Y < -Margin) || (Prev.Y > H + Margin && P.Y > H + Margin);
+					const bool bOff = (Prev.X < O.X - Margin && P.X < O.X - Margin) || (Prev.X > O.X + W + Margin && P.X > O.X + W + Margin) || (Prev.Y < O.Y - Margin && P.Y < O.Y - Margin) || (Prev.Y > O.Y + H + Margin && P.Y > O.Y + H + Margin);
 					if (!bOff) DrawLine(Prev.X, Prev.Y, P.X, P.Y, Col, Wd);
 					Prev = P;
 				}
@@ -895,14 +665,25 @@ void AMRHUD::DrawFullMap(AMRPlayerController* PC)
 		for(const auto& Stop:MRService::Stops)
 		{
 			const FVector2D Pin=ToScreen(FVector2f(Stop.Location));
-			if(Pin.X<14*S || Pin.X>W-14*S || Pin.Y<45*S || Pin.Y>H-55*S) continue;
+			if(Pin.X<O.X+14*S || Pin.X>O.X+W-14*S || Pin.Y<O.Y+45*S || Pin.Y>O.Y+H-55*S) continue;
 			DrawRect(FLinearColor(.02f,.24f,.19f),Pin.X-10*S,Pin.Y-10*S,20*S,20*S);
 			Text(TEXT("G"),Pin.X,Pin.Y-9*S,FLinearColor::White,.8f,false,true);
 		}
 	}
+	// The ride-out you are on: its meeting point, never anyone's position.
+	if (const UMRServerClient* Relay = UMRServerClient::Get(this); Relay && Relay->GetRideOut().Id)
+	{
+		const FVector2D Pin = ToScreen(FVector2f(Relay->GetRideOut().Point));
+		if (Pin.X > O.X + 14 * S && Pin.X < O.X + W - 14 * S && Pin.Y > O.Y + 45 * S && Pin.Y < O.Y + H - 55 * S)
+		{
+			DrawRect(FLinearColor(0.02f, 0.02f, 0.03f), Pin.X - 13 * S, Pin.Y - 13 * S, 26 * S, 26 * S);
+			DrawRect(FLinearColor(0.75f, 1.f, 0.03f), Pin.X - 9 * S, Pin.Y - 9 * S, 18 * S, 18 * S);
+			Text(Relay->GetRideOut().Label, Pin.X, Pin.Y + 14 * S, FLinearColor(0.02f, 0.02f, 0.03f), 0.85f, false, true);
+		}
+	}
 	// Crosshair: Enter / X drops the waypoint here.
-	DrawLine(W * 0.5f - 10.f * S, H * 0.5f, W * 0.5f + 10.f * S, H * 0.5f, FLinearColor(0.1f, 0.1f, 0.1f, 0.7f), 1.5f);
-	DrawLine(W * 0.5f, H * 0.5f - 10.f * S, W * 0.5f, H * 0.5f + 10.f * S, FLinearColor(0.1f, 0.1f, 0.1f, 0.7f), 1.5f);
+	DrawLine(Mid.X - 10.f * S, Mid.Y, Mid.X + 10.f * S, Mid.Y, FLinearColor(0.1f, 0.1f, 0.1f, 0.7f), 1.5f);
+	DrawLine(Mid.X, Mid.Y - 10.f * S, Mid.X, Mid.Y + 10.f * S, FLinearColor(0.1f, 0.1f, 0.1f, 0.7f), 1.5f);
 
 	// Riders: you (arrow) and everyone else (dots with names).
 	for (TActorIterator<AMRRideVehicle> It(GetWorld()); It; ++It)
@@ -941,6 +722,42 @@ void AMRHUD::DrawFullMap(AMRPlayerController* PC)
 			Text(Rider.Name, P.X, P.Y+8*S, FLinearColor(0.1f, 0.2f, 0.6f), 0.75f, false, true);
 		}
 	}
+	// Scale bar: a round distance about 150 px long.
+	{
+		const float Target = 150.f * S * Mpp;
+		const float Steps[] = { 10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000, 50000 };
+		float Len = Steps[0];
+		for (const float St : Steps) if (St <= Target) Len = St;
+		const float Px = Len / Mpp;
+		const float X0 = O.X + 30.f * S, Y0 = O.Y + H - 50.f * S;
+		DrawRect(FLinearColor(0.1f, 0.1f, 0.1f), X0, Y0, Px, 4.f * S);
+		Text(Len >= 1000.f ? FString::Printf(TEXT("%.0f km"), Len / 1000.f) : FString::Printf(TEXT("%.0f m"), Len), X0 + Px + 10.f * S, Y0 - 10.f * S, FLinearColor(0.1f, 0.1f, 0.1f), 0.9f);
+	}
+}
+
+void AMRHUD::DrawFullMap(AMRPlayerController* PC)
+{
+	const float W = Canvas->ClipX, H = Canvas->ClipY;
+	const FVector2D C = PC->GetMapCentre();
+	const float Cpp = PC->GetMapCmPerPixel();
+	DrawMapArea(PC, FBox2D(FVector2D(0, 0), FVector2D(W, H)), C, Cpp);
+	if (!FMRMapData::Get().IsValid()) return;
+	auto ToScreen = [&](const FVector2f& P) { return FVector2D(W * 0.5f + (P.X - C.X) / Cpp, H * 0.5f + (P.Y - C.Y) / Cpp); };
+	// Activity locations are always available on the map, including dedicated-server multiplayer.
+	auto Venue = [&](const FVector2D& World, const TCHAR* Name, const FLinearColor& Colour, const TCHAR* Glyph)
+	{
+		const FVector2D P = ToScreen(FVector2f(World));
+		if (P.X < -80.f || P.X > W + 80.f || P.Y < -80.f || P.Y > H + 80.f) return;
+		const float NameW = float(MRMenuArt::Measure(Name, MRMenuArt::Font(MRMenuArt::EWeight::Semibold, 21.f * .7f * S * S)).X);
+		DrawRect(FLinearColor(0.02f,0.03f,0.05f,0.86f), P.X - 42.f*S, P.Y - 42.f*S, FMath::Max(84.f*S, 46.f*S + NameW), 30.f*S);
+		DrawRect(Colour, P.X - 36.f*S, P.Y - 36.f*S, 24.f*S, 24.f*S);
+		Text(Glyph, P.X - 30.f*S, P.Y - 34.f*S, FLinearColor::White, 0.9f*S, false, true);
+		Text(Name, P.X - 4.f*S, P.Y - 34.f*S, Colour, 0.7f*S, false, false);
+	};
+	Venue(FVector2D(-3059200.f,-268800.f), TEXT("RACE TRACK"), UI::Route, TEXT("R"));
+	Venue(FVector2D(2163200.f,-755200.f), TEXT("DIRT PARK"), FLinearColor(0.68f,0.38f,0.12f), TEXT("D"));
+	Venue(AMRGarage::Entrance(), TEXT("MY GARAGE"), FLinearColor(0.45f,0.75f,0.05f), TEXT("H"));
+
 	// Frame: title, where you are, scale bar, north arrow, controls.
 	Panel(0, 0, W, 70.f * S, FLinearColor(0.02f, 0.025f, 0.03f, 0.85f));
 	Text(TEXT("GREATER MANCHESTER"), 30.f * S, 16.f * S, UI::Accent, 1.5f);
@@ -950,17 +767,6 @@ void AMRHUD::DrawFullMap(AMRPlayerController* PC)
 		for (TActorIterator<AMRGeoWorld> It(GetWorld()); It; ++It) Near = It->GetNearestPlaceName(Me->GetActorLocation());
 		const MRGeo::FLatLon LL = MRGeo::ToLatLon(MRGeo::UnrealToLocal(Me->GetActorLocation().X, Me->GetActorLocation().Y));
 		Text(FString::Printf(TEXT("You are near %s   %.5f N  %.5f W"), Near.IsEmpty() ? TEXT("Manchester") : *Near, LL.Lat, -LL.Lon), W - 30.f * S, 22.f * S, UI::White, 0.95f, true);
-	}
-	// Scale bar: a round distance about 150 px long.
-	{
-		const float Target = 150.f * S * Mpp;
-		const float Steps[] = { 10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000, 50000 };
-		float Len = Steps[0];
-		for (const float St : Steps) if (St <= Target) Len = St;
-		const float Px = Len / Mpp;
-		const float X0 = 30.f * S, Y0 = H - 50.f * S;
-		DrawRect(FLinearColor(0.1f, 0.1f, 0.1f), X0, Y0, Px, 4.f * S);
-		Text(Len >= 1000.f ? FString::Printf(TEXT("%.0f km"), Len / 1000.f) : FString::Printf(TEXT("%.0f m"), Len), X0 + Px + 10.f * S, Y0 - 10.f * S, FLinearColor(0.1f, 0.1f, 0.1f), 0.9f);
 	}
 	Text(TEXT("N ^"), W - 50.f * S, 90.f * S, FLinearColor(0.1f, 0.1f, 0.1f), 1.1f, false, true);
 	if (PC->HasWaypoint())
@@ -973,49 +779,11 @@ void AMRHUD::DrawFullMap(AMRPlayerController* PC)
 		Text(Msg, 32.f * S, 86.f * S, UI::RouteText, 0.9f);
 	}
 	Panel(0, H - 28.f * S, W, 28.f * S, FLinearColor(0.02f, 0.025f, 0.03f, 0.75f));
-	Text(TEXT("WASD / arrows: move     Wheel, Q / E: zoom     Space / A: centre on you     Click / Enter / X: set waypoint     T / L3: solo travel     Right-click / Backspace / Y: clear     M / Esc: close"),
+	Text(TEXT("WASD / arrows: move     Wheel, Q / E: zoom     Space / A: centre on you     Click / Enter / X: set waypoint     T / L3: fast travel     Right-click / Backspace / Y: clear     M / Esc: close"),
 		W * 0.5f, H - 24.f * S, UI::Dim, 0.75f, false, true);
 	Text(TEXT("Map data (c) OpenStreetMap contributors"), W - 20.f * S, H - 52.f * S, FLinearColor(0.3f, 0.3f, 0.3f), 0.65f, true);
 }
 
-void AMRHUD::DrawSessionInfo(AMRPlayerController* PC)
-{
-	const UMRGameInstance* GI = PC->GetMRGameInstance();
-	FString Line;
-	const UMRServerClient* SC = UMRServerClient::Get(this);
-	if (SC && SC->IsOnline())
-	{
-		Line = FString::Printf(TEXT("%s   %s riders   ping %d ms   T chat  V talk  Tab riders"), *SC->GetServerName(), *SC->RiderCount(), SC->GetPingMs());
-	}
-	else if (GI && GI->IsInMultiplayer())
-	{
-		const AMRGameState* GS = GetWorld()->GetGameState<AMRGameState>();
-		const APlayerState* PS = PC->PlayerState;
-		Line = FString::Printf(TEXT("%s   %d/%d riders%s"), GS ? *GS->SessionName : TEXT(""), GS ? GS->PlayerArray.Num() : 0, GS ? GS->MaxPlayers : 0,
-			(PS && !GI->IsHosting()) ? *FString::Printf(TEXT("   ping %d ms"), FMath::RoundToInt(PS->GetPingInMilliseconds())) : TEXT("   (host)"));
-	}
-	else
-	{
-		const auto Mode = PC->GetPlayMode();
-		Line = Mode == MRSim::EPlayMode::DriveBy ? TEXT("Drive By - Esc / Menu to leave") : Mode == MRSim::EPlayMode::TimedRoute ? TEXT("Timed route") : TEXT("Solo free roam - Esc / Menu for multiplayer");
-	}
-	if (const AMRWorldEnvironment* Env = AMRWorldEnvironment::Get(this))
-	{
-		const float H = Env->GetTimeOfDayHours();
-		Line += FString::Printf(TEXT("   |   %02d:%02d  %s%s"), FMath::FloorToInt(H), FMath::FloorToInt(FMath::Frac(H) * 60.f),
-			*AMRWorldEnvironment::WeatherName(Env->GetWeather()).ToString(),
-			Env->GetRoadWetness() > 0.05f ? *FString::Printf(TEXT("  (roads %d%% wet)"), FMath::RoundToInt(Env->GetRoadWetness() * 100.f)) : TEXT(""));
-	}
-	Text(Line, 30.f * S, 24.f * S, UI::Dim, 0.85f);
-	if (GI && !PC->IsMenuOpen() && GI->GetLastError() != EMRConnectError::None)
-	{
-		Text(GI->GetLastErrorText().ToString(), Canvas->ClipX * 0.5f, 60.f * S, UI::Bad, 0.9f, false, true);
-	}
-	else if (SC && !PC->IsMenuOpen() && SC->GetState() == EMRServerState::Failed && !SC->GetErrorText().IsEmpty())
-	{
-		Text(SC->GetErrorText().ToString().Left(150), Canvas->ClipX * 0.5f, 60.f * S, UI::Bad, 0.9f, false, true);
-	}
-}
 
 void AMRHUD::DrawCompetition()
 {
@@ -1079,18 +847,13 @@ void AMRHUD::DrawDriveBy(AMRPlayerController* PC)
 	const auto* Save=PC->DriveSave.Get();
 	if(!Arena || !Save) return;
 	const auto& Run=Arena->Sim;
+	if (Run.Over) return; // recovery view owns the result, including while other UI has focus
 	const float X=Canvas->ClipX*.5f,Y=Canvas->ClipY*.5f;
-	const auto& Tool=MRDrive::Tool(PC->DriveTool);
-	Text(FString::Printf(TEXT("Wave %d   /   %d pts%s"),Run.Wave,Run.Score,Run.Combo>1?*FString::Printf(TEXT("   /   x%.1f"),1+.1*(Run.Combo-1)):TEXT("")),X,60*S,UI::White,1.1f,false,true);
+	const bool bNpc=PC->DriveTool==MRDrive::ToolCount;
+	const auto Tool=Run.Fitted(PC->DriveTool);
+	if(PC->bDuel) DrawDuel(PC);
+	else Text(FString::Printf(TEXT("Wave %d   /   %d pts%s"),Run.Wave,Run.Score,Run.Combo>1?*FString::Printf(TEXT("   /   x%.1f"),1+.1*(Run.Combo-1)):TEXT("")),X,60*S,UI::White,1.1f,false,true);
 	if(PC->bDriveAssisted || PC->bTrainerDirty) Text(TEXT("Assisted run: score is not saved"),X,92*S,UI::White,.75f,false,true);
-	if(Run.Over)
-	{
-		Panel(X-260*S,Y-90*S,520*S,170*S,UI::PanelBg);
-		Text(TEXT("Shield down"),X,Y-70*S,UI::White,1.3f,false,true);
-		Text(FString::Printf(TEXT("Score %d   /   best %d   /   wave %d"),Run.Score,Save->BestScore,Run.Wave),X,Y-22*S,UI::White,.95f,false,true);
-		Text(TEXT("Use tool to ride again. Leave Drive By from the menu."),X,Y+24*S,UI::White,.8f,false,true);
-		return;
-	}
 	// Shield, charge and focus, bottom centre.
 	const float BX=X-170*S,BY=Canvas->ClipY-118*S;
 	Panel(BX-14*S,BY-12*S,368*S,100*S,UI::PanelBg);
@@ -1101,8 +864,8 @@ void AMRHUD::DrawDriveBy(AMRPlayerController* PC)
 	};
 	Meter(TEXT("Shield"),Run.Shield*.01f,0,Run.Shield<35?UI::Bad:UI::Good);
 	Meter(TEXT("Charge"),Run.Charge*.01f,24,Run.Charge<Tool.Cost?UI::Bad:UI::Accent);
-	Meter(TEXT("Focus"),Run.Focus,48,UI::White);
-	Text(FString::Printf(TEXT("%s   %s"),UTF8_TO_TCHAR(Tool.Name),UTF8_TO_TCHAR(Tool.Hint)),X,BY+64*S,UI::White,.78f,false,true);
+	if(!PC->bDuel) Meter(TEXT("Focus"),Run.Focus,48,UI::White); // no slowing time for everyone
+	Text(FString::Printf(TEXT("%s   %s"),bNpc?TEXT("NPC gun"):UTF8_TO_TCHAR(Tool.Name),bNpc?TEXT("Spawns a passer-by"):UTF8_TO_TCHAR(Tool.Hint)),X,BY+(PC->bDuel?46:64)*S,UI::White,.78f,false,true);
 	// Drones: a bracket with remaining strength when visible, an edge dot when not.
 	for(const auto& D:Run.Drones)
 	{
@@ -1126,21 +889,21 @@ void AMRHUD::DrawDriveBy(AMRPlayerController* PC)
 	}
 	if(PC->bSelector)
 	{
-		for(int32 I=0;I<MRDrive::ToolCount;++I)
+		for(int32 I=0;I<PC->DriveSlots();++I)
 		{
-			const float A=I*2*PI/MRDrive::ToolCount,U=X+190*S*FMath::Sin(A),H=Y-165*S*FMath::Cos(A);
-			const bool Open=Run.Unlocked(I,Save->Career);
+			const float A=I*2*PI/PC->DriveSlots(),U=X+215*S*FMath::Sin(A),H=Y-165*S*FMath::Cos(A);
+			const bool Npc=I==MRDrive::ToolCount, Open=Npc || Run.Unlocked(I,Save->Career);
 			Panel(U-84*S,H-26*S,168*S,56*S,I==PC->DriveTool?UI::Good:UI::PanelBg);
 			const FLinearColor Ink=I==PC->DriveTool?FLinearColor(.02f,.04f,.05f):Open?UI::White:FLinearColor(.55f,.58f,.62f);
-			Text(UTF8_TO_TCHAR(MRDrive::Tool(I).Name),U,H-20*S,Ink,.95f,false,true);
-			Text(Open?FString(UTF8_TO_TCHAR(MRDrive::Tool(I).Hint)):FString::Printf(TEXT("%d pts to unlock"),MRDrive::Tool(I).Unlock),U,H+4*S,Ink,.58f,false,true);
+			Text(Npc?TEXT("NPC gun"):UTF8_TO_TCHAR(MRDrive::Tool(I).Name),U,H-20*S,Ink,.95f,false,true);
+			Text(Npc?FString(TEXT("Spawns a passer-by")):Open?FString(UTF8_TO_TCHAR(MRDrive::Tool(I).Hint)):FString::Printf(TEXT("%d pts to unlock"),MRDrive::Tool(I).Unlock),U,H+4*S,Ink,.58f,false,true);
 		}
 		return;
 	}
 	// Reticle: the ring is the tool's real cone at the current field of view.
 	const float Half=FMath::Tan(FMath::DegreesToRadians(FMath::Min(Tool.Cone*Run.Assist.Assist,40.f)))/FMath::Tan(FMath::DegreesToRadians(PC->PlayerCameraManager->GetFOVAngle()*.5f))*X;
 	const FLinearColor Colour=PC->DriveHitFlash>FPlatformTime::Seconds()?UI::Good:Run.Cooldown>0?FLinearColor(.6f,.62f,.65f):UI::White;
-	if(PC->bAimHeld) for(int32 I=0;I<40;++I)
+	if(PC->bAimHeld && !bNpc) for(int32 I=0;I<40;++I)
 	{
 		const float A=I*PI/20;
 		DrawRect(Colour,X+Half*FMath::Sin(A)-1.5f*S,Y+Half*FMath::Cos(A)-1.5f*S,3*S,3*S);

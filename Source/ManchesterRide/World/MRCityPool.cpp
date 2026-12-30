@@ -18,7 +18,7 @@ struct FMRCityPool
 {
 	struct FAgent
 	{
-		int32 Code=-1, Segment=0, Model=0;
+		int32 Code=-1, Segment=0, Model=0, Lane=0; // Lane: on motorways, 0 is the slow one
 		float Along=0, Clock=0, Speed=0, Waiting=0, Think=0, Desired=0;
 		bool Far=false;
 		bool Turning=false;
@@ -55,6 +55,8 @@ struct FMRCityPool
 	FRandomStream Random{583};
 	TMap<int32,int32> BusSides;
 	TArray<TArray<FVector2D>> Platforms;
+	struct FRoofed { uint32 Slots=0,Seen=0; double Until=0; };
+	TMap<int32,FRoofed> Roofed; // by platform: waiting places with a low roof through them, looked at again now and then
 	void LoadLanes(const FMRRouteGraph& Graph)
 	{
 		FString Text;
@@ -104,13 +106,16 @@ struct FMRCityPool
 	int32 WaitingPassengers(AMRGeoWorld* World,const FVector& View,int32 Percent)
 	{
 		int32 Shown=0;
-		for (const auto& Ring:Platforms)
+		for (int32 Index=0;Index<Platforms.Num();++Index)
 		{
+			const auto& Ring=Platforms[Index];
 			FVector2D C(0,0);
 			for (const auto& P:Ring) C+=P/Ring.Num();
 			if (FVector2D::DistSquared(C,FVector2D(View))>FMath::Square(15000.)) continue;
 			const bool Boarding=TramSections.ContainsByPredicate([&](const FVector& Tram){return FVector2D::Distance(FVector2D(Tram),C)<900;});
 			const int32 People=FMath::DivideAndRoundUp((Boarding?4:9)*Percent,100);
+			FRoofed& Roof=Roofed.FindOrAdd(Index);
+			if (Now>=Roof.Until) Roof={0,0,Now+3};
 			for (int32 I=0;I<People;++I)
 			{
 				// Spread along the ring, well inside the edge line.
@@ -123,6 +128,11 @@ struct FMRCityPool
 				A.Code=I*2; A.Model=I%4;
 				A.Pos=FVector(P,Ground+57);
 				if (!World->IsGroundReadyAt(A.Pos)) continue;
+				// Some stations are mapped as one solid building over the platforms.
+				FHitResult Hit;
+				if (!(Roof.Seen&(1u<<I)) && World->GetWorld()->LineTraceSingleByChannel(Hit,A.Pos+FVector(0,0,400),A.Pos+FVector(0,0,70),ECC_Visibility,FCollisionQueryParams(SCENE_QUERY_STAT(MRPlatformRoof),false))) Roof.Slots|=1u<<I;
+				Roof.Seen|=1u<<I;
+				if (Roof.Slots&(1u<<I)) continue;
 				A.Forward=FRotator(0,I*77.+12*FMath::Sin(Now*.2+I),0).Vector();
 				A.Far=FVector::DistSquared(A.Pos,View)>FMath::Square(9000.);
 				Draw(A,true);
@@ -247,10 +257,8 @@ struct FMRCityPool
 		{
 			const auto& Route=Services[Line];
 			const auto& Schedule=Route.Schedule;
-			// Anchor the first service at Piccadilly even when an earlier stop is added.
-			const float Arrival=Schedule.Duration(Schedule.Stop)+
-				(Line==0 && Schedule.Second>Schedule.Stop ? Schedule.Dwell+Schedule.Duration(Schedule.Second-Schedule.Stop) : 0.f);
-			const float Start=FMath::Fmod(ServiceSeconds+Arrival-14+Line*38, float(Period));
+			// The central lines are set by when they reach Piccadilly.
+			const float Start=FMath::Fmod(ServiceSeconds+Route.Anchor-14+Line*38, float(Period));
 			for (float Clock=Start; Clock<Schedule.TripTime(); Clock+=Period)
 			{
 				const float Centre=Schedule.Position(Clock);
@@ -264,7 +272,9 @@ struct FMRCityPool
 					const FVector2D XY=(A+B)*.5;
 					float Ground=0;
 					if (!World->GetGroundHeight(XY.X,XY.Y,Ground)) continue;
-					const FVector P(XY,Ground+13);
+					float Rail=0;
+					if (!Route.Height(D,Ground,Rail)) continue;
+					const FVector P(XY,Rail+13);
 					if (!World->IsGroundReadyAt(P)) continue;
 					TramSections.Add(P);
 					const auto Q=FVector(B-A,0).Rotation().Quaternion();
@@ -312,7 +322,7 @@ struct FMRCityPool
 	static bool Allowed(const FMRRouteGraph::FEdge& E,bool Walk)
 	{
 		const uint32 Kind=(E.Flags>>8)&255;
-		return E.Num>=2 && (Walk?(Kind==1 || Kind==2 || Kind==6 || Kind==7):Kind<=2);
+		return E.Num>=2 && (Walk?(Kind==1 || Kind==2 || Kind==6 || Kind==7):Kind<=2 || Kind==8);
 	}
 	static float Length(const FMRRouteGraph& G,int32 Point)
 	{
@@ -455,7 +465,7 @@ struct FMRCityPool
 			if (G.AdjStart[Node+1]-G.AdjStart[Node]<2) continue;
 			const MRCity::FRoad Road{Edge.Flags};
 			const float Distance=FVector2D::Distance(FVector2D(A.Pos),FVector2D(G.Nodes[Node]));
-			if (Distance<1650.f) A.Junction={Node,Road.Roundabout()?0:1+int(Road.Kind()),Distance,I};
+			if (Distance<1650.f) A.Junction={Node,Road.Rank(),Distance,I};
 		}
 	}
 	void ConsiderCrossing(const FMRRouteGraph& G,FAgent& A)
@@ -523,11 +533,13 @@ struct FMRCityPool
 				A.Segment=Random.RandRange(0,E.Num-2)+(Forward?0:1);
 				A.Model=Random.RandRange(0,Walk?3:4);
 				if (!Walk && A.Model==3 && ((E.Flags>>8)&255)!=0) A.Model=0;
+				A.Lane=Walk?0:Random.RandRange(0,2);
 				if (!Walk && !Lane(G,A.Code,A.Model==3,A.Lateral)) { A.Code=-1; continue; }
 				PlanAhead(G,A,Walk,false);
 			}
 			const MRCity::FRoad Road{G.Edges[A.Code/2].Flags};
-			const float Cruise=Walk?128.f*(1+.3f*Rain):Road.Cruise(A.Model==3);
+			// On a motorway the lanes run at different speeds: about 54, 60 and 67 mph.
+			const float Cruise=Walk?128.f*(1+.3f*Rain):Road.Cruise(A.Model==3)*(Road.Motorway()?.9f+.11f*A.Lane:1.f);
 			A.Think-=Elapsed;
 			A.Age+=Elapsed;
 			const int32 WasCode=A.Code;
@@ -551,7 +563,7 @@ struct FMRCityPool
 					{
 						const FVector D=B-A.Pos;
 						const double Ahead=D|A.Forward;
-						if (Ahead<=0 || Ahead>2600 || FMath::Abs(D.Z)>200 ||
+						if (Ahead<=0 || Ahead>FMath::Max(2600.f,A.Speed*A.Speed/1300.f+1200.f) || FMath::Abs(D.Z)>200 ||
 							FMath::Abs(D.X*A.Forward.Y-D.Y*A.Forward.X)>(Walk?75:160)) return false;
 						const float Gap=Ahead-Radius-(Walk?75.f:A.Model==3?620.f:380.f);
 						const float Limit=MRCity::ApproachSpeed(Gap,A.Desired);
@@ -655,6 +667,12 @@ struct FMRCityPool
 				const MRCity::FRoad SegmentRoad{E.Flags};
 				float Offset=(SegmentRoad.Offset(Walk)+A.Dodge)*A.Side;
 				if (!Walk && !Lane(G,A.Code,A.Model==3,Offset)) break;
+				if (!Walk && SegmentRoad.Motorway())
+				{
+					// Keep to one lane, and drift across when the number of lanes changes.
+					Offset=SegmentRoad.MotorwayLane(A.Lane);
+					if (!Fresh) Offset=FMath::FInterpConstantTo(A.Lateral,Offset,Elapsed,220.f);
+				}
 				A.Lateral=Offset;
 				FVector2D XY=P+Dir*A.Along+FVector2D(Dir.Y,-Dir.X)*Offset;
 				FVector Heading(Dir,0);
@@ -673,15 +691,26 @@ struct FMRCityPool
 				if (Dist>18500 || (Fresh && Dist<3800)) break;
 				float Ground=0;
 				if (!World->GetGroundHeight(XY.X,XY.Y,Ground)) break;
-				if (SegmentRoad.Bridge())
 				{
+					// The same rules as the road itself (Ribbon and Bed in MRGeoWorld.cpp).
 					const float* Z0=G.DeckZ.Find(E.First+A.Segment);
 					const float* Z1=G.DeckZ.Find(E.First+Next);
+					const FVector2D Mid=P+Dir*A.Along;
+					float Centre=Ground;
+					World->GetGroundHeight(Mid.X,Mid.Y,Centre);
+					if (!Walk && !SegmentRoad.Sunk() && (SegmentRoad.Kind()<=3 || SegmentRoad.Motorway())) Ground=FMath::Max(Ground,Centre-float(FVector2D::Distance(XY,Mid))*(SegmentRoad.Motorway()?.05f:.12f));
 					if (Z0 && Z1)
 					{
-						const float Deck=FMath::Lerp(*Z0,*Z1,A.Along/Len);
-						Ground=FMath::Lerp(Ground,Deck,FMath::Clamp((Deck-Ground-250.f)/200.f,0.f,1.f));
+						float Deck=FMath::Lerp(*Z0,*Z1,A.Along/Len);
+						if (!SegmentRoad.Sunk()) Deck=FMath::Max(Deck,Centre);
+						Ground=MRDeckSurface(Deck,Centre,Ground);
 					}
+				}
+				if (!Walk && (SegmentRoad.Kind()<=3 || SegmentRoad.Motorway()) && Dist<12000)
+				{
+					// Where roads meet or lie on a slope the surface is no plain matter: drive on what is there.
+					FHitResult Top;
+					if (World->GetWorld()->LineTraceSingleByObjectType(Top,FVector(XY,Ground+210),FVector(XY,Ground-210),FCollisionObjectQueryParams(ECC_WorldStatic)) && Top.ImpactNormal.Z>.85) Ground=float(Top.ImpactPoint.Z)-12;
 				}
 				A.Far=Dist>(A.Far?8500.:10000.);
 				A.Pos=FVector(XY,Ground+5);
@@ -706,6 +735,21 @@ AMRGeoWorld::FCityStats AMRGeoWorld::GetCityStats() const
 {
 	return City?City->Stats:FCityStats{};
 }
+
+#if WITH_EDITOR
+TArray<AMRGeoWorld::FCityCar> AMRGeoWorld::GetCityCars() const
+{
+	TArray<FCityCar> Out;
+	const auto Graph=FMRRouteGraph::Get();
+	if (City && Graph) for (const auto& A:City->Cars)
+	{
+		if (A.Code<0) continue;
+		const auto& E=Graph->Edges[A.Code/2];
+		Out.Add({A.Pos,A.Forward,A.Speed,E.Motorway() && MRCity::FRoad{E.Flags}.Width()>=1000,A.Model==3,(E.Flags&1) && !(A.Code&1),A.Lane});
+	}
+	return Out;
+}
+#endif
 
 int32 AMRGeoWorld::VisibleTramSections() const
 {

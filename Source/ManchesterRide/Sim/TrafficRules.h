@@ -12,11 +12,15 @@ struct FRoad
 	unsigned Kind() const { return (Flags>>8)&255; }
 	bool Roundabout() const { return (Flags&2)!=0; }
 	bool Bridge() const { return (Flags&4)!=0; }
+	bool Sunk() const { return (Flags>>31)!=0; }      // underpass or tunnel
+	bool Motorway() const { return Kind()==8; }
+	// Order at a merge: roundabouts, motorway carriageways, slip roads and main roads, then the rest.
+	int Rank() const { return Roundabout()?0:Motorway()?(Lanes()>1?1:2):2+int(Kind()); }
 	unsigned Lanes() const { return (Flags>>3)&31; }
 	float Width() const
 	{
 		const unsigned dm=(Flags>>16)&255;
-		return dm?10.f*dm:Kind()==0?800.f:Kind()==1?650.f:550.f;
+		return dm?10.f*dm:Motorway()?1100.f:Kind()==0?800.f:Kind()==1?650.f:550.f;
 	}
 	float Offset(bool pedestrian) const
 	{
@@ -24,9 +28,17 @@ struct FRoad
 		if (Flags&1) return Lanes()>1?std::min(280.f,Width()*.5f*(1.f-1.f/Lanes())):0.f;
 		return std::clamp(Width()*.25f,100.f,220.f);
 	}
+	// Lane 0 is the slow lane, on the left. The map line is the middle of the carriageway, with the
+	// hard shoulder and the strip along the barrier left over at its sides.
+	float MotorwayLane(int lane) const
+	{
+		const int lanes=std::clamp(int(Lanes()),1,4);
+		return std::min(365.f,Width()/lanes)*((lanes-1)*.5f-std::min(lane,lanes-1));
+	}
 	float Cruise(bool bus) const
 	{
 		const auto mph=(Flags>>24)&127;
+		if (Motorway()) return std::min(mph?mph*44.704f:3129.f,Lanes()>1?(bus?2350.f:2700.f):1500.f);
 		const float limit=mph?mph*44.704f:1350.f;
 		const float desired=Roundabout()?510.f:Kind()==0?1110.f:Kind()==1?880.f:650.f;
 		return std::min({desired,limit,bus?720.f:1200.f});

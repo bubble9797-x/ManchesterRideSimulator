@@ -74,6 +74,7 @@ func (r *R) U64() uint64 {
 	return v
 }
 func (r *R) F32() float32 { return math.Float32frombits(r.U32()) }
+func (r *R) F64() float64 { return math.Float64frombits(r.U64()) }
 func (r *R) Raw(n int) []byte {
 	if !r.need(n) {
 		return nil

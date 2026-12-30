@@ -16,6 +16,7 @@
 #include "Vehicles/MRRiderBuilder.h"
 #include "ProceduralMeshComponent.h"
 #include "Components/TextRenderComponent.h"
+#include "Sim/Tuning.h"
 #include "Vehicles/MRPhone.h"
 #include "Sim/VehicleCatalog.h"
 #include "Sim/DriveBy.h"
@@ -44,7 +45,6 @@ namespace
 	constexpr int32 MaxSubsteps = 10;
 	constexpr float TraceStartPadM = 0.5f;   // traces start this far above the mount to catch penetration
 	constexpr float BoxClearanceCm = 28.f;   // box bottom height above the contact line
-	constexpr float CrashRespawnDelay = 4.5f;
 
 	MRSim::ESurface SurfaceFromPhysical(EPhysicalSurface S)
 	{
@@ -140,6 +140,7 @@ void AMRRideVehicle::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLi
 {
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
 	DOREPLIFETIME(AMRRideVehicle, VehicleId);
+	DOREPLIFETIME(AMRRideVehicle, TuneCode);
 	DOREPLIFETIME(AMRRideVehicle, PaintColor);
 	DOREPLIFETIME(AMRRideVehicle, JacketColor);
 	DOREPLIFETIME(AMRRideVehicle, HelmetColor);
@@ -159,6 +160,17 @@ void AMRRideVehicle::InitVehicle(FName InVehicleId, FLinearColor InPaint, FLinea
 		ApplyVehicleConfig();
 	}
 }
+
+void AMRRideVehicle::SetTune(int32 Code)
+{
+	Code = int32(MRSim::FTune::FromCode(uint32(Code)).Code());
+	if (Code == TuneCode) return;
+	TuneCode = Code;
+	if (HasActorBegunPlay()) ApplyVehicleConfig();
+	if (!HasAuthority() && IsLocallyControlled()) ServerSetTune(Code);
+}
+
+void AMRRideVehicle::ServerSetTune_Implementation(int32 Code) { SetTune(Code); }
 
 void AMRRideVehicle::SetRiderLook(const FMRRiderLook& InLook)
 {
@@ -195,13 +207,17 @@ void AMRRideVehicle::ApplyVehicleConfig()
 		UE_LOG(LogManchesterRide, Warning, TEXT("Unknown vehicle id '%s', using default"), *VehicleId.ToString());
 		Found = UMRVehicleLibrary::FindParams(UMRVehicleLibrary::GetDefaultVehicleId());
 	}
-	const bool bVehicleChanged = !bConfigApplied || AppliedVehicleId != VehicleId;
+	const bool bVehicleChanged = !bConfigApplied || AppliedVehicleId != VehicleId || AppliedTune != TuneCode;
 	if (bVehicleChanged)
 	{
+		ClearParkedBike();
+		bOnFoot = false;
+		FootJump = {};
 		AppliedVehicleId = VehicleId;
+		AppliedTune = TuneCode;
 		PendingImpact={};
 		LocalRide={};
-		Params = *Found;
+		Params = MRSim::ApplyTune(*Found, MRSim::FTune::FromCode(uint32(TuneCode)));
 		MRSim::FRideSimulator::InitState(Params, Sim);
 		Tricks.Reset();
 		if (bReplayPlaying) ToggleReplay();
@@ -239,6 +255,7 @@ void AMRRideVehicle::ApplyVehicleConfig()
 	{
 		AppliedLookCode = RiderLook.Encode(); // character editor change: rebuild the rider, keep the ride state
 		BuildVisuals();
+		if (bOnFoot) ShowBike(false);
 	}
 	UpdateMaterials();
 	bConfigApplied = true;
@@ -278,7 +295,9 @@ UStaticMeshComponent* AMRRideVehicle::AddPart(USceneComponent* Parent, UStaticMe
 void AMRRideVehicle::ClearVisuals()
 {
 	ImpactDots.Reset();
-	PulseCore = PulseShell = PulseTrail = nullptr;
+	PulseTrail = nullptr;
+	if (Blaster) Blaster->DestroyComponent();
+	Blaster = nullptr;
 	ClearCrashRig();
 	CrashMarks.Reset();
 	MarkedParts.Reset();
@@ -326,6 +345,51 @@ void AMRRideVehicle::ClearVisuals()
 	FrontWheel = RearWheel = SteerPivot = FrontLowers = SwingPivotComp = nullptr;
 }
 
+UMaterialInstanceDynamic* AMRRideVehicle::MakeBikeMaterial(UObject* Outer, UMaterialInterface* Base, EMRVisMat Which, const FLinearColor& Frame, const FLinearColor& Rim, const FLinearColor& Plastic, FName Id)
+{
+	UMaterialInstanceDynamic* MID = UMaterialInstanceDynamic::Create(Base, Outer);
+	// Kind: micro detail in M_MRSurface (1 paint, 2 brushed alloy, 3 rubber, 4 textured plastic, 5 seat cover).
+	FLinearColor Col; float Metal = 0.f, Rough = 0.5f, Emit = 0.f, Kind = 0.f, Coat = 0.f;
+	switch (Which)
+	{
+	case EMRVisMat::Paint:  Col = Frame; Metal = 0.35f; Rough = 0.4f; Kind = 1.f; Coat = 1.f; break; // metallic base under lacquer
+	case EMRVisMat::Alloy:  Col = Rim; Metal = 1.f; Rough = 0.32f; Kind = 2.f; break;
+	case EMRVisMat::Black:  Col = Plastic; Metal = 0.1f; Rough = 0.45f; Kind = 4.f; Coat = 0.3f; break;
+	case EMRVisMat::Rubber: Col = FLinearColor(0.025f, 0.024f, 0.023f); Rough = 0.85f; Kind = 3.f; break;
+	case EMRVisMat::Chrome: Col = FLinearColor(0.9f, 0.9f, 0.92f); Metal = 1.f; Rough = 0.08f; Kind = 2.f; break;
+	case EMRVisMat::Gold:   Col = FLinearColor(0.85f, 0.58f, 0.22f); Metal = 1.f; Rough = 0.22f; Kind = 2.f; break;
+	case EMRVisMat::Seat:   Col = FLinearColor(0.035f, 0.035f, 0.04f); Rough = 0.6f; Kind = 5.f; break;
+	case EMRVisMat::RedLens: Col = FLinearColor(0.9f, 0.03f, 0.02f); Rough = 0.15f; Emit = 2.5f; break;
+	case EMRVisMat::Amber:  Col = FLinearColor(1.f, 0.42f, 0.02f); Rough = 0.15f; Emit = 0.3f; break;
+	case EMRVisMat::Plate:  Col = FLinearColor(0.85f, 0.65f, 0.02f); Rough = 0.35f; break;
+	default:                Col = FLinearColor(1.f, 0.96f, 0.88f); Rough = 0.1f; Emit = 4.f; break; // Lens
+	}
+	MID->SetVectorParameterValue(TEXT("Color"), Col);
+	MID->SetScalarParameterValue(TEXT("Metallic"), Metal);
+	MID->SetScalarParameterValue(TEXT("Roughness"), Rough);
+	MID->SetScalarParameterValue(TEXT("Emissive"), Emit);
+	MID->SetScalarParameterValue(TEXT("Kind"), Kind);
+	if (Kind == 1.f)
+	{
+		const auto& List = MRSim::FVehicleCatalog::All();
+		const auto* Entry = MRSim::FVehicleCatalog::Find(TCHAR_TO_UTF8(*Id.ToString()));
+		if (Entry) MID->SetScalarParameterValue(TEXT("Livery"), float(1 + (Entry - List.data())));
+	}
+	MID->SetScalarParameterValue(TEXT("ClearCoat"), Coat);
+	return MID;
+}
+
+void AMRRideVehicle::PlaceAt(const FTransform& Foot)
+{
+	const FRotator Facing(0.f, Foot.Rotator().Yaw, 0.f);
+	const FVector Loc = Foot.GetLocation() + Facing.Vector() * ContactToCenterFwdCm + FVector(0, 0, ContactToCenterUpCm + 4.f);
+	SafeLocation = Loc;
+	SafeYaw = Facing.Yaw;
+	CrashRespawnTimer = 0.f;
+	if (!HasAuthority()) ServerTeleportTo(Loc, Facing.Yaw);
+	DoRespawn(Loc, Facing.Yaw);
+}
+
 void AMRRideVehicle::AddVehicleMesh(USceneComponent* Parent, const FMRPartMesh& Part)
 {
 	if (!Parent || Part.NumTris() == 0) return;
@@ -347,35 +411,12 @@ void AMRRideVehicle::AddVehicleMesh(USceneComponent* Parent, const FMRPartMesh& 
 			Panel.Ranges=S.Panels;
 		}
 		PMC->CreateMeshSection_LinearColor(Section, S.V, S.T, S.N, TArray<FVector2D>(), TArray<FLinearColor>(), TArray<FProcMeshTangent>(), false);
-		UMaterialInstanceDynamic* MID = UMaterialInstanceDynamic::Create(SurfaceMaterial ? SurfaceMaterial.Get() : BaseMaterial.Get(), this);
-		// Kind: micro detail in M_MRSurface (1 paint, 2 brushed alloy, 3 rubber, 4 textured plastic, 5 seat cover).
-		FLinearColor Col; float Metal = 0.f, Rough = 0.5f, Emit = 0.f, Kind = 0.f, Coat = 0.f;
-		switch (static_cast<EMRVisMat>(m))
-		{
-		case EMRVisMat::Paint:  Col = BikeFrameColor; Metal = 0.35f; Rough = 0.4f; Kind = 1.f; Coat = 1.f; PaintMaterials.Add(MID); FrameMaterials.Add(MID); break; // metallic base under lacquer
-		case EMRVisMat::Alloy:  Col = BikeRimColor; Metal = 1.f; Rough = 0.32f; Kind = 2.f; RimMaterials.Add(MID); break;
-		case EMRVisMat::Black:  Col = BikePlasticColor; Metal = 0.1f; Rough = 0.45f; Kind = 4.f; Coat = 0.3f; PlasticMaterials.Add(MID); break;
-		case EMRVisMat::Rubber: Col = FLinearColor(0.025f, 0.024f, 0.023f); Metal = 0.f; Rough = 0.85f; Kind = 3.f; break;
-		case EMRVisMat::Chrome: Col = FLinearColor(0.9f, 0.9f, 0.92f); Metal = 1.f; Rough = 0.08f; Kind = 2.f; break;
-		case EMRVisMat::Gold:   Col = FLinearColor(0.85f, 0.58f, 0.22f); Metal = 1.f; Rough = 0.22f; Kind = 2.f; break;
-		case EMRVisMat::Seat:   Col = FLinearColor(0.035f, 0.035f, 0.04f); Metal = 0.f; Rough = 0.6f; Kind = 5.f; break;
-		case EMRVisMat::RedLens: Col = FLinearColor(0.9f, 0.03f, 0.02f); Metal = 0.f; Rough = 0.15f; Emit = 2.5f; break;
-		case EMRVisMat::Amber:  Col = FLinearColor(1.f, 0.42f, 0.02f); Metal = 0.f; Rough = 0.15f; Emit = 0.3f; break;
-		case EMRVisMat::Plate:  Col = FLinearColor(0.85f, 0.65f, 0.02f); Metal = 0.f; Rough = 0.35f; break;
-		default:                Col = FLinearColor(1.f, 0.96f, 0.88f); Metal = 0.f; Rough = 0.1f; Emit = 4.f; LensMaterials.Add(MID); break; // Lens
-		}
-		MID->SetVectorParameterValue(TEXT("Color"), Col);
-		MID->SetScalarParameterValue(TEXT("Metallic"), Metal);
-		MID->SetScalarParameterValue(TEXT("Roughness"), Rough);
-		MID->SetScalarParameterValue(TEXT("Emissive"), Emit);
-		MID->SetScalarParameterValue(TEXT("Kind"), Kind);
-		if (Kind == 1.f)
-		{
-			const auto& List = MRSim::FVehicleCatalog::All();
-			const auto* Entry = MRSim::FVehicleCatalog::Find(TCHAR_TO_UTF8(*VehicleId.ToString()));
-			if (Entry) MID->SetScalarParameterValue(TEXT("Livery"), float(1 + (Entry - List.data())));
-		}
-		MID->SetScalarParameterValue(TEXT("ClearCoat"), Coat);
+		const EMRVisMat Kind = static_cast<EMRVisMat>(m);
+		UMaterialInstanceDynamic* MID = MakeBikeMaterial(this, SurfaceMaterial ? SurfaceMaterial.Get() : BaseMaterial.Get(), Kind, BikeFrameColor, BikeRimColor, BikePlasticColor, VehicleId);
+		if (Kind == EMRVisMat::Paint) { PaintMaterials.Add(MID); FrameMaterials.Add(MID); }
+		else if (Kind == EMRVisMat::Alloy) RimMaterials.Add(MID);
+		else if (Kind == EMRVisMat::Black) PlasticMaterials.Add(MID);
+		else if (Kind == EMRVisMat::Lens || Kind == EMRVisMat::Count) LensMaterials.Add(MID);
 		PMC->SetMaterial(Section, MID);
 		++Section;
 	}
@@ -513,7 +554,7 @@ void AMRRideVehicle::BuildVisuals()
 	{
 		const float Span = Params.Wheelbase * 100.f;
 		const FVector Tip(-0.38f * Span, 0, 0.82f * Span);
-		Beam(BodyPivot, FVector(0,0,Vis.Seat.Z), Tip, 4.f, PaintColor, 0);
+		if (!Vis.bGuard) Beam(BodyPivot, FVector(0,0,Vis.Seat.Z), Tip, 4.f, PaintColor, 0);
 		const auto* Game = GetGameInstance<UMRGameInstance>();
 		const int32 Pattern = Game && Game->GetProfile() && !IsRemoteProxy() ? Game->GetProfile()->GuardPattern : 0;
 		if (Pattern)
@@ -521,9 +562,9 @@ void AMRRideVehicle::BuildVisuals()
 			const FVector Start(0,0,Vis.Seat.Z);
 			for (int32 Band=1; Band<=4; ++Band)
 			{
-				const FVector Mid = Start + (Tip-Start)*(Band*0.2);
+				const FVector Mid = Vis.bGuard ? Vis.GuardAt(0.35f + 0.14f*Band) + FVector(0,0,0.5) : Start + (Tip-Start)*(Band*0.2);
 				const FVector Offset = FVector(0,4,0) + (Tip-Start)*(Pattern==2 ? 0.055 : 0.);
-				Beam(BodyPivot, Mid-Offset, Mid+Offset, 4.6f, HelmetColor, 2);
+				Beam(BodyPivot, Mid-Offset, Mid+Offset, Vis.bGuard ? 1.6f : 4.6f, HelmetColor, 2);
 			}
 		}
 		AddPart(BodyPivot, CubeMesh, Tip, FRotator::ZeroRotator, FVector(4,12,2), FLinearColor::Gray, -1);
@@ -796,8 +837,8 @@ int32 AMRRideVehicle::RadioAdvances() const { return Radio?Radio->Advances():0; 
 void AMRRideVehicle::ClearPulse()
 {
 	PulseHold=PulseBlend=PulseFlash=0;
-	for (auto* Part : {PulseCore.Get(), PulseShell.Get(), PulseTrail.Get()})
-		if (Part) Part->SetVisibility(false);
+	if (Blaster) Blaster->SetVisibility(false);
+	if (PulseTrail) PulseTrail->SetVisibility(false);
 }
 
 void AMRRideVehicle::FocusPulse(FRotator View, bool bLaunch)
@@ -844,10 +885,9 @@ void AMRRideVehicle::UpdateRiderPose(float DeltaSeconds)
 	PulseHold = FMath::Max(0.f, PulseHold - Dt);
 	PulseFlash = FMath::Max(0.f, PulseFlash - Dt * 6.f);
 	PulseBlend = FMath::FInterpConstantTo(PulseBlend, PulseHold > 0.f ? 1.f : 0.f, Dt, 5.f);
-	if (PulseCore && PulseBlend <= 0.f)
+	if (PulseTrail && PulseBlend <= 0.f)
 	{
-		PulseCore->SetVisibility(false);
-		PulseShell->SetVisibility(false);
+		if (Blaster) Blaster->SetVisibility(false);
 		PulseTrail->SetVisibility(false);
 	}
 	const bool bAir = bLocal ? Sim.bAirborne : (NetFlags & EMRNetFlags::Airborne) != 0;
@@ -925,7 +965,7 @@ void AMRRideVehicle::UpdateRiderPose(float DeltaSeconds)
 	// ---- Crash: the rider is thrown off and tumbles (world-space ragdoll) ----
 	static bool bCrashTestDone = false;
 	const bool bForceCrash = bCrashTest && !bCrashTestDone && GetWorld()->GetTimeSeconds() > CrashTestAt;
-	if (!LocalRide.NoFall && (bCrashedNow || bForceCrash) && !bRagdoll && BodyPivot)
+	if ((!LocalRide.NoFall || bBlown) && (bCrashedNow || bForceCrash) && !bRagdoll && BodyPivot)
 	{
 		const FTransform BodyXf = BodyPivot->GetComponentTransform();
 		FMRRiderPose W;
@@ -941,6 +981,7 @@ void AMRRideVehicle::UpdateRiderPose(float DeltaSeconds)
 		const FVector Spin = Lat * FMath::Min(6.f, 0.35f * Sp) + Fwd * (FMath::FRand() - 0.5f) * 1.5f;
 		Ragdoll.Init(W, RiderDims, Vel, Spin);
 		BeginCrashRig(W, Vel, Spin);
+		if (bBlown) BlowRiderApart(GetActorLocation() - FVector(0, 0, 60));
 		bRagdoll = true;
 		bCrashTestDone = bCrashTestDone || bForceCrash;
 	}
@@ -1110,11 +1151,14 @@ void AMRRideVehicle::UpdateRiderPose(float DeltaSeconds)
 		const FTransform BodyRel = BodyPivot->GetRelativeTransform();
 		const float Sore = bLocal ? LocalRide.Hurt[3] * FMath::Clamp(LocalRide.Fx, 0.f, 1.f) : 0.f;
 		const float Going = FMath::Clamp(WalkPace / 1.2f, 0.f, 1.f), Dip = FMath::Max(0.f, FMath::Sin(WalkPhase)) * Sore * Going; // weight on the sore leg
+		const auto Gait = MRSim::FootGait(WalkPace);
+		const float Air = FootJump.Air ? 1.f : 0.f;
+		const float Crouch = 0.13f * FMath::Sin(PI * FootJump.Landed) * (1.f - Air); // knees take the landing
 		const float LegLength = RiderDims.Thigh + RiderDims.Shin + RiderDims.AnkleH;
-		Hip = BodyRel.InverseTransformPosition(FVector(RigSeat.X, 0.f, LegLength * (0.975f - 0.025f * Going * FMath::Abs(FMath::Cos(WalkPhase)) - 0.04f * Dip)));
-		Head = Hip + FVector(3.f + 2.f * Going, 0.f, RiderDims.Torso + RiderDims.Neck + 12.f);
-		T.TorsoBias = 0.05f * Going;
-		T.BodyRoll = -0.12f * Dip;
+		Hip = BodyRel.InverseTransformPosition(FVector(RigSeat.X, 0.f, LegLength * (0.975f - 0.05f * Gait.Run - Gait.Bounce * Going * FMath::Abs(FMath::Cos(WalkPhase)) - 0.04f * Dip - Crouch)));
+		Head = Hip + FVector(3.f + 2.f * Going + 10.f * Gait.Run, 0.f, RiderDims.Torso + RiderDims.Neck + 12.f);
+		T.TorsoBias = Gait.Lean * Going + 0.6f * Crouch;
+		T.BodyRoll = -0.12f * Dip + 0.04f * Gait.Run * FMath::Sin(WalkPhase);
 		T.HeadPitch = T.HeadRoll = T.HeadYaw = 0.f;
 		T.KneeOut = 0.04f;
 		for (int32 s = 0; s < 2; ++s)
@@ -1122,12 +1166,19 @@ void AMRRideVehicle::UpdateRiderPose(float DeltaSeconds)
 			const float Side = s == 0 ? -1.f : 1.f;
 			const auto Step = MRSim::WalkStep(WalkPhase + (s ? PI : 0.f), WalkPace, s == 0 ? Sore : 0.f);
 			T.KneeOutExtra[s] = 0.f;
-			T.FootBall[s] = BodyRel.InverseTransformPosition(FVector(RigSeat.X + RiderDims.FootBall * 0.6f + 0.2f * Hgt * Step.Ahead, Side * (RiderDims.HipHalf + 1.f), 1.f + 0.075f * Hgt * Step.Lift));
-			T.FootPitch[s] = 0.35f * Step.Lift;
-			T.Grip[s] = Hip + FVector(3.f - 0.12f * Hgt * Step.Ahead, Side * (RiderDims.ShoulderHalf + 5.f), RiderDims.Torso - (RiderDims.UpperArm + RiderDims.Forearm + RiderDims.Hand) * 0.96f + 5.f * FMath::Abs(Step.Ahead)); // opposite the leg
+			// In the air: one knee up in front, the other leg trailing.
+			const float Ahead = FMath::Lerp(Gait.Reach * Step.Ahead, s == 0 ? 0.15f : -0.12f, Air);
+			const float Lift = FMath::Lerp(Gait.Lift * Step.Lift, s == 0 ? 0.17f : 0.09f, Air);
+			T.FootBall[s] = BodyRel.InverseTransformPosition(FVector(RigSeat.X + RiderDims.FootBall * 0.6f + Hgt * Ahead, Side * (RiderDims.HipHalf + 1.f), 1.f + Hgt * Lift));
+			T.FootPitch[s] = FMath::Lerp((0.35f + 0.45f * Gait.Run) * Step.Lift, 0.5f, Air);
+			// Opposite the leg. Walking: a loose swing. Running: elbows bent and pumping. Jumping: out for balance.
+			const float Swing = -Step.Ahead;
+			const FVector Loose(3.f + Gait.Swing * Hgt * Swing, Side * (RiderDims.ShoulderHalf + 5.f), RiderDims.Torso - (RiderDims.UpperArm + RiderDims.Forearm + RiderDims.Hand) * 0.96f + 5.f * FMath::Abs(Step.Ahead));
+			const FVector Pump(16.f + 0.14f * Hgt * Swing, Side * (RiderDims.ShoulderHalf - 2.f), RiderDims.Torso * 0.52f + 0.09f * Hgt * Swing);
+			const FVector Balance(14.f, Side * (RiderDims.ShoulderHalf + 30.f), RiderDims.Torso * 0.8f);
+			T.Grip[s] = Hip + FMath::Lerp(FMath::Lerp(Loose, Pump, Gait.Elbow), Balance, Air);
 		}
-	}
-	// Layer the gesture onto the normal steering, lean and pedal pose. Head leads hand.
+	}	// Layer the gesture onto the normal steering, lean and pedal pose. Head leads hand.
 	const float Raise = FMath::SmoothStep(0.f, 1.f, PulseBlend);
 	if (Raise > 0.f)
 	{
@@ -1205,21 +1256,19 @@ void AMRRideVehicle::UpdateRiderPose(float DeltaSeconds)
 	LastRiderPose = Pose;
 	if (Raise > 0.f)
 	{
-		if (!PulseCore)
+		if (!PulseTrail)
 		{
-			PulseShell = AddPart(BodyPivot, SphereMesh, {}, {}, FVector(1), FLinearColor(0.04f,0.06f,0.18f), -1);
-			PulseCore = AddPart(BodyPivot, SphereMesh, {}, {}, FVector(1), FLinearColor(0.01f,3.f,4.f), -1);
 			PulseTrail = AddPart(BodyPivot, SphereMesh, {}, {}, FVector(1), FLinearColor(0.2f,4.f,5.f), -1);
 			PulseTrail->SetCastShadow(false);
 		}
 		const FVector Hand = BodyPivot->GetComponentTransform().TransformPosition(Pose.Joint[int32(EMRRiderJoint::HandR)]);
 		const FVector Dir = PulseFollow.Vector();
-		PulseCore->SetVisibility(true);
-		PulseShell->SetVisibility(true);
-		PulseShell->SetWorldLocationAndRotation(Hand + Dir * 5.f, PulseFollow);
-		PulseShell->SetWorldScale3D(FVector(.24,.145,.145)*Raise);
-		PulseCore->SetWorldLocationAndRotation(Hand + Dir * 14.f, PulseFollow);
-		PulseCore->SetWorldScale3D(FVector(.14,.115,.115)*Raise*(1.f+PulseFlash));
+		BuildBlaster();
+		Blaster->SetVisibility(true);
+		const FRotator Kick = PulseFollow + FRotator(PulseFlash * 5.f, 0.f, 0.f);
+		Blaster->SetWorldLocationAndRotation(Hand + Kick.RotateVector(FVector(0, 0, 3.f)), Kick);
+		Blaster->SetWorldScale3D(FVector(FMath::Max(.02f, Raise)));
+		BlasterMuzzle = Hand + Dir * BlasterLength + FVector(0, 0, 8);
 		PulseTrail->SetVisibility(PulseFlash > 0.f);
 		if (PulseFlash > 0.f)
 		{
@@ -1240,14 +1289,10 @@ void AMRRideVehicle::UpdateRiderPose(float DeltaSeconds)
 
 void AMRRideVehicle::UpdateRagdoll(float DeltaSeconds)
 {
-	if (CrashBodies.Num())
+	if (Rig.IsActive())
 	{
-		const float Previous = Ragdoll.Time;
 		Ragdoll.Time += DeltaSeconds;
-		if (Previous < .32f && Ragdoll.Time >= .32f)
-			for (UPhysicsConstraintComponent* Joint : CrashJoints) Joint->SetAngularDriveParams(0.f, 6.f, 200.f);
-		for (int32 I=0; I<CrashBodies.Num(); ++I)
-			RiderSegs[I]->SetWorldTransform(SegmentOffsets[I] * CrashBodies[I]->GetComponentTransform());
+		Rig.Tick(DeltaSeconds, RiderSegs);
 		USceneComponent* Head = RiderSegs[int32(EMRRiderSeg::Head)];
 		Head->SetVisibility(true, true);
 		FirstPersonCamera->SetWorldLocation(Head->GetComponentTransform().TransformPosition(CrashEye));
@@ -1395,8 +1440,11 @@ void AMRRideVehicle::Tick(float DeltaSeconds)
 			HandleWallHit(Wall);
 		}
 #endif
-		SimulateLocal(DeltaSeconds);
-		KeepAboveGround();
+		if (!bGhost)
+		{
+			SimulateLocal(DeltaSeconds);
+			KeepAboveGround();
+		}
 		// Capture at a fixed rate independent of render FPS. Never shift the entire history.
 		const FReplayFrame Current{GetActorTransform(), DisplayPitch, DisplayLean};
 		if (!bReplayHasPrevious)
@@ -1477,14 +1525,15 @@ void AMRRideVehicle::ToggleReplay()
 // Local simulation
 // ---------------------------------------------------------------------------
 
-/** One step on foot: turn, walk, slide along walls, climb kerbs and follow the ground. */
-void AMRRideVehicle::WalkMove(float Dt, float Forward, float Turn)
+/** One step on foot: turn, walk or run, jump, slide along walls, climb kerbs and follow the ground. */
+void AMRRideVehicle::WalkMove(float Dt, float Forward, float Turn, bool bSprint, bool bJump)
 {
 	if (Dt <= 0.f) return;
 	const FVector From = GetActorLocation();
 	const float Yaw = GetActorRotation().Yaw + Turn * 140.f * Dt;
 	SetActorRotation(FRotator(0.f, Yaw, 0.f));
-	const FVector Step = FRotator(0.f, Yaw, 0.f).Vector() * FMath::Clamp(Forward, -0.5f, 1.f) * 240.f * LocalRide.Walk * Dt;
+	const float Pace = MRSim::FootSpeed(bSprint && Forward > 0.2f, LocalRide.Winded) * 100.f * LocalRide.Walk;
+	const FVector Step = FRotator(0.f, Yaw, 0.f).Vector() * FMath::Clamp(Forward, -0.5f, 1.f) * Pace * Dt;
 	FHitResult Hit;
 	if (!Step.IsNearlyZero()) AddActorWorldOffset(Step, true, &Hit);
 	if (Hit.bStartPenetrating) AddActorWorldOffset(FVector(Hit.Normal.X, Hit.Normal.Y, 0.f) * (Hit.PenetrationDepth + 1.f));
@@ -1492,18 +1541,107 @@ void AMRRideVehicle::WalkMove(float Dt, float Forward, float Turn)
 
 	FVector Here = GetActorLocation();
 	const float Feet = From.Z - ContactToCenterUpCm;
+	if (bJump && !bJumpHeld && !FootJump.Air)
+	{
+		FootFloor = Feet;
+		FootJump.Start(LocalRide.Jump);
+	}
+	bJumpHeld = bJump;
 	FHitResult Below;
 	FCollisionQueryParams Query(SCENE_QUERY_STAT(MRWalk), false, this);
-	if (GetWorld()->LineTraceSingleByChannel(Below, FVector(Here.X, Here.Y, Feet + 60.f), FVector(Here.X, Here.Y, Feet - 5000.f), ECC_Visibility, Query))
+	const bool bGround = GetWorld()->LineTraceSingleByChannel(Below, FVector(Here.X, Here.Y, Feet + 60.f), FVector(Here.X, Here.Y, Feet - 5000.f), ECC_Visibility, Query);
+	if (FootJump.Air)
 	{
+		if (bGround && Below.ImpactPoint.Z > Feet + 45.f) { Here.X = From.X; Here.Y = From.Y; } // jumped at a wall top
+		const float Ground = bGround ? (Below.ImpactPoint.Z - FootFloor) / 100.f : -200.f;
+		FootJump.Tick(Dt, FMath::Max(LocalRide.GravityScale, 0.1f), Ground);
+		Here.Z = FootFloor + FootJump.Height * 100.f + ContactToCenterUpCm;
+		// Stop at a ceiling or bridge deck.
+		FHitResult Above;
+		if (FootJump.Speed > 0.f && GetWorld()->LineTraceSingleByChannel(Above, From, FVector(Here.X, Here.Y, Here.Z + RiderDims.Height - ContactToCenterUpCm), ECC_Visibility, Query))
+		{
+			FootJump.Speed = 0.f;
+			Here.Z = From.Z;
+			FootJump.Height = (Feet - FootFloor) / 100.f;
+		}
+		SetActorLocation(Here);
+	}
+	else if (bGround)
+	{
+		FootJump.Tick(Dt, 1.f, 0.f);
 		if (Below.ImpactPoint.Z > Feet + 45.f) Here = From; // too high to step onto
 		else Here.Z = FMath::Max(Below.ImpactPoint.Z, Feet - 500.f * Dt) + ContactToCenterUpCm;
 		SetActorLocation(Here);
 	}
 	WalkPace = FMath::FInterpTo(WalkPace, FVector::Dist2D(From, Here) / 100.f / Dt, Dt, 9.f);
-	WalkPhase = FMath::Fmod(WalkPhase + (Forward < 0.f ? -1.f : 1.f) * WalkPace * Dt * 2.f * PI / 1.5f, 2.f * PI); // 1.5 m for a left and a right step
+	if (!FootJump.Air) WalkPhase = FMath::Fmod(WalkPhase + (Forward < 0.f ? -1.f : 1.f) * WalkPace * Dt * 2.f * PI / MRSim::FootGait(WalkPace).Stride, 2.f * PI);
 }
 
+/** Leaves a still copy of the bike, on its stand, where the rider got off. */
+void AMRRideVehicle::ParkBike()
+{
+	ClearParkedBike();
+	ParkedAt = GetActorTransform();
+	auto Keep = [this](USceneComponent* New, const USceneComponent* Old)
+	{
+		New->SetUsingAbsoluteLocation(true);
+		New->SetUsingAbsoluteRotation(true);
+		New->SetUsingAbsoluteScale(true);
+		New->SetupAttachment(GetRootComponent());
+		New->RegisterComponent();
+		// Lean it onto a side stand, about the line where the tyres touch the ground.
+		const FVector Foot = ContactFrameOriginWorld();
+		const FQuat Lean(GetActorForwardVector(), FMath::DegreesToRadians(-9.f));
+		FTransform At = Old->GetComponentTransform();
+		At.SetLocation(Foot + Lean.RotateVector(At.GetLocation() - Foot));
+		At.SetRotation(Lean * At.GetRotation());
+		New->SetWorldTransform(At);
+		ParkedParts.Add(New);
+	};
+	TSet<const USceneComponent*> Body;
+	for (USceneComponent* Seg : RiderSegs) if (Seg) Body.Add(Seg);
+	auto Worn = [&](const USceneComponent* C)
+	{
+		for (; C; C = C->GetAttachParent()) if (Body.Contains(C)) return true;
+		return false;
+	};
+	for (UProceduralMeshComponent* C : VehicleMeshes)
+	{
+		if (!C || !C->IsVisible() || Worn(C)) continue;
+		auto* New = NewObject<UProceduralMeshComponent>(this);
+		New->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		Keep(New, C);
+		for (int32 I = 0; I < C->GetNumSections(); ++I)
+			if (const FProcMeshSection* Section = C->GetProcMeshSection(I))
+			{
+				New->SetProcMeshSection(I, *Section);
+				New->SetMaterial(I, C->GetMaterial(I));
+			}
+	}
+	for (UStaticMeshComponent* C : VisualParts)
+	{
+		if (!C || !C->IsVisible() || C->bHiddenInGame || Worn(C)) continue;
+		auto* New = NewObject<UStaticMeshComponent>(this);
+		New->SetStaticMesh(C->GetStaticMesh());
+		New->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		Keep(New, C);
+		for (int32 I = 0; I < C->GetNumMaterials(); ++I) New->SetMaterial(I, C->GetMaterial(I));
+	}
+}
+
+void AMRRideVehicle::ClearParkedBike()
+{
+	for (USceneComponent* C : ParkedParts) if (C) C->DestroyComponent();
+	ParkedParts.Reset();
+}
+
+void AMRRideVehicle::ShowBike(bool bShow)
+{
+	for (UStaticMeshComponent* C : VisualParts) if (C) C->SetVisibility(bShow, true);
+	for (UProceduralMeshComponent* C : VehicleMeshes) if (C) C->SetVisibility(bShow, true);
+	for (USceneComponent* C : { FrontWheel.Get(), RearWheel.Get(), FrontLowers.Get(), SteerPivot.Get(), SwingPivotComp.Get() }) if (C) C->SetVisibility(bShow, true);
+	if (!bShow) for (USceneComponent* C : RiderSegs) if (C) C->SetVisibility(true, true);
+}
 #if WITH_DEV_AUTOMATION_TESTS
 /** Get off, walk for two seconds, turn, and get back on. */
 bool AMRRideVehicle::CheckWalking()
@@ -1521,15 +1659,30 @@ bool AMRRideVehicle::CheckWalking()
 	const float Pace = WalkPace;
 	for (int32 I = 0; I < 10; ++I) WalkMove(0.05f, 0.f, 1.f);
 	const float Turned = FMath::FindDeltaAngleDegrees(Facing.Yaw, GetActorRotation().Yaw);
+	// The bike stays where it was left: too far away it cannot be mounted, beside it it can.
+	SetActorLocation(ParkedAt.GetLocation() + GetActorRightVector() * 600.f, false, nullptr, ETeleportType::TeleportPhysics);
+	const bool bStood = HasParkedBike();
 	ToggleOnFoot();
+	const bool bTooFar = bOnFoot;
+	SetActorLocation(ParkedAt.GetLocation() + GetActorRightVector() * 120.f, false, nullptr, ETeleportType::TeleportPhysics);
+	ToggleOnFoot();
+	const bool bGone = !HasParkedBike();
 	SetActorLocationAndRotation(Start, Facing, false, nullptr, ETeleportType::TeleportPhysics);
 	UE_LOG(LogManchesterRide, Display, TEXT("Walk check: %.0f cm in 2 s, %.2f m/s, feet %.0f cm above the ground, turned %.0f degrees"), Far, Pace, Height, Turned);
-	return Far > 200.f && Far < 520.f && bGround && FMath::Abs(Height) < 60.f && Turned > 40.f && !bOnFoot && Collision->GetUnscaledBoxExtent().Equals(Box);
+	return Far > 200.f && Far < 520.f && bGround && FMath::Abs(Height) < 60.f && Turned > 40.f && bStood && bTooFar && bGone && !bOnFoot && Collision->GetUnscaledBoxExtent().Equals(Box);
 }
 #endif
 
 void AMRRideVehicle::SimulateLocal(float DeltaSeconds)
 {
+	if (bBlown)
+	{
+		// Nothing left to ride: wait for the respawn.
+		Sim.Speed = 0.f;
+		CrashRespawnTimer += DeltaSeconds;
+		if (CrashRespawnTimer > CrashRespawnDelay) RequestRespawn();
+		return;
+	}
 	if (bOnFoot)
 	{
 		// The bike stays parked while the rider uses this pawn for local walking.
@@ -1540,8 +1693,10 @@ void AMRRideVehicle::SimulateLocal(float DeltaSeconds)
 #if WITH_EDITOR
 		static const bool bWalkShot = FParse::Param(FCommandLine::Get(), TEXT("MRShotFoot")); // pictures: keep walking
 		if (bWalkShot) Forward = 0.6f;
+		if (WalkShow) { WalkMove(DeltaSeconds, 1.f, 0.f, WalkShow > 1, WalkShow == 3); Input = {}; }
+		else
 #endif
-		WalkMove(DeltaSeconds, Forward, Input.Steer);
+		WalkMove(DeltaSeconds, Forward, Input.Steer, Input.bStand || Input.bWheelie, Input.bHop);
 		Sim.Speed = 0.f;
 		Sim.Pitch = Sim.Lean = Sim.Steer = 0.f;
 		Sim.bAirborne = Sim.bCrashed = Sim.bFrontGrounded = false;
@@ -1595,39 +1750,51 @@ void AMRRideVehicle::SimulateLocal(float DeltaSeconds)
 	}
 }
 
+FString AMRRideVehicle::FootProblem() const
+{
+	if (Sim.bCrashed || bRagdoll) return TEXT("Wait until you are back on your feet");
+	if (bReplayPlaying) return TEXT("Finish the replay first");
+	if (!bOnFoot && (Sim.bAirborne || FMath::Abs(GetSpeedMps()) > 3.f)) return TEXT("Slow down to get off");
+	if (bOnFoot && FootJump.Air) return TEXT("Land first");
+	if (bOnFoot && HasParkedBike() && FVector::Dist(GetActorLocation(), ParkedAt.GetLocation()) > 350.f)
+		return FString::Printf(TEXT("Your bike is %.0f m away. Respawn brings you back to it"), FVector::Dist2D(GetActorLocation(), ParkedAt.GetLocation()) / 100.f);
+	return FString();
+}
+
 void AMRRideVehicle::ToggleOnFoot()
 {
-	if (!IsLocallyControlled() || Sim.bCrashed || (!bOnFoot && FMath::Abs(GetSpeedMps()) > 1.5f)) return;
-	bOnFoot = !bOnFoot;
-	if (bOnFoot)
+	if (!IsLocallyControlled() || !FootProblem().IsEmpty()) return;
+	if (!bOnFoot)
 	{
 		Sim.Speed = 0.f;
+		StuntId = DisplayStunt = 0;
+		StuntBlend = 0.f;
+		ParkBike();
+		bOnFoot = true;
+		bJumpHeld = true; // a held hop button is not a jump
+		FootJump = {};
+		WalkPace = WalkPhase = 0.f;
 		RideBox = Collision->GetUnscaledBoxExtent();
 		Collision->SetBoxExtent(FVector(25.f, 25.f, FMath::Max(10.f, ContactToCenterUpCm - 30.f))); // clear of the ground, so kerbs do not block it
-		for (UStaticMeshComponent* C : VisualParts) if (C) C->SetVisibility(false, true);
-		for (UProceduralMeshComponent* C : VehicleMeshes) if (C) C->SetVisibility(false, true);
-		for (USceneComponent* C : RiderSegs) if (C) C->SetVisibility(true, true);
-		if (FrontWheel) FrontWheel->SetVisibility(false, true);
-		if (RearWheel) RearWheel->SetVisibility(false, true);
-		if (FrontLowers) FrontLowers->SetVisibility(false, true);
-		if (SteerPivot) SteerPivot->SetVisibility(false, true);
-		if (SwingPivotComp) SwingPivotComp->SetVisibility(false, true);
-		UE_LOG(LogManchesterRide, Log, TEXT("Dismounted: G to remount, WASD to walk"));
+		ShowBike(false);
+		// Step off to the left, or the right if something is there.
+		const FVector Left = -GetActorRightVector() * 75.f;
+		FHitResult Hit;
+		AddActorWorldOffset(Left, true, &Hit);
+		if (Hit.bBlockingHit) { SetActorLocation(ParkedAt.GetLocation()); AddActorWorldOffset(-Left, true); }
 	}
 	else
 	{
+		if (HasParkedBike()) SetActorLocationAndRotation(ParkedAt.GetLocation(), ParkedAt.Rotator(), false, nullptr, ETeleportType::TeleportPhysics);
+		ClearParkedBike();
+		bOnFoot = false;
+		FootJump = {};
 		Collision->SetBoxExtent(RideBox);
-		for (UStaticMeshComponent* C : VisualParts) if (C) C->SetVisibility(true, true);
-		for (UProceduralMeshComponent* C : VehicleMeshes) if (C) C->SetVisibility(true, true);
-		if (FrontWheel) FrontWheel->SetVisibility(true, true);
-		if (RearWheel) RearWheel->SetVisibility(true, true);
-		if (FrontLowers) FrontLowers->SetVisibility(true, true);
-		if (SteerPivot) SteerPivot->SetVisibility(true, true);
-		if (SwingPivotComp) SwingPivotComp->SetVisibility(true, true);
-		UE_LOG(LogManchesterRide, Log, TEXT("Remounted vehicle"));
+		ShowBike(true);
+		SimAccumulator = 0.f;
 	}
+	UE_LOG(LogManchesterRide, Log, TEXT("%s"), bOnFoot ? TEXT("Got off the bike") : TEXT("Back on the bike"));
 }
-
 FVector AMRRideVehicle::ContactFrameOriginWorld() const
 {
 	const FTransform& T = GetActorTransform();
@@ -1722,6 +1889,18 @@ void AMRRideVehicle::SimStep(float Dt)
 	}
 	else if (Rear.bHit) Env.SlopePitch = Sim.GroundPitch + NormalSlope(NR);
 	else if (Front.bHit) Env.SlopePitch = Sim.GroundPitch + NormalSlope(NF);
+	if (Rear.bHit != Front.bHit)
+	{
+		const FVector Mount = T.TransformPosition(Origin + (Rear.bHit ? MountF : MountR));
+		const float Rest = Rear.bHit ? Params.Front.RestLength : Params.Rear.RestLength;
+		FHitResult Far;
+		if (GetWorld()->LineTraceSingleByChannel(Far, Mount, Mount - Up * ((Rest + 0.6f) * 100.f), ECC_Visibility, FCollisionQueryParams(SCENE_QUERY_STAT(MRWheelDrop), false, this)))
+		{
+			const FVector D = Rear.bHit ? Far.ImpactPoint - HitR : HitF - Far.ImpactPoint;
+			Env.bDrop = true;
+			Env.DropPitch = Sim.GroundPitch + FMath::Atan2(FVector::DotProduct(D, Up), FMath::Max(10.f, FVector::DotProduct(D, Fwd)));
+		}
+	}
 
 	if(bKnockedOut){Sim.Speed=Sim.LateralSpeed=0; StuntId=0; return;}
 	In.Throttle*=1.f-.14f*DriveHits;
@@ -1736,6 +1915,10 @@ void AMRRideVehicle::SimStep(float Dt)
 	StepAssist=LocalRide.Assists(Assist);
 #endif
 	const MRSim::FStepResult R = MRSim::FRideSimulator::Step(Effective, StepAssist, In, Front, Rear, Env, Sim, Dt);
+	#if WITH_EDITOR
+	static const bool bLogSteps = FParse::Param(FCommandLine::Get(), TEXT("MRKerbLog"));
+	if (bLogSteps) UE_LOG(LogTemp, Display, TEXT("Step z%.2f R%d %.1f F%d %.1f slope %.3f drop%d %.3f -> ground %.3f vz%.3f up %.3f tip %.4f%s air%d comp %.1f %.1f landed%d"), GetActorLocation().Z, Rear.bHit, Rear.Distance * 100.f, Front.bHit, Front.Distance * 100.f, Env.SlopePitch, Env.bDrop, Env.DropPitch, Sim.GroundPitch, Sim.VerticalSpeed, R.Up * 100.f, R.Tip, R.bTipFront ? TEXT("f") : TEXT("r"), Sim.bAirborne, Sim.CompressionRear * 100.f, Sim.CompressionFront * 100.f, R.bLanded);
+#endif
 	Tricks.Update(Params, Sim, In, R, Dt);
 	if (R.bLanded)
 	{
@@ -1758,6 +1941,13 @@ void AMRRideVehicle::SimStep(float Dt)
 
 	FHitResult Hit;
 	AddActorWorldOffset(Delta, true, &Hit);
+	if (Hit.bStartPenetrating)
+	{
+		// The box turned into a wall or a bank with the bike. No swept move works from there, not even falling, and the
+		// bike would hang where it is: out first, then on.
+		AddActorWorldOffset(Hit.Normal * (Hit.PenetrationDepth + 0.5f), false);
+		AddActorWorldOffset(Delta, true, &Hit);
+	}
 	if (Hit.bBlockingHit)
 	{
 		HandleWallHit(Hit);
@@ -1768,11 +1958,17 @@ void AMRRideVehicle::SimStep(float Dt)
 
 	const float NewYaw = GetActorRotation().Yaw + FMath::RadiansToDegrees(R.Yaw);
 	SetActorRotation(FRotator(FMath::RadiansToDegrees(Sim.GroundPitch), NewYaw, 0.f));
+	// The box turns about its middle, but the bike tips about the wheel that is on the ground.
+	if (R.Tip != 0.f) AddActorWorldOffset(FVector(0.f, 0.f, R.Tip * ContactToCenterFwdCm * (R.bTipFront ? -1.f : 1.f)), false);
 }
 
 void AMRRideVehicle::HandleWallHit(const FHitResult& Hit)
 {
 	const FVector N = Hit.ImpactNormal;
+#if WITH_EDITOR
+	static const bool bLogHits = FParse::Param(FCommandLine::Get(), TEXT("MRKerbLog"));
+	if (bLogHits) UE_LOG(LogTemp, Display, TEXT("Box hit %s/%s n(%.2f %.2f %.2f), %.0f cm above the wheels' line, speed %.1f"), *GetNameSafe(Hit.GetActor()), *GetNameSafe(Hit.GetComponent()), N.X, N.Y, N.Z, Hit.ImpactPoint.Z - (GetActorLocation().Z - ContactToCenterUpCm), Sim.Speed);
+#endif
 	if (N.Z > 0.65f)
 	{
 		// The box bottomed out on the ground (very steep transition): treat like a bump stop.
@@ -1860,7 +2056,8 @@ void AMRRideVehicle::KeepAboveGround()
 	// Photoreal map: the scanned ground can sit a little off our terrain model, so allow more slack.
 	const AMRGeoWorld* GeoW = AMRGeoWorld::Find(this);
 	const float Slack = (GeoW && GeoW->IsPhotoMode()) ? 450.f : 150.f;
-	if (Loc.Z + ContactToCenterUpCm < GroundZ - Slack) // wheels well under the surface
+	if (Loc.Z + ContactToCenterUpCm < GroundZ - Slack // wheels well under the surface
+		&& (Loc.Z + ContactToCenterUpCm < GroundZ - 2000.f || !GeoW || !GeoW->IsBelowStreet(Loc))) // and not in an underpass
 	{
 		float SafeGround = 0.f;
 		if (AMRGeoWorld::GetGroundHeight(SafeLocation.X, SafeLocation.Y, SafeGround) && SafeLocation.Z < SafeGround + ContactToCenterUpCm)
@@ -1890,6 +2087,19 @@ void AMRRideVehicle::DoRespawn(const FVector& Location, float YawDeg)
 {
 	bReplayPlaying = false;
 	bReplayHasPrevious = false;
+	if (bBlown)
+	{
+		bBlown = false;
+		ShowBike(true);
+	}
+	if (bOnFoot)
+	{
+		ClearParkedBike();
+		bOnFoot = false;
+		FootJump = {};
+		Collision->SetBoxExtent(RideBox);
+		ShowBike(true);
+	}
 	StuntId = DisplayStunt = 0;
 	StuntBlend = StuntClock = 0.f;
 	Tricks.CancelRun();
@@ -1902,6 +2112,22 @@ void AMRRideVehicle::DoRespawn(const FVector& Location, float YawDeg)
 	SimAccumulator = 0.f;
 	bServerAcceptNextTeleport = true;
 }
+
+#if WITH_EDITOR
+void AMRRideVehicle::TestWheelGaps(float& Rear, float& Front) const
+{
+	auto Gap = [this](const USceneComponent* Wheel, float Radius)
+	{
+		if (!Wheel) return 0.f;
+		const FVector Hub = Wheel->GetComponentLocation();
+		FHitResult Hit;
+		if (!GetWorld()->LineTraceSingleByChannel(Hit, Hub, Hub - FVector(0, 0, 400), ECC_Visibility, FCollisionQueryParams(NAME_None, false, this))) return 400.f;
+		return FMath::Max(0.f, float(Hit.Distance) - Radius * 100.f);
+	};
+	Rear = Gap(RearWheel, Params.WheelRadiusRear);
+	Front = Gap(FrontWheel, Params.WheelRadiusFront);
+}
+#endif
 
 void AMRRideVehicle::TeleportRider(const FVector2D& Where, float YawDeg)
 {
@@ -2232,19 +2458,28 @@ void AMRRideVehicle::SetCameraMode(EMRCameraMode Mode)
 	FirstPersonCamera->SetActive(bFirst);
 	ThirdPersonCamera->SetActive(!bFirst);
 	LookOffset = FRotator::ZeroRotator;
+	if (Mode != EMRCameraMode::GaragePreview) SetPreview(0);
+}
+
+void AMRRideVehicle::SetPreview(int32 Style)
+{
+	if (Style != PreviewStyle) PreviewTurn = FRotator::ZeroRotator;
+	PreviewStyle = Style;
+	const bool bHideRider = Style == 1 && !bOnFoot;
+	for (USceneComponent* Seg : RiderSegs) if (Seg) Seg->SetHiddenInGame(bHideRider, true);
 }
 
 void AMRRideVehicle::UpdateCamera(float DeltaSeconds)
 {
 	const float Speed = FMath::Abs(GetSpeedMps());
 	LookIdleTime += DeltaSeconds;
-	const bool FollowFall = bRagdoll && !CrashBodies.IsEmpty() && CameraMode != EMRCameraMode::GaragePreview;
+	const bool FollowFall = bRagdoll && Rig.IsActive() && CameraMode != EMRCameraMode::GaragePreview;
 	const bool First = !FollowFall && CameraMode == EMRCameraMode::FirstPerson;
 	if (FirstPersonCamera->IsActive()!=First) FirstPersonCamera->SetActive(First);
 	if (ThirdPersonCamera->IsActive()==First) ThirdPersonCamera->SetActive(!First);
 	if (FollowFall)
 	{
-		const FVector Centre = CrashBodies[0]->GetComponentLocation();
+		const FVector Centre = Rig.Bodies[0]->GetComponentLocation();
 		CameraBoom->SetWorldLocation(Centre + FVector(0,0,65));
 		CameraBoom->SetRelativeRotation(FRotator(-16, LookOffset.Yaw, 0));
 		CameraBoom->SocketOffset = FVector::ZeroVector;
@@ -2282,10 +2517,22 @@ void AMRRideVehicle::UpdateCamera(float DeltaSeconds)
 	}
 	if (CameraMode == EMRCameraMode::GaragePreview)
 	{
-		GarageOrbitYaw = FRotator::NormalizeAxis(GarageOrbitYaw + DeltaSeconds * 20.f);
-		CameraBoom->SetRelativeRotation(FRotator(-15.f, GarageOrbitYaw + LookOffset.Yaw, 0.f));
-		CameraBoom->TargetArmLength = IsMotorised(Params.Category) ? 330.f : 260.f;
-		ThirdPersonCamera->SetFieldOfView(70.f);
+		static const float Yaws[] = { 128.f, 112.f, 152.f, 52.f, -126.f };
+		const bool bMotor = IsMotorised(Params.Category);
+		const bool bClose = PreviewStyle == 2;
+		const float Height = bClose ? RiderDims.Height * (bOnFoot ? .82f : .72f) : PreviewStyle == 1 ? 58.f : 84.f;
+		const float Arm = bClose ? 235.f : bMotor ? (PreviewStyle == 1 ? 480.f : 540.f) : (PreviewStyle == 1 ? 400.f : 470.f);
+		// The designs are 16:9 with a 45 degree view. Wider screens see more at the sides, not a closer bike.
+		FVector2D View(16, 9);
+		if (GEngine && GEngine->GameViewport) GEngine->GameViewport->GetViewportSize(View);
+		const float HalfWidth = FMath::Tan(FMath::DegreesToRadians(22.5f)) * FMath::Max(1.f, float(View.X / FMath::Max(1., View.Y)) / (16.f / 9.f));
+		CameraBoom->SetRelativeLocation(FVector(0.f, 0.f, Height - ContactToCenterUpCm));
+		CameraBoom->SetRelativeRotation(FRotator(-7.f, Yaws[FMath::Clamp(PreviewStyle, 0, 4)], 0.f) + PreviewTurn);
+		CameraBoom->TargetArmLength = Arm;
+		CameraBoom->SocketOffset = FVector(0.f, -.37f * Arm * HalfWidth, 0.f); // the bike sits at 69% of the width, clear of the menu
+		CameraBoom->CameraRotationLagSpeed = 9.f;
+		ThirdPersonCamera->SetRelativeRotation(FRotator::ZeroRotator);
+		ThirdPersonCamera->SetFieldOfView(FMath::RadiansToDegrees(2.f * FMath::Atan(HalfWidth)));
 		return;
 	}
 
@@ -2301,8 +2548,34 @@ void AMRRideVehicle::UpdateCamera(float DeltaSeconds)
 	FirstPersonCamera->SetRelativeRotation(FRotator(LookOffset.Pitch, LookOffset.Yaw, -FMath::RadiansToDegrees(DisplayLean) * 0.4f));
 }
 
+void AMRRideVehicle::SetGhost(bool bOn)
+{
+	if (bGhost == bOn) return;
+	if (bOn) GhostFrom = GetActorTransform();
+	bGhost = bOn;
+	SetActorHiddenInGame(bOn);
+	SetActorEnableCollision(!bOn);
+	ClearPulse();
+	Sim.Speed = 0.f;
+	ReplayFrames.Reset();
+	ReplayHead = 0;
+	bReplayHasPrevious = false;
+	if (!bOn) TeleportRider(FVector2D(GhostFrom.GetLocation()), GhostFrom.Rotator().Yaw);
+}
+
+void AMRRideVehicle::FollowGhost(const FVector& At, float YawDeg)
+{
+	if (bGhost) SetActorLocationAndRotation(At, FRotator(0.f, YawDeg, 0.f), false, nullptr, ETeleportType::TeleportPhysics);
+}
+
 void AMRRideVehicle::UpdateAudio()
 {
+	if (bGhost)
+	{
+		Audio->SetDriveState(0.f, 0.f, 0.f, 0.f);
+		Audio->SetTyreState(0.f, 0.f, false);
+		return;
+	}
 	const bool bRemote = IsRemoteProxy();
 	const float Rpm = bRemote ? LatestRemote.RpmDiv64 * 64.f : Sim.EngineRpm;
 	const float Speed = FMath::Abs(GetSpeedMps());

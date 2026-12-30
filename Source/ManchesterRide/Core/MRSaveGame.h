@@ -78,6 +78,9 @@ public:
 	UPROPERTY() FLinearColor HelmetColor = FLinearColor(0.92f, 0.92f, 0.92f);
 	UPROPERTY() FMRRiderLook RiderLook; // character editor (Main menu > Rider)
 	UPROPERTY() TMap<FName, FLinearColor> PaintPerVehicle; // remembers your colour for each vehicle
+	UPROPERTY() TMap<FName, int32> VehicleTune;            // workshop parts on each vehicle (MRSim::FTune::Code)
+	UPROPERTY() TArray<FName> GarageBays;                  // what stands in each bay of your garage (AMRGarage); None is empty
+	UPROPERTY() bool bGarageStocked = false;
 
 	// Riding assists & sensitivity
 	UPROPERTY() uint8 WheelieAssist = 0;   // MRSim::EWheelieAssist
@@ -109,6 +112,9 @@ public:
 	UPROPERTY() int32 CustomScale=85;
 
 	// Multiplayer
+	UPROPERTY() FString RoomName;                          // your player server; empty is "<name>'s server"
+	UPROPERTY() int32 RoomMax = 16;
+	UPROPERTY() uint8 RoomMode = 0;
 	UPROPERTY() FString SessionName = TEXT("Manchester Freeride");
 	UPROPERTY() int32 HostPort = 7777;
 	UPROPERTY() int32 HostMaxPlayers = 8;
@@ -193,7 +199,9 @@ public:
 	UPROPERTY() float LastImpactVertical=0;
 	UPROPERTY() int32 LastRegion=0;
 	UPROPERTY() float DamageEffects=1;
+	UPROPERTY() int32 Injuries=2;          // 0 none, 1 blood, 2 blood, broken bones and lost limbs
 	UPROPERTY() bool bWearEnabled=true;
+	UPROPERTY() bool bTraffic=true;
 	UPROPERTY() int32 TrafficPercent=45;
 	UPROPERTY() int32 PedestrianPercent=40;
 	UPROPERTY() int32 TramFrequency=2;
@@ -201,6 +209,8 @@ public:
 	UPROPERTY() float RainVolume=.55f;
 	UPROPERTY() int32 WeatherDetail=2;
 	UPROPERTY() bool bRainStreaks=true;
+	UPROPERTY() int32 MenuTextSize=100;    // percent
+	UPROPERTY() bool bMenuMotion=true;
 	UPROPERTY() bool bPhoneLight=false;
 	UPROPERTY() bool bPhoneBlur=true;      // soften the street behind the phone
 	UPROPERTY() int32 LightningFlash=1;    // 0 off, 1 soft, 2 bright

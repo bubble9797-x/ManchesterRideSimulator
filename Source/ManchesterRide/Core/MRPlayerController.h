@@ -37,6 +37,14 @@ enum class EMRMenuScreen : uint8
 	ServerLogin,
 	ServerRegister,
 	Trainer, Phone, Condition, Codes,
+	Map, More, Customise, Designs, Voice, RideOuts,
+	Friends, AddFriend, Riders, Person, // friends on the Manchester server
+	Workshop,       // performance parts and conversion kits
+	Heroes,         // Heroes & Villains: choose who to be
+	GunBench,       // parts for the Drive By guns
+	MyGarage,       // what stands in the garage on Faraday Street
+	HostRoom, RoomPassword, // player servers
+	DriveBy,        // Drive By: with other riders or alone
 };
 
 /** One row in the canvas menu (drawn by AMRHUD). Left/Right adjust, Confirm activates. */
@@ -50,6 +58,31 @@ struct FMRMenuItem
 	FString* EditText = nullptr; // set: a text box you type into while it's selected
 	bool bPassword = false;
 	int32 MaxLen = 64;
+	TFunction<void()> OnEdit;    // after the text in EditText changes
+	// Presentation only
+	FString Icon;
+	FString Help;                // one sentence shown while the row is selected
+	FString Extra;               // second column (controller binding) or a small tag beside the label
+	bool bKeys = false;          // Value and Extra are key caps
+	bool bRule = false;          // a dividing line above
+	bool bHeading = false;
+	bool bOpens = false;         // leads to another page
+	TOptional<FVector2D> Point;  // shown on the map page
+	FString PointName;
+	bool bPinned = false;        // the map label shows even when the row is not selected
+	bool bAbove = false;         // the label stands above its spot on a stem, so the streets there can still be seen and clicked
+	TArray<FLinearColor> Swatches;
+	int32 Swatch = -1;
+	TFunction<void(int32)> OnSwatch;
+};
+
+/** A shortcut shown in the menu footer. It works by key, by button and by click. */
+struct FMRMenuHint
+{
+	FKey Key, Pad;
+	FString Label;
+	TFunction<void()> Run;       // empty: explanation only
+	FString Icon;                // instead of a key cap
 };
 
 class UMRServerClient;
@@ -79,8 +112,9 @@ public:
 	MRSim::EPlayMode GetPlayMode() const;
 	MRSim::FPlayRules GetRules() const { return MRSim::RulesFor(GetPlayMode()); }
 	bool CanPlaySolo() const;
-	bool TrafficHidden() const { return bHideTraffic && CanPlaySolo(); }
-	bool IsSoloDrive() const;
+	bool TrafficHidden() const;
+	/** Drive By, alone or on a server. */
+	bool HasDriveGuns() const;
 	bool IsMenuOpen() const { return Screen != EMRMenuScreen::None; }
 	const TArray<FMRMenuItem>& GetMenuItems() const { return Items; }
 	int32 GetMenuSelection() const { return Selected; }
@@ -88,6 +122,23 @@ public:
 	FText GetMenuFooter() const { return Footer; }
 	bool IsAwaitingKey() const { return bAwaitingKey; }
 	bool IsPlayerListHeld() const { return bPlayerListHeld; }
+	const TArray<FString>& GetMenuTabs() const { return TabNames; }
+	int32 GetMenuTab() const { return Tabs.FindRef(Screen); }
+	const TArray<FMRMenuHint>& GetMenuHints() const { return Hints; }
+	const FString& GetMenuStatus() const { return StatusText; }
+	const FString& GetMenuStatusIcon() const { return StatusIcon; }
+	const FString& GetConfirmHint() const { return ConfirmHint; }
+	const FString& GetBackHint() const { return BackHint; }
+	bool IsMenuPad() const { return bMenuPad; }
+	/** The row whose colours are offered as swatches, or -1. */
+	int32 SwatchRow() const;
+	/** How far a page with nothing to select has been scrolled, in design units. */
+	float NoteScroll = 0.f;
+	FVector2D GetHubCentre() const { return HubCentre; }
+	float GetHubCmPerPixel() const { return HubCmPerPixel; }
+	/** Pages that show the bike or rider beside the menu. */
+	static bool IsPreviewScreen(EMRMenuScreen S);
+	static bool IsNetworkScreen(EMRMenuScreen S);
 
 	// ---- Typing: chat (T / Enter / '/') and the login screen's text boxes ----
 	/** A typed character from UMRViewportClient. True if it was used. */
@@ -173,6 +224,7 @@ private:
 	void OnRespawn(const FInputActionValue& V);
 	void OnOpenMenu(const FInputActionValue& V);
 	void OnDismount(const FInputActionValue& V);
+	void OnSelfDestruct(const FInputActionValue& V);
 	void OnOpenMap(const FInputActionValue& V);
 	void OnReplay(const FInputActionValue& V);
 	void UpdateMapInput(float DeltaTime);
@@ -198,6 +250,12 @@ private:
 	double PhoneOpened=0, PhoneClosed=-1;
 	bool PhoneHome() const { return Screen==EMRMenuScreen::Phone && PhonePage==MRHandset::EPage::Home; }
 	void ShowPhoneHome();
+	void OpenWebPage();
+	void TickPhone();
+	bool bWebShown=false;
+#if WITH_EDITOR
+	bool TickShotTour();
+#endif
 	float PhoneSlide() const
 	{
 		const float T=FMath::Clamp(float(FPlatformTime::Seconds()-PhoneOpened)*3.5f,0.f,1.f);
@@ -205,9 +263,16 @@ private:
 	}
 	bool IsOfflineSession() const;
 	bool TryRoadTravel(FVector2D Point, bool bMapMarker);
+	/** Puts the rider on a clear road near a point. */
+	bool ArriveNear(FVector2D Point, bool bMapMarker);
+	/** Finds that place on the road without moving anyone. */
+	bool FindArrival(FVector2D Point, bool bMapMarker, FVector2D& Site, float& Yaw);
 	void CheckOfflineSystems();
 	void CheckLocalRelay();
 	void CheckCityTraffic();
+	void CheckMenus();
+	void CheckFriends();
+	double CheckSince = 0;
 	int32 CheckPhase=0;
 	bool bCheckSettled=false;
 	void TickLocalSystems(float Dt);
@@ -255,6 +320,44 @@ private:
 	// Drive By (MRSoloDrive.cpp). Arena and DriveSave exist only while the mode is on.
 	void BankDriveRun();
 	void SetDriveSlow(bool Slow);
+	void StepDriveTool(int32 Dir);
+	void TakeOutGuns();
+	void PutAwayGuns();
+	void TurnGunWheel();
+	int32 DriveSlots() const { return MRDrive::ToolCount + (GetRules().Crowd ? 1 : 0); }
+	// Drive By with other riders (MRDriveOnline.cpp). The server owns shields and score.
+	void SetDuel(bool bOn);
+	void TickDuel(float Dt);
+	void GoToDuel();
+	void DuelShot(const FRotator& View);
+	void PlayOnline(uint8 Mode);
+	void BuildDriveMenu();
+	void CheckDuels();
+	bool bDuel=false, bDuelFallen=false;
+	double DuelSlowUntil=0, DuelAway=0;
+	FString DuelBy; // who beat you last
+	struct FDuelNews { FString Text; double At; bool bMine; };
+	TArray<FDuelNews> DuelNews;
+	float NpcWait=0;
+	// Heroes & Villains (MRHeroMode.cpp). HeroMatch exists only while the mode is on.
+	bool SetHeroes(int32 HeroId); // -1 leaves the mode
+	void TickHeroes(float Dt);
+	void SelfDestruct();
+	int32 HeroHits() const;
+	bool ShootNpc(const FVector& Eye,const FVector& Way,const FVector& Muzzle,float Least);
+	void CheckHeroes();
+	// Your garage (MRMyGarage.cpp).
+	bool UseGarage();
+	void TakeFromBay(int32 Bay);
+	void BuildMyGarage();
+	void CheckGarage();
+	bool bAutopilot=false; // scripted checks steer
+	/** What the get-off key would do here, if anything. */
+	FString GarageOffer() const;
+	UPROPERTY(Transient) TObjectPtr<class AMRHeroMatch> HeroMatch;
+	FRotator HeroLook=FRotator::ZeroRotator;
+	float HeroOverAt=0;
+	bool bHeroFire=false, bHeroJump=false, bHeroSpawn=false;
 	void RunPerfCapture();
 	void OpenPhone();
 	float TreadUsed=0;
@@ -282,8 +385,23 @@ private:
 	void UpdateRidingInput(float DeltaTime);
 	void ApplyProfileToVehicle();
 	void RebuildMenu();
-	template <typename FAddFn, typename FInfoFn, typename FGoFn> void BuildServerMenu(FAddFn& Add, FInfoFn& Info, FGoFn& Go);
 	void MoveSelection(int32 Dir);
+	void SelectTab(int32 Index);
+	void EditedText();
+	bool MenuPointer(const FKey& K, EInputEvent Event);
+	void TickMenu(float DeltaTime);
+	void LeaveRider(bool bKeep);
+	void BuildFriendsMenu();
+	void BuildRooms();
+	FString MyRoomName() const;
+	void CheckRooms();
+	void CheckReturn();
+	void CheckFights();
+	struct FMRRoomPick { uint32 Id = 0; FString Name, Host; } RoomTarget;
+	FString RoomPassDraft;
+	void OpenPerson(const FString& Name);
+	void BeginRebind(FName Action);
+	bool FinishRebind(const FKey& Key);
 	void ApplyCustomisation(bool bRespawnVehicle);
 	void SaveProfile();
 
@@ -291,13 +409,30 @@ private:
 	TArray<EMRMenuScreen> ScreenStack;
 	TArray<FMRMenuItem> Items;
 	FText Title, Footer;
+	TArray<FString> TabNames;
+	TMap<EMRMenuScreen, int32> Tabs, Kept; // open tab and last selected row of each page
+	TArray<FMRMenuHint> Hints;
+	FString StatusText, StatusIcon, ConfirmHint, BackHint, RebindError;
+	bool bMenuPad = false, bMenuReturning = false;
+	int32 WorldPick = -1, ServicePick = -1, ClinicPick = 0;
+	double ResetArmed = 0;
+	FString Armed;        // the row waiting for its second press
+	FString PersonName, FriendDraft, MeetDraft;
+	// Map page and preview dragging
+	FVector2D HubCentre = FVector2D::ZeroVector, PointerAt = FVector2D::ZeroVector, PointerFrom = FVector2D::ZeroVector;
+	float HubCmPerPixel = 0.f;
+	bool bPointerHeld = false, bPointerMap = false, bPointerMoved = false;
+	// The rider as it was when the editor opened, for cancelling
+	bool bRiderOpen = false;
+	FMRRiderLook RiderBefore;
+	FLinearColor JacketBefore, HelmetBefore;
 	int32 Selected = 0;
 	bool bAwaitingKey = false;
 	FName RebindAction;
 	bool bPlayerListHeld = false;
 
 	FString JoinAddressDraft;
-	FString JoinPasswordDraft;
+	FString JoinPasswordDraft, AllowDraft;
 
 	bool bChatOpen = false;
 	FString ChatDraft;

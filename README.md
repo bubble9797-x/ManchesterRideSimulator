@@ -1,8 +1,26 @@
 # Manchester Riding Simulator
 
-## Offline city development branch
+## Build 19
 
-This is work in progress based on Build 14. Do not distribute the QA package as an update.
+Released 29 December 2026 (0.19.0, relay 1.6.0). Bridges and underpasses at their real heights, traffic on the motorways,
+reconnecting after a lost connection and safer saves. See `CHANGELOG.md`.
+
+## Build 18
+
+Released 28 December 2026 (0.18.0, relay 1.5.0). Drive By between riders, on the main server or one you host, apart from free
+roam. See `CHANGELOG.md`.
+
+## Build 17
+
+Released 28 December 2026 (0.17.0, relay 1.4.0).
+
+New vehicles, countryside, trams, a personal garage, Heroes & Villains and servers hosted from the game. See `CHANGELOG.md`.
+
+## Build 16
+
+Version 0.16.0 uses relay 1.3.0. Rider Down shows the live recovery timer and your respawn key. Run Over shows solo results and your retry control. Both use the existing menu motion settings.
+
+For updates, use only the installer matching the published checksum. See the [Windows update procedure](docs/DEDICATED_SERVER.md).
 See [the service guide](docs/SERVICE.md), [street data import](Tools/geo_pipeline/README.md)
 and [outstanding work](docs/OVERHAUL-NEXT.md).
 
@@ -17,6 +35,9 @@ Park and press **P** for the phone. **N** and **L** control the selected radio o
 system media commands. Apple Music opens externally. **F5** opens the offline trainer
 with drift, balance and landing options. **Rider condition & repairs** shows side wear
 and routes to a service stop. Repairs restore the original mesh and handling.
+
+**Menus** are explained in [docs/MENUS.md](docs/MENUS.md). **Friends and ride-outs** are under Multiplayer once you are signed in
+to the Manchester server; see [the server guide](docs/DEDICATED_SERVER.md).
 
 ## Build 9 · Tricks & Stunts
 
@@ -42,8 +63,8 @@ and friends join through Playit.gg.
 > ([day](docs/screenshot_piccadilly_day.png), [night](docs/screenshot_piccadilly_night.png),
 > [vehicles](docs/screenshot_vehicles.png)). The whole county's roads, buildings, areas and
 > real terrain are imported, with windowed faÃ§ades, road markings, street furniture and trees.
-> Buildings are still flat-roofed extrusions, and there's no traffic, pedestrians or landmark
-> models yet. Vehicle names are real models; their handling is modelled per type.
+> Traffic, pedestrians and trams are simple shapes.
+> Vehicle names are real models; their handling is modelled per type.
 
 ## Quick start
 

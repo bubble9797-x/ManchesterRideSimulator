@@ -2,6 +2,7 @@
 
 #include "ManchesterRide.h"
 #include "Core/MRGameInstance.h"
+#include "Core/MRPlayerController.h"
 #include "Core/MRRiderLook.h"
 #include "Core/MRSaveGame.h"
 #include "GeoProjection.h"
@@ -200,6 +201,8 @@ void UMRServerClient::Disconnect()
 	if (Link) Link->Close(true);
 	ResetSession();
 	CloseDownload(false);
+	WantedRoom.Reset(); WantedMode = 0;
+	Back.Reset(); SessionUser.Reset(); SessionToken.Reset(); MyRoomPassword.Reset();
 	State = EMRServerState::Offline;
 	StatusText = LOCTEXT("Left", "You left the server.");
 	UE_LOG(LogManchesterRide, Log, TEXT("Server: disconnected"));
@@ -220,7 +223,48 @@ void UMRServerClient::Fail(const FText& Why)
 	if (Link) Link->Close(false);
 	ResetSession();
 	CloseDownload(false);
+	WantedRoom.Reset(); WantedMode = 0;
+	Back.Reset(); SessionUser.Reset(); SessionToken.Reset(); MyRoomPassword.Reset();
 	State = EMRServerState::Failed;
+}
+
+/** The internet dropped, or the relay went away. Being kicked or a refused login never comes here. */
+void UMRServerClient::LoseLink(const FText& Why)
+{
+	static constexpr double Waits[] = { 1, 2, 4, 8, 12, 15, 20, 20, 30, 30 }; // over three minutes with the tries themselves
+	if (!Back)
+	{
+		Back.Emplace();
+		Back->Place = GetPlaceName();
+	}
+	if (State == EMRServerState::Online) Back->Tries = 0;
+	if (Room.Id)
+	{
+		Back->Room = Room;
+		Back->Password = RoomPassword;
+		Back->Place = Room.Name;
+	}
+	if (SessionToken.IsEmpty() || Back->Tries >= UE_ARRAY_COUNT(Waits))
+	{
+		Fail(FText::Format(LOCTEXT("NoReturn", "The connection to the server was lost. {0}"), Why));
+		return;
+	}
+	const double Wait = Waits[Back->Tries++];
+	UE_LOG(LogManchesterRide, Log, TEXT("Server: %s Trying again in %.0f s (%d)"), *Why.ToString(), Wait, Back->Tries);
+	ResetSession();
+	ErrorText = FText::GetEmpty();
+	StatusText = FText::Format(LOCTEXT("Returning", "Connection lost. Getting you back on {0}..."), FText::FromString(Back->Place));
+	Back->At = FPlatformTime::Seconds() + Wait;
+	State = EMRServerState::Returning;
+}
+
+void UMRServerClient::TryAgain()
+{
+	PendingMode = EMRLoginMode::Saved;
+	PendingUser = SessionUser;
+	PendingSecret = SessionToken;
+	State = EMRServerState::Connecting;
+	if (!Link->Start(Utf8(Host), uint16(Port), FPlatformTime::Seconds())) LoseLink(T(Link->GetError()));
 }
 
 void UMRServerClient::ResetSession()
@@ -229,12 +273,17 @@ void UMRServerClient::ResetSession()
 	UpdateRequestUntil = 0;
 	bCheckingOffer = false;
 	bUpdVerifying = false;
+	Travel.Reset();
 	for (TPair<uint16, FMRServerRider>& P : Riders) DestroyRider(P.Value);
 	Riders.Reset();
 	LastLook.Reset();
 	LastStateSent=LastPing=0;
 
 	SentStyle=0; Freestyle=0; NextStyle=0;
+	Friends.Reset(); Invites.Reset(); Notices.Reset(); NewMeetingPoint.Reset();
+	RideOut = FMRRideOut();
+	bSocialReady = false;
+	ForgetRooms();
 	StopVoice();
 	MyId = 0;
 	bOp = false;
@@ -267,7 +316,7 @@ void UMRServerClient::OnLinkUp()
 	}
 	bTrustNextKey = false;
 	State = EMRServerState::LoggingIn;
-	StatusText = PendingMode == EMRLoginMode::Register ? LOCTEXT("Creating", "Creating your account...") : LOCTEXT("LoggingIn", "Logging in...");
+	if (!Back) StatusText = PendingMode == EMRLoginMode::Register ? LOCTEXT("Creating", "Creating your account...") : LOCTEXT("LoggingIn", "Logging in...");
 	FWriter W;
 	W.U8(CLogin);
 	W.U8(uint8(PendingMode));
@@ -287,6 +336,11 @@ bool UMRServerClient::Tick(float DeltaTime)
 {
 	if (!Link || State == EMRServerState::Offline || State == EMRServerState::Failed) return true;
 	const double Now = FPlatformTime::Seconds();
+	if (State == EMRServerState::Returning)
+	{
+		if (Now >= Back->At) TryAgain();
+		return true;
+	}
 	std::vector<std::vector<uint8_t>> Msgs;
 	Link->Poll(Now, Msgs);
 	if (State == EMRServerState::Connecting && Link->GetState() == FServerLink::EState::Connected) OnLinkUp();
@@ -297,11 +351,13 @@ bool UMRServerClient::Tick(float DeltaTime)
 	}
 	if (Link->GetState() == FServerLink::EState::Failed && State != EMRServerState::Failed)
 	{
-		Fail(T(Link->GetError()));
+		if (State == EMRServerState::Online || (Back && State != EMRServerState::Updating)) LoseLink(T(Link->GetError()));
+		else Fail(T(Link->GetError()));
 		return true;
 	}
 	if (State == EMRServerState::Online)
 	{
+		if (Back && HasRooms() && Now - RoomsAsked > 3.0) AskForRooms(); // its host may need a moment to come back too
 		if (const AMRRideVehicle* V = LocalVehicle(); V && Now - LastStateSent >= 1.0 / 30.0)
 		{
 			LastStateSent = Now;
@@ -356,6 +412,17 @@ void UMRServerClient::SendChat(const FString& Text)
 	Link->SendReliable(W.B);
 }
 
+bool UMRServerClient::AskToTravel(const FVector2D& Site, float Yaw)
+{
+	const double Now = FPlatformTime::Seconds();
+	if (!IsOnline() || (Travel && Now < Travel->Until - 3.)) return false;
+	Travel = FTravel{ Site, Yaw, Now + 5. };
+	// The same command riders can type, so every server version and its settings apply.
+	const MRGeo::FLatLon LL = MRGeo::ToLatLon(MRGeo::UnrealToLocal(Site.X, Site.Y));
+	SendChat(FString::Printf(TEXT("/tp %.7f %.7f"), LL.Lat, LL.Lon));
+	return true;
+}
+
 FString UMRServerClient::RiderCount() const
 {
 	return MaxPlayers > 0 ? FString::Printf(TEXT("%d/%d"), Riders.Num()+1, MaxPlayers)
@@ -396,18 +463,32 @@ void UMRServerClient::HandleMessage(const std::vector<uint8_t>& M)
 			// Ignore legacy relay capabilities.
 			if (!Token.IsEmpty() && bRemember) SaveLogin(MyName, Token);
 			else if (!bRemember && PendingMode != EMRLoginMode::Saved) { SavedUser.Reset(); SavedToken.Reset(); IFileManager::Get().Delete(*LoginFile(), false, true, true); }
+			SessionUser = MyName;
+			if (!Token.IsEmpty()) SessionToken = Token;
+			else if (!Back) SessionToken = SavedToken;
 			State = EMRServerState::Online;
-			bJustJoined = true;
+			bJustJoined = !Back;
+			OnlineSince = FPlatformTime::Seconds();
 			StatusText = FText::Format(LOCTEXT("Online", "Online on {0} as {1}"), FText::FromString(ServerName), FText::FromString(MyName));
 			UE_LOG(LogManchesterRide, Log, TEXT("Server: logged in as %s (id %d%s)"), *MyName, MyId, bOp ? TEXT(", operator") : TEXT(""));
-			AddChat(ChatSystem, FString(), FString::Printf(TEXT("Joined %s. Press T to chat, hold V to talk, Tab for the rider list."), *ServerName));
-			if (!Motd.IsEmpty()) AddChat(ChatServer, ServerName, Motd);
+			if (Back)
+			{
+				AddChat(ChatSystem, FString(), FString::Printf(TEXT("Back on %s."), *ServerName));
+				if (Back->Room.Id) Back->Until = OnlineSince + 25.0;
+				else { Notices.Add(FString::Printf(TEXT("Back on %s"), *ServerName)); Back.Reset(); }
+			}
+			else
+			{
+				AddChat(ChatSystem, FString(), FString::Printf(TEXT("Joined %s. Press T to chat, hold V to talk, Tab for the rider list."), *ServerName));
+				if (!Motd.IsEmpty()) AddChat(ChatServer, ServerName, Motd);
+			}
 			SendLook();
 			LastStateSent = LastPing = 0.0;
 		}
 		else if (Code == LoginNeedUpdate)
 		{
-			CheckOffer(R);
+			if (Back) Fail(LOCTEXT("ReturnUpdate", "The server has a newer game now. Join it again to update.")); // never in the middle of a ride
+			else CheckOffer(R);
 		}
 		else
 		{
@@ -478,6 +559,16 @@ void UMRServerClient::HandleMessage(const std::vector<uint8_t>& M)
 		if (!R.bBad) AddChat(Kind, From, Text);
 		break;
 	}
+	case SSocial:
+		if (IsOnline()) HandleSocial(R);
+		break;
+	case SRoom:
+		if (IsOnline()) HandleRoom(R);
+		break;
+	case SFight:
+		if (MayFight()) HandleFight(R);
+		else if (InDriveBy()) HandleDrive(R);
+		break;
 	case SKick:
 		Fail(FText::Format(LOCTEXT("Kicked", "Disconnected by the server: {0}"), T(R.Str())));
 		break;
@@ -510,7 +601,7 @@ void UMRServerClient::HandleMessage(const std::vector<uint8_t>& M)
 		R.F64();
 		const float Yaw = R.F32();
 		AMRRideVehicle* V = LocalVehicle();
-		if (!V || R.bBad) break;
+		if (!V || R.bBad || !FMath::IsFinite(A) || !FMath::IsFinite(B) || !FMath::IsFinite(Yaw)) break;
 		FVector2D Where(A, B);
 		if (Mode == 1)
 		{
@@ -518,7 +609,16 @@ void UMRServerClient::HandleMessage(const std::vector<uint8_t>& M)
 			MRGeo::LocalToUnreal(MRGeo::ToLocal(MRGeo::FLatLon{ A, B }), X, Y);
 			Where = FVector2D(X, Y);
 		}
-		V->TeleportRider(Where, Yaw >= 0.f ? Yaw : V->GetActorRotation().Yaw);
+		float Facing = Yaw >= 0.f ? Yaw : float(V->GetActorRotation().Yaw);
+		// The answer to fast travel: the exact spot, facing along the road.
+		const bool bMine = Mode == 1 && Travel && FPlatformTime::Seconds() < Travel->Until && FVector2D::Distance(Where, Travel->Site) < 200.;
+		if (bMine) { Where = Travel->Site; Facing = Travel->Yaw; }
+		V->TeleportRider(Where, Facing);
+		if (bMine)
+		{
+			Travel.Reset();
+			if (auto* PC = Cast<AMRPlayerController>(V->GetController())) PC->ClearWaypoint();
+		}
 		break;
 	}
 	case SEnv:
@@ -554,6 +654,178 @@ void UMRServerClient::HandleMessage(const std::vector<uint8_t>& M)
 }
 
 // ---------------------------------------------------------------------------
+// Friends and ride-outs (Server/social.go)
+// ---------------------------------------------------------------------------
+
+EMRRelation UMRServerClient::RelationWith(const FString& Name) const
+{
+	const FMRFriend* F = Friends.FindByPredicate([&](const FMRFriend& E) { return E.Name.Equals(Name, ESearchCase::IgnoreCase); });
+	return F ? F->Relation : EMRRelation::None;
+}
+
+int32 UMRServerClient::WaitingRequests() const
+{
+	int32 N = 0;
+	for (const FMRFriend& F : Friends) N += F.Relation == EMRRelation::Incoming;
+	return N;
+}
+
+void UMRServerClient::SetRelation(const FString& Name, EMRRelation Relation, bool bOnline)
+{
+	Friends.RemoveAll([&](const FMRFriend& E) { return E.Name.Equals(Name, ESearchCase::IgnoreCase); });
+	if (Relation == EMRRelation::None) return;
+	Friends.Add({ Name, Relation, bOnline });
+	Friends.Sort([](const FMRFriend& A, const FMRFriend& B) { return A.Name.Compare(B.Name, ESearchCase::IgnoreCase) < 0; });
+}
+
+void UMRServerClient::Social(uint8 Action, const FString& Name)
+{
+	if (!HasFriends()) return;
+	FWriter W; W.U8(CSocial); W.U8(Action); W.Str(Utf8(Name.TrimStartAndEnd().Left(32)));
+	Link->SendReliable(W.B);
+}
+
+void UMRServerClient::ShareMeetingPoint(const FVector2D& Point, const FString& Label)
+{
+	if (!HasFriends()) return;
+	FWriter W; W.U8(CSocial); W.U8(ActMeet); W.F64(Point.X); W.F64(Point.Y); W.Str(Utf8(Label.TrimStartAndEnd().Left(40)));
+	Link->SendReliable(W.B);
+}
+
+void UMRServerClient::AnswerInvite(uint32 Id, bool bAccept)
+{
+	if (!HasFriends()) return;
+	FWriter W; W.U8(CSocial); W.U8(ActAnswer); W.U32(Id); W.U8(bAccept ? 1 : 0);
+	Link->SendReliable(W.B);
+}
+
+void UMRServerClient::LeaveRideOut()
+{
+	if (!HasFriends()) return;
+	FWriter W; W.U8(CSocial); W.U8(ActLeave);
+	Link->SendReliable(W.B);
+}
+
+bool UMRServerClient::TakeNotice(FString& Out)
+{
+	if (Notices.IsEmpty()) return false;
+	Out = Notices[0];
+	Notices.RemoveAt(0);
+	return true;
+}
+
+bool UMRServerClient::TakeMeetingPoint(FVector2D& Out)
+{
+	if (!NewMeetingPoint.IsSet()) return false;
+	Out = *NewMeetingPoint;
+	NewMeetingPoint.Reset();
+	return true;
+}
+
+void UMRServerClient::HandleSocial(FReader& R)
+{
+	auto Say = [this](const FString& Text)
+	{
+		UE_LOG(LogManchesterRide, Log, TEXT("Friends: %s"), *Text);
+		if (Notices.Num() < 5) Notices.Add(Text);
+	};
+	auto ReadPlace = [&](FMRRideOut& Out)
+	{
+		Out.Host = FromUtf8(R.Str());
+		const double X = R.F64(), Y = R.F64();
+		Out.Point = FVector2D(X, Y);
+		Out.Label = FromUtf8(R.Str());
+	};
+	switch (R.U8())
+	{
+	case SocList:
+	{
+		const uint8 Page = R.U8();
+		if (Page & 1) Friends.Reset();
+		for (int32 N = R.U8(); N > 0 && !R.bBad; --N)
+		{
+			const FString Name = FromUtf8(R.Str());
+			const uint8 Relation = R.U8();
+			const bool bOnline = R.U8() != 0;
+			if (!R.bBad && Relation <= uint8(EMRRelation::Blocked)) SetRelation(Name, EMRRelation(Relation), bOnline);
+		}
+		if (Page & 2)
+		{
+			bSocialReady = true;
+			if (const int32 Waiting = WaitingRequests()) Say(Waiting == 1 ? FString(TEXT("You have a friend request")) : FString::Printf(TEXT("You have %d friend requests"), Waiting));
+		}
+		break;
+	}
+	case SocSet:
+	{
+		const FString Name = FromUtf8(R.Str());
+		const uint8 Relation = R.U8();
+		const bool bOnline = R.U8() != 0;
+		if (!R.bBad && Relation <= uint8(EMRRelation::Blocked)) SetRelation(Name, EMRRelation(Relation), bOnline);
+		break;
+	}
+	case SocResult:
+	{
+		R.U8();
+		const FString Text = FromUtf8(R.Str());
+		if (!R.bBad) Say(Text);
+		break;
+	}
+	case SocNotice:
+	{
+		const uint8 What = R.U8();
+		const FString Name = FromUtf8(R.Str());
+		if (R.bBad) break;
+		if (What == 1) Say(Name + TEXT(" sent you a friend request"));
+		else if (What == 2) Say(Name + TEXT(" accepted your friend request"));
+		else if (What == 3) Say(Name + TEXT(" is online"));
+		break;
+	}
+	case SocRide:
+	{
+		FMRRideOut New;
+		New.Id = R.U32();
+		if (New.Id)
+		{
+			ReadPlace(New);
+			for (int32 N = R.U8(); N > 0 && !R.bBad; --N)
+			{
+				const FString Name = FromUtf8(R.Str());
+				New.Riders.Emplace(Name, R.U8());
+			}
+		}
+		if (R.bBad) break;
+		if (New.Id && New.Host != MyName)
+		{
+			// Joining is something you chose, so the point becomes your waypoint once. Later moves only tell you.
+			if (RideOut.Id != New.Id) NewMeetingPoint = New.Point;
+			else if (!RideOut.Point.Equals(New.Point, 1.0)) Say(New.Host + TEXT(" moved the meeting point"));
+		}
+		RideOut = MoveTemp(New);
+		break;
+	}
+	case SocInvite:
+	{
+		FMRRideOut New;
+		New.Id = R.U32();
+		ReadPlace(New);
+		if (R.bBad || !New.Id) break;
+		if (Invites.RemoveAll([&](const FMRRideOut& E) { return E.Id == New.Id; }) == 0)
+			Say(FString::Printf(TEXT("%s invites you to a ride-out. Answer in Multiplayer, Ride-outs"), *New.Host));
+		if (Invites.Num() < 32) Invites.Add(MoveTemp(New));
+		break;
+	}
+	case SocGone:
+	{
+		const uint32 Id = R.U32();
+		Invites.RemoveAll([&](const FMRRideOut& E) { return E.Id == Id; });
+		break;
+	}
+	default: break;
+	}
+}
+
+// ---------------------------------------------------------------------------
 // Other riders
 // ---------------------------------------------------------------------------
 
@@ -564,6 +836,7 @@ void UMRServerClient::UpdateRiders()
 	for (TPair<uint16, FMRServerRider>& P : Riders)
 	{
 		FMRServerRider& Rd = P.Value;
+		if (Rd.HeroId >= 0) { if (Rd.Actor.IsValid()) DestroyRider(Rd); continue; } // off the bike, fighting (AMRHeroMatch)
 		if (!Rd.bHasState || Rd.VehicleId.IsNone()) continue;
 		// Retain the full network roster. Build expensive meshes only near the local rider.
 		if (const AMRRideVehicle* Me = LocalVehicle())

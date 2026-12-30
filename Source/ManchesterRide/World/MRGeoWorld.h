@@ -18,8 +18,13 @@ struct FMRTerrain
 	int32 MinX = 0, MinY = 0, SpacingCm = 1600, NX = 0, NY = 0;
 	float BaseHeightM = 0.f; // metres above sea level at Unreal Z = 0
 	TArray<int16> Heights;
+	/** Ground raised under bridge approaches (earthworks.bin, Tools/geo_pipeline/raise_bridges.mjs): cm to add at lattice points, in blocks of 32 x 32. */
+	TMap<FIntPoint, TArray<int16>> Earthworks;
 
 	bool Load(const FString& Path);
+	bool LoadEarthworks(const FString& Path);
+	/** Ground mesh corner I, J of the 8 m lattice (cm). */
+	float LatticeZ(int32 I, int32 J) const;
 	/** Bilinear sample of the raw grid (cm). Clamped at the grid edge. */
 	float SampleRaw(double X, double Y) const;
 	/** Height of the GROUND MESH (cm): the triangulated 8 m lattice that the game actually builds and collides with. */
@@ -27,6 +32,18 @@ struct FMRTerrain
 
 	static constexpr double LatticeCm = 800.0;
 };
+
+/**
+ * Surface of a way that carries its own height (a bridge, its approach or an underpass) at a point whose
+ * ground is Ground, where the ground under the way's middle is Centre. Lying on the ground it follows the
+ * ground; from 40 cm clear of it, it is level across. Roads, traffic and trams all use this.
+ */
+inline float MRDeckSurface(float Deck, float Centre, float Ground)
+{
+	return Deck + (Ground - Centre) * (1.f - FMath::Clamp(FMath::Abs(Deck - Centre) / 40.f, 0.f, 1.f));
+}
+
+
 
 /**
  * Streams real Greater Manchester geometry produced by Tools/geo_pipeline
@@ -64,6 +81,10 @@ public:
 	/** Running totals since the city pool started (see FMRCityPool::FStats). */
 	struct FCityStats { int32 StopsAtRed = 0, RedLightsRun = 0, PassedOnGreen = 0, Crossed = 0, UnsafeCrossings = 0, MaxQueue = 0, BoxWaits = 0, SteppedAside = 0, Waiting = 0, Watching = 0; double WalkCm = 0, WalkSeconds = 0; };
 	FCityStats GetCityStats() const;
+#if WITH_EDITOR
+	struct FCityCar { FVector Pos, Forward; float Speed = 0; bool bMotorway = false, bBus = false, bWrongWay = false; int32 Lane = 0; };
+	TArray<FCityCar> GetCityCars() const; // for the checks; slip roads do not count as motorway
+#endif
 	int32 LitSignals() const { return LitHeads; }
 	/** Steaming covers in the loaded cells. */
 	int32 LoadedBoxJunctions() const { int32 N=0; for(const auto& C:Loaded) N+=C.Value.BoxJunctions; return N; }
@@ -73,6 +94,8 @@ public:
 	int32 ReadableSigns() const { return SignPoolUsed; }
 	bool CanArriveAt(FVector2D Point, const AActor* Ignore);
 	bool IsGroundReadyAt(const FVector& Location) const;
+	/** True in an underpass or tunnel, where riders are meant to be below the ground around them. */
+	bool IsBelowStreet(const FVector& Location) const;
 #if WITH_EDITOR
 	/** Scripted checks only. Blocks until nearby cells and the road graph are in, so a fixed-step clock cannot outrun loading. */
 	bool SettleStreaming(double TimeoutSeconds);
@@ -99,6 +122,7 @@ public:
 	{
 		TArray<FVector> Verts;
 		TArray<int32> Tris;
+		TArray<FVector2D> Windows; // per-vertex, buildings only: window bay and storey
 		TArray<FColor> Colors; // per-vertex (buildings: wall colour in RGB, roof slate/tile in A); empty otherwise
 		int32 Group = 0; // index into the material/surface groups
 	};
@@ -136,6 +160,7 @@ public:
 		int32 BoxJunctions = 0;
 		TArray<FSignalHead> Signals;
 		TArray<FSignText> SignTexts;
+		TArray<FBox2D> Sunk; // around each piece of underpass or tunnel
 	};
 
 	/** Calls Fn for every minimap line in the loaded cells that overlaps Area (Unreal X/Y, cm). */
@@ -181,7 +206,7 @@ private:
 	float SignTextTimer = 0.f;
 	void UpdateSignTexts();
 
-	struct FLoadedCell { TArray<TPair<FString, FVector>> Places; TArray<TObjectPtr<UProceduralMeshComponent>> Components; TArray<FMapLine> MapLines; TArray<FVector> LampLights, Vents; TArray<FSignalHead> Signals; TArray<FSignText> SignTexts; int32 BoxJunctions = 0; bool bGroundReady = false; };
+	struct FLoadedCell { TArray<TPair<FString, FVector>> Places; TArray<TObjectPtr<UProceduralMeshComponent>> Components; TArray<FMapLine> MapLines; TArray<FVector> LampLights, Vents; TArray<FSignalHead> Signals; TArray<FSignText> SignTexts; TArray<FBox2D> Sunk; int32 BoxJunctions = 0; bool bGroundReady = false; };
 	// Real lights for the nearest street lamps at night (a fixed pool moved to the closest lamp heads).
 	UPROPERTY(Transient) TArray<TObjectPtr<class UPointLightComponent>> LampPool;
 	float CurrentNight = 0.f;

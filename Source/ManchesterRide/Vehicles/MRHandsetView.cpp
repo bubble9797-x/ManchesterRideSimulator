@@ -53,8 +53,16 @@ void AMRRideVehicle::BuildHandsetCase()
 	FMRMeshSection Rim,Inset;
 	using namespace MRMeshKit;
 	const double Y=MRHandset::Width*.5, Z=MRHandset::Height*.5;
-	Box(Rim,{16,0,0},FQuat::Identity,{14,Y+15,Z+15});
-	Box(Inset,{2,0,0},FQuat::Identity,{3,Y+12,Z+12});
+	// Rounded corners: two crossed slabs with a cylinder in each corner.
+	auto Slab=[&](FMRMeshSection& S,double X,double Thick,double HY,double HZ,double R)
+	{
+		Box(S,{X,0,0},FQuat::Identity,{Thick,HY-R,HZ});
+		Box(S,{X,0,0},FQuat::Identity,{Thick,HY,HZ-R});
+		for(double A:{-1.,1.}) for(double B:{-1.,1.})
+			Tube(S,{X-Thick,A*(HY-R),B*(HZ-R)},{X+Thick,A*(HY-R),B*(HZ-R)},R,R,40,true);
+	};
+	Slab(Rim,16,14,Y+15,Z+15,58);
+	Slab(Inset,2,3,Y+12,Z+12,55);
 	Box(Rim,{14,Y+18,183},FQuat::Identity,{7,4,42});
 	for(double H:{154.,228.}) Box(Rim,{14,-Y-18,H},FQuat::Identity,{7,4,29});
 	for(double H:{-335.,335.})
