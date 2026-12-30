@@ -7,6 +7,10 @@ Updated 30 December 2026. Branch `ride/menus-friends`, draft pull request 3.
 Version 22 / 0.22.0. Builds 20 and 21 plus smooth motorways, open bridges and canopies. Relay 1.6.0 is unchanged, so only the installer is
 offered. The owner approved the release on 30 December 2026. Use Build 23 or later for any changed installer.
 
+State: its checksum is public on `main` and `ride/windows-update`, and the installer is in the live `updates` folder. The running relay offers
+Build 19 until someone types `update push` in its window, or `/update push` in the game as an operator. The live data from before the release
+is in `MR-Backup-Before22` beside the checkout. To go back: `update off`, then move the Build 22 installer out of `updates`.
+
 Frozen in `Saved/Deploy22` (not in Git), built from `27acf375`. Do not rebuild it:
 
 - `ManchesterRide-Setup-22.exe`, 491,677,960 bytes, SHA-256 `370CF57CA3F719B197DB10120E98C10FBFD136322B7BA9943F61BFE7E5785AF9`

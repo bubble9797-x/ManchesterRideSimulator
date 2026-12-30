@@ -1,6 +1,40 @@
+# Discord announcement, Build 22
+
+Not posted. Post it once the live server offers Build 22. It covers everything since Build 19 and fits in one Discord message.
+
+# Manchester Ride Simulator: Build 22
+
+**Motorways you can actually ride**
+- Walls, lamp posts, trees and bridge ends are cleared out of the lanes
+- Motorways climb gently to bridges instead of hitting you with a steep ramp
+- Slip roads and carriageways join level, without a wall or a drop
+
+**No more floating**
+- Kerbs, pavements and road edges sit on the ground
+- Your bike no longer hangs in the air when you ride on or off a kerb
+
+**Bridges and buildings**
+- You can ride under petrol station roofs and car ports again. They had been solid since Build 19
+- Bridge walls keep out of the roads beside them, and fewer buildings block ramps
+- Streets blend into the bridges they join, with fewer ledges
+
+**Fast travel in multiplayer**
+- Set a waypoint, open the map and press **T**. It works in free roam, not in matches or timed routes
+
+**Also new**
+- Your garage is marked on the map, with a waypoint to it in Map & activities
+- Trams stop at 152 real platforms across the county, with people waiting
+
+**How to update**
+Join the Manchester server and accept the update. It's about 490 MB, and your profile, bikes and login are kept.
+
+**Good to know**
+A few small bumps are left on the motorways, and some car park ramps still have a wall in the way. The First Street junction by the Mancunian Way is still untidy. If something stops you, send us a screenshot of the map.
+
+---
 # Discord announcement, Build 19
 
-Not posted. Build 19 is live, so it is ready to post. It fits in one Discord message.
+Replaced by the Build 22 text above.
 
 # Manchester Ride Simulator: Build 19
 
