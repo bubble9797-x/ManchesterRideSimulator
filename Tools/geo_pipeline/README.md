@@ -78,6 +78,11 @@ no pier may stand). A way that comes down where the ground falls away beside it 
 is level across; that happens before junctions are levelled, or side roads meet a ledge. One carriageway of a motorway is as wide as its lanes (`carriageway()` in
 `geo.mjs`), not as the whole motorway.
 
+Motorways do not use these heights as they are, because an approach may start at up to 1 in 5. When the game loads the road
+network, `FMRRouteGraph::Even` in `World/MRRouter.cpp` works out a line for them that never climbs harder than 8% and bends
+gently. It only raises, and stops below bridges and at junctions with ordinary roads. The cells build from that line, so the map
+files stay as they are. `-MRProbe` with the sweep above prints the ground, the road and what stands there at each place it reports.
+
 Licence: OSM data © OpenStreetMap contributors, ODbL 1.0. `data/raw` is a download
 cache and isn't committed.
 

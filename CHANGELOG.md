@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.22.0, Build 22
+
+- Motorways are smooth to ride. They climb gently to bridges and embankments instead of starting with a short steep ramp, and lanes that run beside another carriageway no longer have a step along the edge.
+- The bridge over the M6 slip road near North Ashton no longer hangs over the lane, and the walls of raised motorways keep out of the roads beside them.
+- Petrol station roofs, car ports and other canopies are open again, so you can ride under them. Since Build 19 each one had been a solid block.
+- Buildings leave an opening, or stop at the roof, where a road on a ramp or a bridge runs into them.
+- Streets blend into the raised roads they join instead of ending at a ledge.
+- Trees no longer stand on paths that cross from one map square into the next, and pavements stop where a road goes down into an underpass.
+
 ## 0.21.0, Build 21 (not released)
 
 - Motorways are far clearer to ride. Bridge ends, parapets, walls, lamp posts and trees no longer stand in the lanes, and where two carriageways or a slip road meet they join level instead of with a wall or a drop. Some short steep bumps are left.

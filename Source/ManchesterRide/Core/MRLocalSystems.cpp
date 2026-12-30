@@ -892,7 +892,7 @@ void AMRPlayerController::CheckCityTraffic()
 		// With -MRMotorways it is every motorway and slip road, in strips across its whole width, and a step of 10 cm counts.
 		static const bool bFast=FParse::Param(FCommandLine::Get(),TEXT("MRMotorways"));
 		if (Next<0) for (int32 e=0;e<G->Edges.Num();++e)
-			if (bFast ? G->Edges[e].Motorway() : bRaised ? !MRCity::FRoad{G->Edges[e].Flags}.Sunk() && (G->DeckZ.Contains(G->Edges[e].First) || G->DeckZ.Contains(G->Edges[e].First+G->Edges[e].Num-1)) : MRCity::FRoad{G->Edges[e].Flags}.Sunk())
+			if (bFast ? G->Edges[e].Motorway() : bRaised ? !G->Edges[e].Motorway() && !MRCity::FRoad{G->Edges[e].Flags}.Sunk() && (G->DeckZ.Contains(G->Edges[e].First) || G->DeckZ.Contains(G->Edges[e].First+G->Edges[e].Num-1)) : MRCity::FRoad{G->Edges[e].Flags}.Sunk())
 			{
 				const FVector2f M=G->Points[G->Edges[e].First];
 				Places.FindOrAdd(FIntPoint(FMath::FloorToInt32(M.X/25600),FMath::FloorToInt32(M.Y/25600))).Add(e);
