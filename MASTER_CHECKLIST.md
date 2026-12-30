@@ -225,8 +225,11 @@ asked for the online part on 28 December 2026, which replaces the earlier "stric
 - [V] Build 20 candidate: packaged, upgraded from 14 older installers, offered by relay 1.6.0 on a copy of the live data: `PROGRESS.md`
 - [B] Build 20 release: not needed, Build 21 contains it
 - [V] Build 21 candidate: packaged, upgraded from 15 older installers, offered by relay 1.6.0 on a copy of the live data: `PROGRESS.md`
-- [B] Build 21 release: waits for the owner's approval
-- [~] Motorways clear and joined level: 2 obstacles of 40 cm and more left in 91 km, 218 before in 51 km; short bumps remain: `PROGRESS.md`
+- [B] Build 21 release: not needed, Build 22 contains it
+- [V] Build 22: packaged, upgraded from 16 older installers, offered by relay 1.6.0 on a copy of the live data: `PROGRESS.md`
+- [~] Motorways clear and joined level: 46 bumps in 91 km, 1 of 40 cm or more (147 in Build 21): `PROGRESS.md`
+- [~] Bridges and underpasses on ordinary roads: 29 places in one twelfth of the county, 59 in Build 21; 13 are in one car park building: `PROGRESS.md`
+- [V] Petrol station roofs, car ports and canopies can be ridden under: pictures
 - [V] Bike does not hang in the air at kerbs: sim, 72 rides and 12 times parked in the editor build
 
 Extra evidence words: **heroes**, **garage**, **models**, **park** = headless checks in `Tools/Test-OfflineOverhaul.ps1` or the

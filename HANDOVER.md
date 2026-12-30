@@ -2,7 +2,26 @@
 
 Updated 30 December 2026. Branch `ride/menus-friends`, draft pull request 3.
 
-## Build 21 candidate, not released
+## Build 22
+
+Version 22 / 0.22.0. Builds 20 and 21 plus smooth motorways, open bridges and canopies. Relay 1.6.0 is unchanged, so only the installer is
+offered. The owner approved the release on 30 December 2026. Use Build 23 or later for any changed installer.
+
+Frozen in `Saved/Deploy22` (not in Git), built from `27acf375`. Do not rebuild it:
+
+- `ManchesterRide-Setup-22.exe`, 491,677,960 bytes, SHA-256 `370CF57CA3F719B197DB10120E98C10FBFD136322B7BA9943F61BFE7E5785AF9`
+
+How motorways work now: `FMRRouteGraph::Even` in `World/MRRouter.cpp` gives them a line of at most 8% that only rises, when the road network
+loads. `EvenOut` in `BuildCell` cuts each motorway into plain and raised pieces along it, and `EvenPieces` hands over the neighbours'.
+The map files are unchanged. `-MRProbe` with `-MRSunkCheck` prints the ground, the road and what stands there at each place it reports.
+
+Known problems in it:
+
+- The junction of First Street and the Mancunian Way, 53.47005,-2.24640, is untidy: the map has 60 short cycle track pieces there on a hump.
+- 46 small bumps in the 91 km of motorway looked at. The highest, 42 cm, is at a fork on the M60 at 53.43600,-2.31300.
+- Car park ramps inside buildings, such as 53.42362,-2.32308 in Sale, still have walls in the way.
+
+## Build 21 candidate, not released, replaced by Build 22
 
 Version 21 / 0.21.0. Build 20 plus clear motorways and no floating at kerbs. Relay 1.6.0 is unchanged, so only the installer would be
 offered. A release needs the owner's approval.

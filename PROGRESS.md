@@ -1,4 +1,42 @@
-# Build 21 candidate, 30 December 2026, not released
+# Build 22, 30 December 2026
+
+Smooth motorways, open bridges and canopies. Asked for by the owner: fix the bumps and the bridges, then release. Game source `27acf375`.
+File and hash are in `HANDOVER.md`. It contains Builds 20 and 21, which were never released.
+
+What was wrong:
+
+- Bridge approaches in the map data start at up to 1 in 5. The game now works out a line of its own for motorways, at most 8% steep and rounded.
+- Every petrol station roof, car port and canopy was a solid block since Build 19: a rule for buildings under bridges also caught them.
+- Buildings were solid across car park ramps and other raised service roads that run into them.
+- A square planted trees on paths that belong to the square next door, and paved over streets that go down into an underpass.
+- A street of the next square that passes under a bridge was only half known here, so an approach could be a solid wall across it.
+
+| Test, same places as for Build 21 | Build 21 | Build 22 |
+|---|---|---|
+| Motorways, four samples, 91 km | 147 places | 46 places, 1 of 40 cm or more (42 cm), 0 real holes |
+| Raised ordinary roads, one twelfth of the county | 41 places | 17 places, 13 of them in one car park building in Sale |
+| Underpasses, one twelfth | 18 places | 12 places |
+| Kerbs, 72 rides and 12 times parked | pass | pass, longest a wheel hung 0.25 s |
+| Motorway traffic at Worsley | 5 cars, check wants 6 | 5 of 5 checks, 6 cars, none touching |
+
+**The three road checks still fail**, as they want no places at all. They also report 16 readings without a surface on the car park ramp at
+53.42358,-2.32306, one in an underpass, and two at 53.58599,-2.15822 where the probe shows road.
+
+| Test | Observed result |
+|---|---|
+| `Tools/Test-OfflineOverhaul.ps1` | All pass: 26,960 and 26,964 simulation checks, Heroes 23, Garage 13, City 8, Phone 82 rendered, relay 11 |
+| Menu check, and the relay with `allow-player-teleport=false` | 44 pass, 11 pass |
+| Go tests and vet | pass |
+| Time to build the same 37 map squares | 109 s, 112 s before |
+| M6 slip road bridge near North Ashton | 0 places in the way, 4 in Build 21 |
+| Game unpacked from the installer | All 21,136 map cell sizes and the other map files match, responsive for 30 samples, exit 0, real profile unchanged |
+| Two of those games on a throwaway relay 1.6.0 | Both joined free roam as 0.22.0 and left cleanly. No keys were pressed |
+| Upgrade | Installers 4, 5, 6 and 9 to 21 each become Build 22 with matching files and player files kept |
+| Relay 1.6.0 on a copy of the live data | Offers Build 22 to builds 1 to 21. Full download with the Build 3 protocol matched. All accounts kept |
+
+Not tested: riding the motorways in the packaged game (the sweeps exist only in editor builds), the other 11 twelfths of raised roads and underpasses, frame times, the setup window itself, two PCs over the internet.
+
+# Build 21 candidate, 30 December 2026, not released, replaced by Build 22
 
 Motorways, kerbs and floating road parts. Reported by the owner: things blocking the motorway, floating roads and kerbs, and the bike floating at kerbs.
 Game source `cd268478`. File and hash are in `HANDOVER.md`.
