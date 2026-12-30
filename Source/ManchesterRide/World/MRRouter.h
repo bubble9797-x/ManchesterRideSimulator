@@ -28,6 +28,15 @@ struct MANCHESTERRIDE_API FMRRouteGraph
 	TArray<TArray<int32>> Buckets;
 	TArray<int32> Stray; // edges that are not part of the main network
 
+	/** Smooth heights for motorways and slip roads. Bridge approaches start at up to 1 in 5, which throws a bike in the air at speed.
+	 *  Per edge that needs any: where its heights start in EvenZ, one for every piece of up to EvenCm of each of its segments. */
+	static constexpr float EvenCm = 400.f;
+	TMap<int32, int32> EvenAt;
+	TArray<float> EvenZ;
+	void Even(const struct FMRTerrain& T);
+	/** Calls Fn(A, B, Za, Zb) for each of those pieces. False if this edge has no such heights. */
+	bool EvenPieces(int32 Edge, TFunctionRef<void(const FVector2D&, const FVector2D&, float, float)> Fn) const;
+
 	/** Starts loading on first call; returns null until ready (or if routes.bin is missing). */
 	static TSharedPtr<const FMRRouteGraph> Get();
 

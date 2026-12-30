@@ -43,6 +43,8 @@ inline float MRDeckSurface(float Deck, float Centre, float Ground)
 	return Deck + (Ground - Centre) * (1.f - FMath::Clamp(FMath::Abs(Deck - Centre) / 40.f, 0.f, 1.f));
 }
 
+
+
 /**
  * Streams real Greater Manchester geometry produced by Tools/geo_pipeline
  * (Content/GeoData/cell_X_Y.json) around the local viewer and builds it as

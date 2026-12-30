@@ -189,6 +189,8 @@ namespace GeoBuild
 		TFunction<float(const FVector2D&, float)> Bed; // the ground as this way takes it, for a point and the ground there
 		bool bSkirt = false; // slope the sides down to the ground
 		TFunction<bool(const FVector2D&)> Cut; // the ground is dug away here, so no such side
+		TFunction<bool(const FVector&)> Thin; // little headroom on a lane under this point of a bridge
+		TFunction<float(const FVector&)> Trim; // how far the edge of a bridge or an approach stands in the lane of a road that lies lower
 		FVector2D GoesOn[2] = { FVector2D::ZeroVector, FVector2D::ZeroVector }; // which way the road goes on past its first and last point, if it does
 		bool bMeets = false; // Level counts on the ground too, so a piece on it and a piece above it join without a step
 		TFunction<float(const FVector2D&, float, const FVector2D&, float)> Level; // middle of the way and half its width, a point across it, its height: the height once ways drawn into each other agree
@@ -213,9 +215,15 @@ namespace GeoBuild
 		const FVector Up = FVector::UpVector;
 		auto High = [&](double Z) { return FVector(0, 0, Z); };
 		auto Ground = [&](const FVector& P) { return FVector(P.X, P.Y, GroundAt(T, P.X, P.Y)); };
+		auto Slab = [&](const FVector& P) { return P - High(Body.Thin && Body.Thin(P) ? 22.0 : 80.0); }; // its underside
 		auto Across = [&](int32 Row, int32 c) { return FVector(FVector2D(Grid[Row * Cols + c] - Grid[Row * Cols + (c ? 0 : Cols - 1)]).GetSafeNormal(), 0.f); }; // outwards
 		// Height of the parapet at each point of an edge. It grows out of the road over a short stretch.
-		auto Guard = [&](int32 Row) { return (bUp ? 100.f : 95.f) * FMath::Clamp(((bUp ? Lift[Row] : -Lift[Row]) - 50.f) / 40.f, 0.f, 1.f); };
+		auto Guard = [&](int32 Row, int32 c)
+		{
+			float Drop = bUp ? Lift[Row] : -Lift[Row];
+			if (bUp && Body.bMeets) { const FVector& E = Grid[Row * Cols + c]; Drop = FMath::Min(Drop, float(E.Z - Ground(E + Across(Row, c) * 60.0).Z)); } // on a hillside the upper edge has none
+			return (bUp ? 100.f : 95.f) * FMath::Clamp((Drop - 50.f) / 40.f, 0.f, 1.f);
+		};
 		// An approach is solid, but where a street passes under it with room to spare it is a bridge: no wall down into the street.
 		TArray<bool> Open;
 		Open.Init(false, Rows);
@@ -240,7 +248,7 @@ namespace GeoBuild
 					if (i == 0 && !(Body.Ends & 4)) A -= On;
 					if (i + 2 == Rows && !(Body.Ends & 8)) B += On;
 				}
-				const FSide Whole{ A, B, Oa, Ob, Lift[i], Lift[i + 1], Guard(i), Guard(i + 1), false };
+				const FSide Whole{ A, B, Oa, Ob, Lift[i], Lift[i + 1], Guard(i, c), Guard(i + 1, c), false };
 				// Where two sunk ways meet, neither has a wall across the other: keep only the half metres that stand clear.
 				const int32 Steps = Body.InRoad ? FMath::Max(1, FMath::CeilToInt32(FVector::Dist2D(A, B) / 50.0)) : 1;
 				// Under a third one the wall stops below it.
@@ -287,7 +295,7 @@ namespace GeoBuild
 				if (bUp && FMath::Max(Side.La, Side.Lb) > 15.f)
 				{
 					const bool bBank = Body.Kind == EBody::Bank && !Side.bOpen;
-					const FVector La = bBank ? FVector(A.X, A.Y, FMath::Min(Ground(A).Z, A.Z) - 40.0) : A - High(80), Lb = bBank ? FVector(B.X, B.Y, FMath::Min(Ground(B).Z, B.Z) - 40.0) : B - High(80);
+					const FVector La = bBank ? FVector(A.X, A.Y, FMath::Min(Ground(A).Z, A.Z) - 40.0) : Slab(A), Lb = bBank ? FVector(B.X, B.Y, FMath::Min(Ground(B).Z, B.Z) - 40.0) : Slab(B);
 					Quad(W, A, B, Lb, La, Out);
 				}
 				const float Ga = Side.Ga, Gb = Side.Gb;
@@ -342,7 +350,7 @@ namespace GeoBuild
 					Quad(W, Edge(i, c, -20), Edge(i, c + 1, -20), Ground(Edge(i, c + 1, 0)) - High(40), Ground(Edge(i, c, 0)) - High(40), On);
 			}
 			if (Open[i] || Body.Kind == EBody::Slab && FMath::Max(Lift[i], Lift[i + 1]) > 15.f)
-				for (int32 c = 0; c + 1 < Cols; ++c) Quad(W, Edge(i, c, -80), Edge(i, c + 1, -80), Edge(i + 1, c + 1, -80), Edge(i + 1, c, -80), -Up);
+				for (int32 c = 0; c + 1 < Cols; ++c) Quad(W, Slab(Edge(i, c, 0)), Slab(Edge(i, c + 1, 0)), Slab(Edge(i + 1, c + 1, 0)), Slab(Edge(i + 1, c, 0)), -Up);
 			if (Body.Kind != EBody::Tunnel) continue;
 			Quad(W, Edge(i, 0, Body.Room), Edge(i, Cols - 1, Body.Room), Edge(i + 1, Cols - 1, Body.Room), Edge(i + 1, 0, Body.Room), -Up);
 			if (Body.Lamps && i % 3 == 1)
@@ -363,7 +371,7 @@ namespace GeoBuild
 				for (int32 c = 0; c + 1 < Cols; ++c)
 				{
 					const FVector U = Edge(Row, c, -1), V = Edge(Row, c + 1, -1);
-					Quad(W, U, V, bHangs ? V - High(80) : Ground(V) - High(40), bHangs ? U - High(80) : Ground(U) - High(40), Away);
+					Quad(W, U, V, bHangs ? Slab(V) : Ground(V) - High(40), bHangs ? Slab(U) : Ground(U) - High(40), Away);
 				}
 			if ((Body.Ends & (4 << End)) && !(Body.InRoad && (Body.InRoad((A + B) * 0.5 + Away * 60.0) || Body.InRoad((A + B) * 0.5 - Away * 60.0) && Body.Kind == EBody::Cutting && Lift[Row] > -100.f))) // the way stops down here
 			{
@@ -472,9 +480,16 @@ namespace GeoBuild
 					Grid.Add(FVector(P, Body.Level(Pts[i], H, P, MRDeckSurface(DeckZ[i], DeckZ[i] - Lift[i], Under)) + Offset));
 					continue;
 				}
-				Grid.Add(FVector(P, !bDeck ? (Body.Level ? Body.Level(Pts[i], H, P, Under) : Under) + Offset : bRamp ? Under + DeckZ[i] : MRDeckSurface(Body.Level ? FMath::Lerp(DeckZ[i], Body.Level(Pts[i], H, P, DeckZ[i]), FMath::Clamp(FMath::Abs(Lift[i]) / 80.f, 0.f, 1.f)) : DeckZ[i], DeckZ[i] - Lift[i], Under) + Offset)); // none where it comes down to the ground: the piece it joins there has none either
+				Grid.Add(FVector(P, !bDeck ? (Body.Level ? Body.Level(Pts[i], H, P, Under) : Under) + Offset : bRamp ? Under + DeckZ[i] : MRDeckSurface(Body.Level ? FMath::Lerp(DeckZ[i], Body.Level(Pts[i], H, P, DeckZ[i]), FMath::Clamp(FMath::Abs(Lift[i]) / (Body.bSunk ? 15.f : 80.f), 0.f, 1.f)) : DeckZ[i], DeckZ[i] - Lift[i], Under) + Offset)); // none where it comes down to the ground: the piece it joins there has none either
 			}
 		}
+		if (Body.Trim)
+			for (int32 i = 0; i < Pts.Num(); ++i)
+				for (const int32 c : { 0, Cols - 1 })
+				{
+					FVector& E = Grid[i * Cols + c];
+					if (const float In = Body.Trim(E); In > 0.f) E += FVector(FVector2D(Grid[i * Cols + (c ? 0 : Cols - 1)] - E).GetSafeNormal() * In, 0.0);
+				}
 		// Crest pass: on convex ground (hill crests, humps) a flat quad between vertices can dip under
 		// the terrain. Lift the corners of every triangle until the ground is at least 6 cm below it.
 		// Verified on the real county data by Tools/geo_pipeline/test_ground.mjs.
@@ -494,6 +509,23 @@ namespace GeoBuild
 				}
 			}
 			for (int32 K = 0; K < Grid.Num(); ++K) Grid[K].Z += Poke[K];
+		}
+		// Where another carriageway begins beside it, or a bank, the edge of a motorway would jump up. It rises to that little by little,
+		// measured against the middle of the road. The ends stay as they are: the next piece of road joins there.
+		if (Body.bMeets && Pts.Num() > 2)
+		{
+			constexpr double Gain = 0.07;
+			TArray<double> At; At.Add(0.0); // along the road
+			for (int32 i = 1; i < Pts.Num(); ++i) At.Add(At.Last() + FVector2D::Distance(Pts[i - 1], Pts[i]));
+			TArray<double> Mid, Up; Mid.SetNum(Pts.Num()); Up.SetNum(Pts.Num());
+			for (int32 i = 0; i < Pts.Num(); ++i) Mid[i] = (Grid[i * Cols + (Cols - 1) / 2].Z + Grid[i * Cols + Cols / 2].Z) * 0.5;
+			for (int32 c = 0; c < Cols; ++c)
+			{
+				for (int32 i = 0; i < Pts.Num(); ++i) Up[i] = Grid[i * Cols + c].Z - Mid[i];
+				for (int32 i = 1; i < Pts.Num(); ++i) Up[i] = FMath::Max(Up[i], Up[i - 1] - (At[i] - At[i - 1]) * Gain);
+				for (int32 i = Pts.Num() - 2; i >= 0; --i) Up[i] = FMath::Max(Up[i], Up[i + 1] - (At[i + 1] - At[i]) * Gain);
+				for (int32 i = 0; i < Pts.Num(); ++i) { double& Z = Grid[i * Cols + c].Z; Z += FMath::Min(Up[i] + Mid[i] - Z, FMath::Min(At[i], At.Last() - At[i]) * Gain); }
+			}
 		}
 		if (Body.Edges)
 		{
@@ -689,7 +721,7 @@ namespace GeoBuild
 				float Z = ZMin;
 				for (const FArch& Arch : Arches)
 					for (int32 j = 0; j + 1 < Arch.Pts.Num(); ++j)
-						if (FVector2D::DistSquared(P, FMath::ClosestPointOnSegment2D(P, Arch.Pts[j], Arch.Pts[j + 1])) < FMath::Square(Arch.HalfW)) { Z = FMath::Max(Z, Arch.Head); break; }
+						if (FVector2D::DistSquared(P, FMath::ClosestPointOnSegment2D(P, Arch.Pts[j], Arch.Pts[j + 1])) < FMath::Square(Arch.HalfW)) { Z = FMath::Min(ZMax, FMath::Max(Z, Arch.Head)); break; }
 				return Z;
 			};
 			for (int32 k = 0; k < N;)
@@ -1349,7 +1381,7 @@ namespace GeoBuild
 		}
 		/** Where the way with its middle at Mid is drawn into one of these at nearly the same height, the higher (Sign 1) or lower (-1)
 		 *  surface counts. It fades out over 4 m beside the other way, so there is no ledge between them. */
-		float Agree(const FVector2D& Mid, float Half, const FVector2D& P, float Z, float Sign, float Early = 0.f, float Own = 0.f) const
+		float Agree(const FVector2D& Mid, float Half, const FVector2D& P, float Z, float Sign, float Early = 0.f, float Own = 0.f, float Limit = 225.f) const
 		{
 			float Best = Z;
 			const TArray<int32>* L = Cells.Find(FIntPoint(FMath::FloorToInt32(P.X / Bucket), FMath::FloorToInt32(P.Y / Bucket)));
@@ -1368,7 +1400,7 @@ namespace GeoBuild
 				if (Weight <= 0.f) continue;
 				const float Here = FMath::Lerp(S.Z, S.Z1, static_cast<float>(FVector2D::Distance(S.A, On) / FMath::Max(1.0, FVector2D::Distance(S.A, S.B))));
 				const float Apart = FMath::Abs(Here - (Early > 0.f ? Own : Z)); // Own: the height in the middle, so that all of it decides alike
-				const float Most = Early > 0.f ? 225.f : 260.f; // a motorway may pass under a low bridge
+				const float Most = Early > 0.f ? Limit : 260.f; // a motorway may pass under a low bridge
 				if ((Here - Z) * Sign <= 0.f || Apart > Most) continue;
 				const float To = FMath::Lerp(Z, Here, Weight * FMath::Min(1.f, (Most - Apart) / (Early > 0.f ? 60.f : 80.f))); // too far apart to be one road: let go little by little, not at a ledge
 				if ((To - Best) * Sign > 0.f) Best = To;
@@ -1401,6 +1433,21 @@ namespace GeoBuild
 					if ((D | Dir) > Best) { Best = D | Dir; Out = D; }
 				}
 		}
+		/** The height at P of the one of these ways that runs along here, heading Dir. */
+		bool HeightAlong(const FVector2D& P, const FVector2D& Dir, float& Z) const
+		{
+			double Best = 30.0;
+			if (const TArray<int32>* L = Cells.Find(FIntPoint(FMath::FloorToInt32(P.X / Bucket), FMath::FloorToInt32(P.Y / Bucket))))
+				for (const int32 Id : *L)
+				{
+					const FRoadSeg& S = Segs[Id];
+					const FVector2D On = FMath::ClosestPointOnSegment2D(P, S.A, S.B);
+					const double D = FVector2D::Distance(P, On);
+					if (D >= Best || FMath::Abs((S.B - S.A).GetSafeNormal() | Dir) < 0.97) continue;
+					Best = D; Z = FMath::Lerp(S.Z, S.Z1, static_cast<float>(FVector2D::Distance(S.A, On) / FMath::Max(1.0, FVector2D::Distance(S.A, S.B))));
+				}
+			return Best < 30.0;
+		}
 		/** Whether one of these ways runs along the line A-B itself. */
 		bool Has(const FVector2D& A, const FVector2D& B) const
 		{
@@ -1420,14 +1467,14 @@ namespace GeoBuild
 			return true;
 		}
 		/** Whether P lies on one of these ways, at its height and at least In from its edge. */
-		bool Covers(const FVector& P, double In, double Tall = 150.0) const
+		bool Covers(const FVector& P, double In, double Tall = 150.0, double Past = 1.0) const
 		{
 			if (const TArray<int32>* L = Cells.Find(FIntPoint(FMath::FloorToInt32(P.X / Bucket), FMath::FloorToInt32(P.Y / Bucket))))
 				for (const int32 Id : *L)
 				{
 					const FRoadSeg& S = Segs[Id];
 					const FVector2D On = FMath::ClosestPointOnSegment2D(FVector2D(P), S.A, S.B), Off = FVector2D(P) - On;
-					if (Off.Size() >= S.HalfW - In || FMath::Abs(Off | (S.B - S.A).GetSafeNormal()) > 1.0) continue;
+					if (Off.Size() >= S.HalfW - In || FMath::Abs(Off | (S.B - S.A).GetSafeNormal()) > Past) continue; // Past: the outer side of a bend belongs to neither of its pieces
 					if (FMath::Abs(FMath::Lerp(S.Z, S.Z1, static_cast<float>(FVector2D::Distance(S.A, On) / FMath::Max(1.0, FVector2D::Distance(S.A, S.B)))) - P.Z) < Tall) return true;
 				}
 			return false;
@@ -2540,6 +2587,82 @@ namespace GeoBuild
 		TArray<FLot> Lots;
 		TArray<FBox2D> Occupied;
 		TArray<FVector2D> ThroughSamples; // every 3 m along public streets (not service roads): buildings on these get a passage
+		// Motorways follow a smoother line than the map gives them (FMRRouteGraph::Even). Where that lies above the ground, the road
+		// is a piece of its own, with heights.
+		struct FPiece { TArray<FVector2D> Pts; TArray<float> Deck; bool bRaised; };
+		FSegGrid Even;
+		auto EvenOut = [&](const FString& Kind, bool bLow, const TArray<FVector2D>& Pts, const TArray<float>& Deck, bool bRaised)
+		{
+			TArray<FPiece> Out;
+			if (bLow || Kind != TEXT("motorway") || Even.Segs.IsEmpty() || Pts.Num() < 2) { Out.Add({ Pts, Deck, bRaised }); return Out; }
+			const bool bDeck = Deck.Num() == Pts.Num();
+			TArray<FVector2D> P; TArray<float> Z, Up; TArray<bool> Own; // Own: a point of the map, not one between
+			for (int32 i = 0; i + 1 < Pts.Num(); ++i)
+			{
+				const FVector2D Dir = (Pts[i + 1] - Pts[i]).GetSafeNormal();
+				const int32 N = FMath::Max(1, FMath::CeilToInt32(FVector2D::Distance(Pts[i], Pts[i + 1]) / FMRRouteGraph::EvenCm));
+				for (int32 k = i ? 1 : 0; k <= N; ++k)
+				{
+					const double F = double(k) / N;
+					const FVector2D Q = FMath::Lerp(Pts[i], Pts[i + 1], F);
+					const float G = GroundAt(T, Q.X, Q.Y), Was = bDeck ? FMath::Max(G, FMath::Lerp(Deck[i], Deck[i + 1], static_cast<float>(F))) : G;
+					float To = Was;
+					Even.HeightAlong(Q, Dir, To);
+					P.Add(Q); Own.Add(k == 0 || k == N); Up.Add(FMath::Max(0.f, To - Was)); Z.Add(FMath::Max(To, Was));
+				}
+			}
+			if (!Up.ContainsByPredicate([](float U) { return U > 2.f; })) { Out.Add({ Pts, Deck, bRaised }); return Out; }
+			TArray<bool> High; // per stretch between two points
+			for (int32 i = 0; i + 1 < P.Num(); ++i) High.Add(bDeck || FMath::Max(Up[i], Up[i + 1]) > 2.f);
+			for (int32 i = 0; i < High.Num();) // no scraps of plain road between two raised pieces
+			{
+				int32 End = i; double Len = 0.0;
+				while (End < High.Num() && High[End] == High[i]) { Len += FVector2D::Distance(P[End], P[End + 1]); ++End; }
+				if (!High[i] && i > 0 && End < High.Num() && Len < 2500.0) for (int32 k = i; k < End; ++k) High[k] = true;
+				i = End;
+			}
+			for (int32 i = 0; i < High.Num();)
+			{
+				int32 End = i;
+				while (End < High.Num() && High[End] == High[i]) ++End;
+				FPiece Piece{ {}, {}, bDeck ? bRaised : High[i] };
+				for (int32 k = i, Last = i; k <= End; ++k)
+				{
+					bool bKeep = k == i || k == End || Own[k];
+					if (!bKeep && High[i]) // one between two points stays only where the line bends there
+						for (int32 m = Last + 1; m <= k && !bKeep; ++m)
+							bKeep = FMath::Abs(FMath::Lerp(Z[Last], Z[k + 1], static_cast<float>(FVector2D::Distance(P[Last], P[m]) / FMath::Max(1.0, FVector2D::Distance(P[Last], P[k + 1])))) - Z[m]) > 1.f;
+					if (!bKeep) continue;
+					Piece.Pts.Add(P[k]);
+					if (High[i]) Piece.Deck.Add(Z[k]);
+					Last = k;
+				}
+				Out.Add(MoveTemp(Piece));
+				i = End;
+			}
+			return Out;
+		};
+		const TSharedPtr<const FMRRouteGraph> Net = FMRRouteGraph::Wait(30.0);
+		auto Slot = [](double V, float Min, int32 N) { return FMath::Clamp(FMath::FloorToInt32((V - Min) / FMRRouteGraph::BucketCm), 0, N - 1); };
+		if (Net && Net->GridW && Net->EvenAt.Num() && Root->TryGetArrayField(TEXT("roads"), Roads))
+		{
+			FBox2D Fast(ForceInit); // where this cell's motorways run
+			for (const TSharedPtr<FJsonValue>& V : *Roads)
+				if (V->AsObject()->GetStringField(TEXT("kind")) == TEXT("motorway")) for (const FVector2D& P : ReadPts(V->AsObject()->GetArrayField(TEXT("pts")))) Fast += P;
+			if (Fast.bIsValid)
+			{
+				TSet<int32> Seen(Net->Stray);
+				for (int32 By = Slot(Fast.Min.Y, Net->GridMin.Y, Net->GridH); By <= Slot(Fast.Max.Y, Net->GridMin.Y, Net->GridH); ++By)
+					for (int32 Bx = Slot(Fast.Min.X, Net->GridMin.X, Net->GridW); Bx <= Slot(Fast.Max.X, Net->GridMin.X, Net->GridW); ++Bx)
+						Seen.Append(Net->Buckets[By * Net->GridW + Bx]);
+				for (const int32 e : Seen)
+					Net->EvenPieces(e, [&](const FVector2D& A, const FVector2D& B, float Za, float Zb)
+					{
+						FBox2D Box(ForceInit); Box += A; Box += B;
+						if (Fast.Intersect(Box.ExpandBy(100.0))) Even.Add({ A, B, 0.f, Za, Zb });
+					});
+			}
+		}
 		const TArray<TSharedPtr<FJsonValue>>* Beyond; // sunk ways of other cells that touch the ones here (raise_bridges.mjs)
 		if (Root->TryGetArrayField(TEXT("below"), Beyond))
 			for (const TSharedPtr<FJsonValue>& V : *Beyond)
@@ -2592,10 +2715,13 @@ namespace GeoBuild
 				R->TryGetNumberField(TEXT("width"), Width);
 				R->TryGetNumberField(TEXT("surface"), Surface);
 				const TArray<TSharedPtr<FJsonValue>>& PtsJson = R->GetArrayField(TEXT("pts"));
-				const TArray<FVector2D> Pts = ReadPts(PtsJson);
-				const bool bDeck = ReadDeckZ(PtsJson).Num() > 0;
+				for (const FPiece& Piece : EvenOut(Kind, bTunnel || bSunk, ReadPts(PtsJson), ReadDeckZ(PtsJson), bRaised))
+				{
+				const TArray<FVector2D>& Pts = Piece.Pts;
+				const TArray<float>& Heights = Piece.Deck;
+				const bool bDeck = Heights.Num() > 0;
+				bRaised = Piece.bRaised;
 				if (bSunk) Sunk.Add(FBox2D(Pts).ExpandBy(Width * 50.0 + 300.0));
-				const TArray<float> Heights = ReadDeckZ(PtsJson);
 				if (bDeck && !bTunnel) for (int32 i = 0; i + 1 < Pts.Num(); ++i) (bSunk ? Below : Above).Add({ Pts[i], Pts[i + 1], static_cast<float>(Width) * 50.f + (bSunk ? 40.f : 0.f), Heights[i], Heights[i + 1] });
 				if (bDeck && bTunnel) for (int32 i = 0; i + 1 < Pts.Num(); ++i) Bored.Add({ Pts[i], Pts[i + 1], static_cast<float>(Width) * 50.f + 40.f, Heights[i], Heights[i + 1] });
 				if (bDeck && bSunk)
@@ -2642,17 +2768,18 @@ namespace GeoBuild
 					const int32 N = FMath::Max(1, FMath::CeilToInt(FVector2D::Distance(Pts[i], Pts[i + 1]) / 300.0));
 					for (int32 k = 0; k < N; ++k) ThroughSamples.Add(FMath::Lerp(Pts[i], Pts[i + 1], static_cast<double>(k) / N));
 				}
+				}
 			}
 		}
 		// A road is built by one cell only, but may run through several. The road network knows those of the cells next door,
 		// so that this one puts no tree, lamp post, kerb or house on them.
-		if (const TSharedPtr<const FMRRouteGraph> Net = FMRRouteGraph::Wait(30.0); Net && Net->GridW)
+		if (Net && Net->GridW)
 		{
 			// Its own roads may run on far beyond it, with their lamps, kerbs and railings.
-			FBox2D Zone(FVector2D(Cell) * CellSizeCm, FVector2D(Cell) * CellSizeCm + FVector2D(CellSizeCm));
+			const FBox2D Home(FVector2D(Cell) * CellSizeCm, FVector2D(Cell) * CellSizeCm + FVector2D(CellSizeCm));
+			FBox2D Zone = Home;
 			for (const FSegGrid* Own : { &Carriage, &Above }) for (const FRoadSeg& S : Own->Segs) { Zone += S.A; Zone += S.B; }
 			Zone = Zone.ExpandBy(3000.0);
-			auto Slot = [](double V, float Min, int32 N) { return FMath::Clamp(FMath::FloorToInt32((V - Min) / FMRRouteGraph::BucketCm), 0, N - 1); };
 			TSet<int32> Seen;
 			TArray<int32> Near = Net->Stray;
 			for (int32 By = Slot(Zone.Min.Y, Net->GridMin.Y, Net->GridH); By <= Slot(Zone.Max.Y, Net->GridMin.Y, Net->GridH); ++By)
@@ -2664,8 +2791,32 @@ namespace GeoBuild
 				Seen.Add(e, &bSeen);
 				const FMRRouteGraph::FEdge& E = Net->Edges[e];
 				const MRCity::FRoad Way{ E.Flags };
-				if (bSeen || (Way.Kind() > 3 && !Way.Motorway())) continue; // streets, service roads and motorways
+				if (bSeen) continue;
 				const float Half = Way.Width() * 0.5f;
+				if (Way.Kind() > 3 && !Way.Motorway()) // a path: only nothing may grow on it
+				{
+					for (int32 i = 0; i + 1 < E.Num; ++i)
+					{
+						const FVector2D A(Net->Points[E.First + i]), B(Net->Points[E.First + i + 1]);
+						FBox2D Box(ForceInit); Box += A; Box += B;
+						if (Home.Intersect(Box.ExpandBy(Half + 400.f))) AllWays.Add({ A, B, Half, 0.f });
+					}
+					continue;
+				}
+				if (Net->EvenPieces(e, [&](const FVector2D& A, const FVector2D& B, float Za, float Zb)
+					{
+						FBox2D Box(ForceInit); Box += A; Box += B;
+						if (!Zone.Intersect(Box.ExpandBy(Half)) || Carriage.Has(A, B) || Above.Has(A, B)) return;
+						const FRoadSeg Seg{ A, B, Half, Za, Zb };
+						const float Up = FMath::Max(Za - GroundAt(T, A.X, A.Y), Zb - GroundAt(T, B.X, B.Y));
+						if (Up > 1.f) Passing.Add(Seg);
+						if (Up < 60.f)
+						{
+							Carriage.Add(Seg); Street.Add(Seg);
+							if (Zone.IsInside(A)) ThroughSamples.Add(A);
+						}
+						AllWays.Add(Seg);
+					})) continue;
 				for (int32 i = 0; i + 1 < E.Num; ++i)
 				{
 					const FVector2D A(Net->Points[E.First + i]), B(Net->Points[E.First + i + 1]);
@@ -2729,13 +2880,17 @@ namespace GeoBuild
 				// Height above the ground mesh (cm): distinct per class so overlapping ribbons don't z-fight.
 				const float Z = G == MajorRoad ? 12.f : (G == Paving ? 16.f : (G == Water ? 6.f : (G == Rail ? 8.f : 10.f)));
 				const TArray<TSharedPtr<FJsonValue>>& PtsJson = R->GetArrayField(TEXT("pts"));
-				const TArray<FVector2D> Pts = ReadPts(PtsJson);
-				const TArray<float> Deck = ReadDeckZ(PtsJson);
+				bool bRaised = false, bSunken = false;
+				R->TryGetBoolField(TEXT("sunk"), bSunken);
+				R->TryGetBoolField(TEXT("raised"), bRaised);
+				for (const FPiece& Piece : EvenOut(Kind, bTunnel || bSunken, ReadPts(PtsJson), ReadDeckZ(PtsJson), bRaised))
+				{
+				const TArray<FVector2D>& Pts = Piece.Pts;
+				const TArray<float>& Deck = Piece.Deck;
 				if (bTunnel && Deck.IsEmpty()) continue; // no room to go under here: stays shut
 				FBody Body, Marks; // the way itself, and what is painted on it
-				bool bRaised = false;
-				R->TryGetBoolField(TEXT("sunk"), Body.bSunk);
-				R->TryGetBoolField(TEXT("raised"), bRaised);
+				Body.bSunk = bSunken;
+				bRaised = Piece.bRaised;
 				Marks.bSunk = Body.bSunk;
 				FEdges Rims;
 				Body.bSkirt = G == MajorRoad || G == MinorRoad || G == Cobbles || G == Gravel || G == CycleLane || G == Paving;
@@ -2800,19 +2955,32 @@ namespace GeoBuild
 						return Under + Up;
 					};
 				}
-				if (!Body.bSunk && Kind == TEXT("motorway") && G != Rail)
+				// Other roads do the same where one on a ramp or a bridge meets them, or its edge would stand across the end of the road that joins it.
+				bool bJoins = false;
+				if (!Body.bSunk && (Kind == TEXT("major") || Kind == TEXT("minor") || Kind == TEXT("residential")) && (G == MajorRoad || G == MinorRoad || G == Cobbles) && Pts.Num() > 1) // not service roads: those wind up inside car parks
+				{
+					const FBox2D Reach = FBox2D(Pts).ExpandBy(Width * 50.0);
+					for (const FSegGrid* Grid : { &Above, &Passing })
+						for (const FRoadSeg& S : Grid->Segs)
+						{
+							if (bJoins) break;
+							FBox2D Box(ForceInit); Box += S.A; Box += S.B;
+							bJoins = Reach.Intersect(Box.ExpandBy(S.HalfW));
+						}
+				}
+				if (!Body.bSunk && (Kind == TEXT("motorway") || bJoins) && G != Rail)
 				{
 					// Where a slip road climbs away beside the carriageway, or two of them run into each other at different heights,
 					// the lower one rises to the edge of the higher one. Lines painted on it ask for the same place on the way itself.
 					Marks.bMeets = Body.bMeets = true;
-					Marks.Level = Body.Level = [&Pts, &Deck, &Above, &Passing, T, Half = static_cast<float>(Width) * 50.f](const FVector2D&, float, const FVector2D& P, float Z)
+					Marks.Level = Body.Level = [&Pts, &Deck, &Above, &Passing, T, Half = static_cast<float>(Width) * 50.f, Limit = bJoins ? 130.f : 225.f](const FVector2D&, float, const FVector2D& P, float Z)
 					{
 						double Best = 1e18; FVector2D On = P; int32 At = 0;
 						for (int32 i = 0; i + 1 < Pts.Num(); ++i)
 							if (const FVector2D C = FMath::ClosestPointOnSegment2D(P, Pts[i], Pts[i + 1]); FVector2D::DistSquared(P, C) < Best) { Best = FVector2D::DistSquared(P, C); On = C; At = i; }
 						float Own = GroundAt(T, On.X, On.Y);
 						if (Deck.Num() == Pts.Num()) Own = FMath::Max(Own, FMath::Lerp(Deck[At], Deck[At + 1], static_cast<float>(FVector2D::Distance(Pts[At], On) / FMath::Max(1.0, FVector2D::Distance(Pts[At], Pts[At + 1])))));
-						return FMath::Max(Above.Agree(On, Half, P, Z, 1.f, 150.f, Own), Passing.Agree(On, Half, P, Z, 1.f, 150.f, Own));
+						return FMath::Max(Above.Agree(On, Half, P, Z, 1.f, 150.f, Own, Limit), Passing.Agree(On, Half, P, Z, 1.f, 150.f, Own, Limit));
 					};
 				}
 				Body.Cut = [&Below](const FVector2D& P) { return Below.Clearance(P) < 0.0; };
@@ -2837,8 +3005,38 @@ namespace GeoBuild
 					if (!Body.bSunk)
 					{
 						Body.Lane = [&Street](const FVector2D& P) { return Street.Clearance(P) < 40.0; };
-						if (G != Rail) Body.InRoad = [&Above, &Passing](const FVector& P) { return Above.Covers(P, 8.0, 200.0) || Passing.Covers(P, 8.0, 200.0); }; // no railing across a side road
+						if (G != Rail) Body.InRoad = [&Above, &Passing, Past = Body.bMeets ? 60.0 : 1.0](const FVector& P) { return Above.Covers(P, 8.0, 200.0, Past) || Passing.Covers(P, 8.0, 200.0, Past); }; // no railing across a side road
 						if (G != Rail) Body.Street = [&Street, T](const FVector& P) { return Street.CoversLow(P, 30.0, 200.0, T); };
+						if (Kind == TEXT("motorway")) Body.Thin = [&Street, &Above, &Passing, T](const FVector& P)
+						{
+							for (const FSegGrid* Grid : { &Street, &Above, &Passing })
+								if (const TArray<int32>* L = Grid->Cells.Find(FIntPoint(FMath::FloorToInt32(P.X / FSegGrid::Bucket), FMath::FloorToInt32(P.Y / FSegGrid::Bucket))))
+									for (const int32 Id : *L)
+									{
+										const FRoadSeg& S = Grid->Segs[Id];
+										const FVector2D On = FMath::ClosestPointOnSegment2D(FVector2D(P), S.A, S.B);
+										if (S.HalfW < 150.f || FVector2D::Distance(FVector2D(P), On) > S.HalfW + 200.f) continue;
+										const float Z = Grid == &Street ? GroundAt(T, On.X, On.Y) : FMath::Lerp(S.Z, S.Z1, static_cast<float>(FVector2D::Distance(S.A, On) / FMath::Max(1.0, FVector2D::Distance(S.A, S.B))));
+										if (P.Z - Z > 100.0 && P.Z - Z < 350.0) return true;
+									}
+							return false;
+						};
+						if (Kind == TEXT("motorway")) Body.Trim = [&Street, &Above, &Passing, T](const FVector& P)
+						{
+							float In = 0.f;
+							for (const FSegGrid* Grid : { &Street, &Above, &Passing })
+								if (const TArray<int32>* L = Grid->Cells.Find(FIntPoint(FMath::FloorToInt32(P.X / FSegGrid::Bucket), FMath::FloorToInt32(P.Y / FSegGrid::Bucket))))
+									for (const int32 Id : *L)
+									{
+										const FRoadSeg& S = Grid->Segs[Id];
+										const FVector2D On = FMath::ClosestPointOnSegment2D(FVector2D(P), S.A, S.B);
+										const float Deep = S.HalfW + 25.f - static_cast<float>(FVector2D::Distance(FVector2D(P), On)); // the parapet is 18 cm thick
+										if (Deep <= 0.f || Deep > 125.f || S.HalfW < 200.f || S.HalfW > 400.f) continue; // a slip road; further in it crosses over it
+										const float Z = Grid == &Street ? GroundAt(T, On.X, On.Y) : FMath::Lerp(S.Z, S.Z1, static_cast<float>(FVector2D::Distance(S.A, On) / FMath::Max(1.0, FVector2D::Distance(S.A, S.B))));
+										if (P.Z - Z > 90.0 && P.Z - Z < 480.0) In = FMath::Max(In, Deep);
+									}
+							return In;
+						};
 						Body.Beside = [&Above, &Passing](const FVector& P, float& Z)
 						{
 							float Next = 0.f;
@@ -2861,7 +3059,7 @@ namespace GeoBuild
 						for (int32 k = i ? 1 : 0; k <= N; ++k)
 						{
 							const FVector2D Q = FMath::Lerp(Pts[i], Pts[i + 1], double(k) / N);
-							if (Carriage.Clearance(Q) < 0.0) { Lay(); bLast = false; continue; }
+							if (Carriage.Clearance(Q) < 0.0 || Below.Clearance(Q) < 0.0) { Lay(); bLast = false; continue; } // nor across a road that goes down here
 							// Keep only the ends of a straight run: Ribbon resamples it anyway.
 							if (bLast && Run.Num() > 1) Run.Last() = Q; else Run.Add(Q);
 							bLast = k > 0 && Run.Num() > 1;
@@ -3061,6 +3259,7 @@ namespace GeoBuild
 				const EML LineKind = G == MajorRoad ? EML::MajorRoad : G == MinorRoad ? EML::MinorRoad : G == CycleLane ? EML::Cycle
 					: G == Water ? EML::Water : G == Rail ? EML::Rail : EML::Path;
 				AddMapLine(MapLines, Pts, LineKind);
+				}
 			}
 		}
 		// Street-level detail is capped per cell; the densest estates (500 houses) mix full and simple houses.
@@ -3164,8 +3363,45 @@ namespace GeoBuild
 								if (Z - GroundAt(T, Q.X, Q.Y) > 250.f) Deck = FMath::Min(Deck, Z);
 							}
 					}
-					Top = FMath::Min(Top, FMath::Max(Deck - 130.f, GMin + 150.f));
-					if (Bottom > Top - 100.f) Bottom = GMin - 100.f;
+					if (Deck < 1e8f)
+					{
+						Top = FMath::Min(Top, FMath::Max(Deck - 130.f, GMin + 150.f));
+						if (bCanopy && MinH <= 0.0) Bottom = Top - 35.f; // still a roof on posts
+						else if (Bottom > Top - 100.f) Bottom = GMin - 100.f;
+					}
+				}
+				// A road on a ramp or a bridge that runs into it: up to a car park on its roof, or through an opening.
+				if (MinH <= 0.0 && !bCanopy)
+				{
+					const FBox2D RB(Ring);
+					TArray<FArch> Through;
+					float Low = TNumericLimits<float>::Max(), Least = TNumericLimits<float>::Max(), Head = -TNumericLimits<float>::Max();
+					for (const FSegGrid* Grid : { &Above, &Passing })
+						for (const FRoadSeg& Seg : Grid->Segs)
+						{
+							FBox2D Box(ForceInit); Box += Seg.A; Box += Seg.B;
+							if (Seg.HalfW < 150.f || !RB.Intersect(Box.ExpandBy(Seg.HalfW))) continue; // a footbridge may well lead into it
+							float High = -TNumericLimits<float>::Max();
+							const FVector2D Dir = (Seg.B - Seg.A).GetSafeNormal(), Left(-Dir.Y, Dir.X);
+							for (const double Lane : { -0.6, 0.0, 0.6 }) // a corner of it may stand in one lane only
+								for (const TPair<double, double>& Part : InsideParts(Seg.A + Left * (Seg.HalfW * Lane), Seg.B + Left * (Seg.HalfW * Lane), Ring, RB))
+									for (const double F : { Part.Key, Part.Value })
+									{
+										const FVector2D Q = FMath::Lerp(Seg.A, Seg.B, F);
+										const float Z = FMath::Lerp(Seg.Z, Seg.Z1, static_cast<float>(F));
+										High = FMath::Max(High, Z); Low = FMath::Min(Low, Z); Least = FMath::Min(Least, Z - GroundAt(T, Q.X, Q.Y));
+									}
+							if (High < -1e8f) continue;
+							Through.Add({ { Seg.A, Seg.B }, Seg.HalfW + 40.0, High + 450.f });
+							Head = FMath::Max(Head, High + 450.f);
+						}
+					if (Through.Num())
+					{
+						if (Least > 280.f && Top < Head + 250.f) Top = FMath::Min(Top, FMath::Max(Low - 130.f, GMin + 150.f));
+						else if (bOpenUnder) { Bottom = FMath::Max(Bottom, Head); Top = FMath::Max(Top, Bottom + 250.f); }
+						else { Arches.Append(Through); Top = FMath::Max(Top, Head + 90.f); }
+						if (Bottom > Top - 100.f) Bottom = GMin - 100.f;
+					}
 				}
 				// Stadium sites: the modelled stadium replaces the OSM stand/outbuilding blocks.
 				if (InStadium(RingCentroid(Ring))) continue;

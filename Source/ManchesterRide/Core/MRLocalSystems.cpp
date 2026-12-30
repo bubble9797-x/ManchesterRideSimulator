@@ -963,6 +963,28 @@ void AMRPlayerController::CheckCityTraffic()
 									const FIntPoint Cell(FMath::FloorToInt32(At.X/300),FMath::FloorToInt32(At.Y/300));
 									if (Seen.Contains(Cell)) return;
 									Seen.Add(Cell); ++Blocked;
+									// -MRProbe prints the surface along and across the way at each spot, in cm from the height there.
+									static const bool bProbe=FParse::Param(FCommandLine::Get(),TEXT("MRProbe"));
+									if (bProbe && Blocked<=400)
+									{
+										const FVector D1=(Back?-Dir:Dir);
+										for (int32 Axis=0;Axis<2;++Axis)
+										{
+											FString Line;
+											for (int32 k=-16;k<=16;++k)
+											{
+												const FVector P=At+(Axis?Left:D1)*(k*50.0);
+												TArray<FHitResult> Hs; FString Mark=TEXT("--");
+												GetWorld()->LineTraceMultiByObjectType(Hs,FVector(P.X,P.Y,At.Z+140),FVector(P.X,P.Y,At.Z-300),FCollisionObjectQueryParams(ECC_WorldStatic),FCollisionQueryParams(NAME_None,false,V));
+												FString All; int32 Got=0;
+												for (const auto& X:Hs) if (Stops(X) && Got++<3) All+=FString::Printf(TEXT("%s%.0f:%s"),Got>1?TEXT("/"):TEXT(""),X.ImpactPoint.Z-At.Z,*Group(X));
+												Line+=TEXT(" ")+(Got?All:Mark);
+											}
+											UE_LOG(LogTemp,Display,TEXT("Probe %s%s"),Axis?TEXT("across"):TEXT("along"),*Line);
+										}
+										const double F0=FVector::Dist2D(A,FVector(At.X,At.Y,0))/FMath::Max(1.0,FVector::Dist2D(A,B));
+										UE_LOG(LogTemp,Display,TEXT("Probe way %d seg %d/%d half %.0f lane %.0f at %.2f of %.0f cm, line %.0f %.0f, ground %.0f %.0f, deck %d %d, ways %d %d"),e,i,E.Num-2,Half,Lane,F0,FVector::Dist2D(A,B),A.Z-At.Z,B.Z-At.Z,Ga-At.Z,Gb-At.Z,Z0?1:0,Z1?1:0,int32(Ways[E.A]),int32(Ways[E.B]));
+									}
 									if (Blocked<=400) UE_LOG(LogTemp,Display,TEXT("Sunk: blocked at (%.0f, %.0f) %s, kind %u, group %s, %.0f cm up, normal %.2f %.2f %.2f%s"),At.X,At.Y,Back?TEXT("backwards"):TEXT("forwards"),MRCity::FRoad{E.Flags}.Kind(),*Group(H),Up,H.ImpactNormal.X,H.ImpactNormal.Y,H.ImpactNormal.Z,H.bStartPenetrating?TEXT(" (inside it)"):TEXT(""));
 								};
 								// What a wheel stands on: the highest surface not above Top. It is a ball, as a line would fall through the hair between two pieces of road.
